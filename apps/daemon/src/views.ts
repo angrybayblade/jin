@@ -30,14 +30,14 @@ export function viewRoutes(router: Router) {
         feed ? get<unknown[]>(`/api/feed?state=${enc(feed)}`) : undefined,
       ]);
       const session = want === "new" ? null : (sessions.find((s) => s.id === want) ?? sessions[0] ?? null);
-      const events = session ? await get<unknown[]>(`/api/sessions/${enc(session.id)}/events`) : [];
+      const events = session ? await get<unknown[]>(`/api/sessions/${enc(session.id)}/events?for=chat`) : [];
       return json({ sessions, approvals, session, events, ...(items ? { feed: items } : {}) });
     })
     // A doc, with its chat with jin (null when it has none, or it cannot be read).
     .on("GET", "/api/views/doc/:id", async (_req, p) => {
       const doc = await get<{ chatId?: string | null }>(`/api/docs/${enc(p.id!)}`);
       const chat = doc.chatId
-        ? await Promise.all([get(`/api/sessions/${enc(doc.chatId)}`), get<unknown[]>(`/api/sessions/${enc(doc.chatId)}/events`)])
+        ? await Promise.all([get(`/api/sessions/${enc(doc.chatId)}`), get<unknown[]>(`/api/sessions/${enc(doc.chatId)}/events?for=chat`)])
             .then(([session, events]) => ({ session, events }))
             .catch(() => null)
         : null;

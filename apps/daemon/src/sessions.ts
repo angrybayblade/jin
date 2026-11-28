@@ -84,6 +84,115 @@ const toSession = (r: any): Session => ({
   lastEventAt: r.last_event_at ?? null,
 });
 const toEvent = (r: any): SessionEvent => ({ seq: r.seq, sessionId: r.session_id, kind: r.kind, payload: JSON.parse(r.payload), at: r.at });
+
+/**
+ * A short hash of a tool call's full input: the chat matches a call's approval, denial and go-ahead
+ * to its row by tool and input, and the chat view sends the input cut short. FNV-1a over its JSON,
+ * the same as `inputKey` in apps/web/src/components/Transcript.tsx.
+ */
+export function inputKey(input: unknown): string {
+  const text = JSON.stringify(input ?? {});
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
+
+/** The input fields a tool's row shows (`toolLine` in Transcript.tsx): one line, cut with an ellipsis. */
+const SHOWN_INPUT = ["command", "file_path", "pattern"] as const;
+const SHOWN_MAX = 200;
+/** Events whose input only says which call they are about. */
+const ABOUT_CALL = new Set(["approval.requested", "tool.allowed", "tool.denied"]);
+
+/**
+ * Each event as the chat shows it. A tool call's input came three or four times, whole (a file
+ * written is in it): most of a long chat's bytes, for one line per call. So `tool.requested` keeps
+ * what its row shows, cut short, and `_key` (the whole input's hash, which the chat matches calls
+ * by); an approval, go-ahead or denial keeps only `_key`; a go-ahead that followed no approval (the
+ * row is already running) and `tool.started` are dropped; a result keeps its id and whether it failed.
+ */
+function slimEvents(events: SessionEvent[]): SessionEvent[] {
+  const out: SessionEvent[] = [];
+  const asked = new Set<string>();
+  for (const e of events) {
+    if (e.kind === "tool.started") continue;
+    if (e.kind === "tool.requested") {
+      const input = (e.payload.input ?? {}) as Record<string, unknown>;
+      const shown: Record<string, string> = { _key: inputKey(input) };
+      for (const k of SHOWN_INPUT) if (typeof input[k] === "string") shown[k] = (input[k] as string).slice(0, SHOWN_MAX);
+      out.push({ ...e, payload: { ...e.payload, input: shown } });
+    } else if (ABOUT_CALL.has(e.kind)) {
+      const call = `${e.payload.tool}:${inputKey(e.payload.input ?? {})}`;
+      if (e.kind === "approval.requested") asked.add(call);
+      else if (e.kind === "tool.allowed" && !asked.delete(call)) continue;
+      out.push({ ...e, payload: { ...e.payload, input: { _key: call.slice(call.lastIndexOf(":") + 1) } } });
+    } else if (e.kind === "tool.result") {
+      out.push({ ...e, payload: { id: e.payload.id, isError: e.payload.isError } });
+    } else out.push(e);
+  }
+  return out;
+}
+
+/** What the chat draws a step from (Transcript's toItems): a finished turn folds these away. */
+const STEP = new Set(["tool.requested", "message"]);
+const TURN_END = new Set(["session.idle", "session.failed"]);
+/** Said about the prompt (chips on it): kept with it, wherever they come in the turn. */
+const ABOUT_PROMPT = new Set(["prompt.mentions", "prompt.skills"]);
+
+/**
+ * A chat's events as the chat shows them (`?for=chat`): each slimmed, and each finished turn's work
+ * (its tool calls and the messages before its answer) folded into one `turn.work` event naming the
+ * range, which the chat fetches when you open "Worked for …". A finished turn shows its prompt and
+ * answer only, so the rest was carried from the home, through the page and parsed for nothing.
+ * A turn still running is sent whole.
+ */
+export function forChat(events: SessionEvent[]): SessionEvent[] {
+  const evs = slimEvents(events);
+  const out: SessionEvent[] = [];
+  let i = 0;
+  while (i < evs.length) {
+    if (evs[i]!.kind !== "prompt") {
+      out.push(evs[i++]!);
+      continue;
+    }
+    let end = i + 1;
+    while (end < evs.length && !TURN_END.has(evs[end]!.kind) && evs[end]!.kind !== "prompt") end++;
+    if (end >= evs.length || evs[end]!.kind === "prompt") {
+      // Not finished (running, or cut off): as it is.
+      out.push(...evs.slice(i, end));
+      i = end;
+      continue;
+    }
+    const body = evs.slice(i + 1, end);
+    // The answer: the turn's last message, when no tool call came after it (as toTurns decides).
+    const last = body.findLastIndex((e) => STEP.has(e.kind));
+    const answer = last >= 0 && body[last]!.kind === "message" ? body[last] : null;
+    const work = body.filter((e) => e !== answer && !ABOUT_PROMPT.has(e.kind));
+    if (!work.some((e) => STEP.has(e.kind))) {
+      out.push(...evs.slice(i, end + 1));
+      i = end + 1;
+      continue;
+    }
+    // Whether it holds something that needed you: a denial, or an approval never answered.
+    const pending = new Set<string>();
+    let denied = false;
+    for (const e of work) {
+      const call = `${e.payload.tool}:${e.payload.input?._key}`;
+      if (e.kind === "approval.requested") pending.add(call);
+      else if (e.kind === "tool.allowed") pending.delete(call);
+      else if (e.kind === "tool.denied") {
+        denied = true;
+        pending.delete(call);
+      }
+    }
+    const first = work[0]!;
+    out.push(evs[i]!, ...body.filter((e) => ABOUT_PROMPT.has(e.kind)));
+    out.push({ seq: first.seq, sessionId: first.sessionId, kind: "turn.work", payload: { from: first.seq, to: work.at(-1)!.seq, needsYou: denied || pending.size > 0 }, at: first.at });
+    if (answer) out.push(answer);
+    out.push(evs[end]!);
+    i = end + 1;
+  }
+  return out;
+}
 const toApproval = (r: any): Approval => ({
   id: r.id,
   sessionId: r.session_id,
@@ -537,7 +646,11 @@ export function sessionRoutes(router: Router, sessions: Sessions, adapters: Map<
     .on("GET", "/api/sessions/:id", (_req, p) => json(sessions.get(p.id!)))
     .on("GET", "/api/sessions/:id/events", (_req, p, url) => {
       sessions.get(p.id!);
-      return json(sessions.events(p.id!, Number(url.searchParams.get("after") ?? 0)));
+      const before = Number(url.searchParams.get("before") ?? 0);
+      const all = sessions.events(p.id!, Number(url.searchParams.get("after") ?? 0));
+      // `before`: a range (a folded turn's work, opened).
+      const events = before > 0 ? all.filter((e) => e.seq < before) : all;
+      return json(url.searchParams.get("for") === "chat" ? forChat(events) : events);
     })
     .on("POST", "/api/sessions/:id/messages", async (req, p) => {
       const b = await body<{ prompt: string; model?: string; effort?: string }>(req);

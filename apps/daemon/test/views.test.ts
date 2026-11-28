@@ -53,7 +53,7 @@ test("a chat page in one call: its chats, approvals, the open chat (asked for, e
   expect((await a.view("/api/views/chat?kind=jin")).body.session).toEqual({ id: "s2" });
   expect((await a.view("/api/views/chat?kind=jin&chat=gone")).body.session).toEqual({ id: "s2" });
   expect((await a.view("/api/views/chat?kind=jin&chat=new")).body).toMatchObject({ session: null, events: [] });
-  expect(a.calls.filter((c) => c.includes("/events"))).toEqual(["/api/sessions/s1/events", "/api/sessions/s2/events", "/api/sessions/s2/events"]);
+  expect(a.calls.filter((c) => c.includes("/events"))).toEqual(["/api/sessions/s1/events?for=chat", "/api/sessions/s2/events?for=chat", "/api/sessions/s2/events?for=chat"]);
 });
 
 test("the desk's view brings the feed in the states it asks for", async () => {
