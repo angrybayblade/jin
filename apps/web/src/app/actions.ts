@@ -1092,10 +1092,16 @@ export async function askDoc(id: string, prompt: string, choice: RunChoice = {})
   });
 }
 
+/** A finished turn's work, folded away in the chat view (`turn.work`): its events, when you open it. */
+export async function chatWork(sessionId: string, from: number, to: number): Promise<SessionEvent[] | null> {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return null;
+  return daemon<SessionEvent[]>(`/api/sessions/${encodeURIComponent(sessionId)}/events?after=${from - 1}&before=${to + 1}&for=chat`).catch(() => null);
+}
+
 /** A doc chat's session and its events (when jin's chat for a doc started from a comment). */
 export async function docChat(chatId: string): Promise<{ session: Session; events: SessionEvent[] } | null> {
   try {
-    const [session, events] = await Promise.all([daemon<Session>(`/api/sessions/${encodeURIComponent(chatId)}`), daemon<SessionEvent[]>(`/api/sessions/${encodeURIComponent(chatId)}/events`)]);
+    const [session, events] = await Promise.all([daemon<Session>(`/api/sessions/${encodeURIComponent(chatId)}`), daemon<SessionEvent[]>(`/api/sessions/${encodeURIComponent(chatId)}/events?for=chat`)]);
     return { session, events };
   } catch {
     return null;

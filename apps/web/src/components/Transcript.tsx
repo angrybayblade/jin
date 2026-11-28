@@ -1,6 +1,7 @@
 "use client";
 import { ChevronRight, FilePen, Search, ShieldAlert, SquareTerminal, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
+import { chatWork } from "@/lib/actions";
 import type { ChatSkill, Mention, SessionEvent, SessionState } from "@/lib/daemon";
 import { WithMentions } from "./Mentions";
 import { Markdown } from "./Markdown";
@@ -17,13 +18,28 @@ type Item =
   | { type: "agent"; seq: number; text: string }
   | { type: "tool"; seq: number; tool: string; input: Record<string, any>; status: "running" | "done" | "denied" | "waiting"; reason?: string }
   | { type: "note"; seq: number; tone: "error" | "meta"; text: string }
-  | { type: "end"; seq: number; at: string };
+  | { type: "end"; seq: number; at: string }
+  // A finished turn's work, folded away by the chat view: fetched when opened.
+  | { type: "work"; seq: number; from: number; to: number; needsYou: boolean };
+
+/**
+ * A short hash of a tool call's whole input, to match its approval, denial and go-ahead to its row.
+ * FNV-1a over its JSON, the same as `inputKey` in apps/daemon/src/sessions.ts (which sends it as
+ * `_key` with the input cut short).
+ */
+function inputKey(input: unknown): string {
+  const text = JSON.stringify(input ?? {});
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
+}
 
 /** Turn the event log into chat items: messages, one row per tool call, and notes. */
 export function toItems(events: SessionEvent[]): Item[] {
   const items: Item[] = [];
   const openTools: Extract<Item, { type: "tool" }>[] = [];
-  const key = (tool: string, input: unknown) => `${tool}:${JSON.stringify(input)}`;
+  // A call's input comes cut short from the chat view, with its whole input's hash (`_key`).
+  const key = (tool: string, input: Record<string, unknown> | undefined) => `${tool}:${typeof input?._key === "string" ? input._key : inputKey(input)}`;
   for (const e of events) {
     const p = e.payload;
     switch (e.kind) {
@@ -82,6 +98,9 @@ export function toItems(events: SessionEvent[]): Item[] {
       case "session.idle":
         items.push({ type: "end", seq: e.seq, at: e.at });
         break;
+      case "turn.work":
+        items.push({ type: "work", seq: e.seq, from: p.from, to: p.to, needsYou: Boolean(p.needsYou) });
+        break;
       // The SDK's per-turn cost is a list-price estimate, not what a Claude subscription bills: not shown.
     }
   }
@@ -111,16 +130,18 @@ export interface Turn {
   error: Extract<Item, { type: "note" }> | null;
   startedAt: string | null;
   endedAt: string | null;
+  /** Its work, when the chat view folded it away (the steps come when it is opened). */
+  folded: { from: number; to: number; needsYou: boolean } | null;
 }
 
 /** Group items into turns. A finished turn's last message is its answer; the rest is its work. */
 export function toTurns(items: Item[]): Turn[] {
   const turns: Turn[] = [];
   let turn: Turn | null = null;
-  const open = () => (turn ??= (turns.push({ user: null, steps: [], answer: null, error: null, startedAt: null, endedAt: null }), turns.at(-1)!));
+  const open = () => (turn ??= (turns.push({ user: null, steps: [], answer: null, error: null, startedAt: null, endedAt: null, folded: null }), turns.at(-1)!));
   for (const it of items) {
     if (it.type === "user") {
-      turn = { user: it, steps: [], answer: null, error: null, startedAt: it.at, endedAt: null };
+      turn = { user: it, steps: [], answer: null, error: null, startedAt: it.at, endedAt: null, folded: null };
       turns.push(turn);
       continue;
     }
@@ -133,6 +154,8 @@ export function toTurns(items: Item[]): Turn[] {
       const final = t.steps.at(-1);
       if (final?.type === "agent") t.answer = t.steps.pop() as Turn["answer"];
       turn = null;
+    } else if (it.type === "work") {
+      t.folded = { from: it.from, to: it.to, needsYou: it.needsYou };
     } else if (it.type === "tool") {
       const last = t.steps.at(-1);
       if (last?.type === "tools") last.tools.push(it);
@@ -217,8 +240,10 @@ const duration = (from: string, to: string | number) => {
 };
 
 /** A turn: the prompt, its work folded under "Worked for …" once done, and the answer. */
-export function TurnView({ turn, live, streaming, waiting, foldPrompt = false }: { turn: Turn; live: boolean; streaming: string; waiting: boolean; /** The prompt is generated (a room agent's turn is handed the room): folded to one line. */ foldPrompt?: boolean }) {
+export function TurnView({ turn, live, streaming, waiting, foldPrompt = false, sessionId = null }: { turn: Turn; live: boolean; streaming: string; waiting: boolean; /** The prompt is generated (a room agent's turn is handed the room): folded to one line. */ foldPrompt?: boolean; /** Whose turn: its folded work is fetched from there. */ sessionId?: string | null }) {
   const [open, setOpen] = useState<boolean | null>(null);
+  // A folded turn's work, fetched the first time it is opened.
+  const [fetched, setFetched] = useState<Step[] | "loading" | "failed" | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!live) return;
@@ -226,8 +251,16 @@ export function TurnView({ turn, live, streaming, waiting, foldPrompt = false }:
     return () => clearInterval(t);
   }, [live]);
   const expanded = open ?? live; // working turns show their steps; finished ones fold them
-  const hasWork = turn.steps.length > 0 || live;
-  const needsYou = turn.steps.some((s) => s.type === "tools" && s.tools.some((t) => t.status === "waiting" || t.status === "denied"));
+  const hasWork = turn.steps.length > 0 || live || turn.folded !== null;
+  const needsYou = Boolean(turn.folded?.needsYou) || turn.steps.some((s) => s.type === "tools" && s.tools.some((t) => t.status === "waiting" || t.status === "denied"));
+  const steps = turn.steps.length > 0 ? turn.steps : Array.isArray(fetched) ? fetched : [];
+  const toggle = () => {
+    setOpen(!expanded);
+    const f = turn.folded;
+    if (expanded || !f || !sessionId || Array.isArray(fetched) || fetched === "loading") return;
+    setFetched("loading");
+    void chatWork(sessionId, f.from, f.to).then((events) => setFetched(events ? (toTurns(toItems(events))[0]?.steps ?? []) : "failed"));
+  };
   return (
     <div className="turn">
       {turn.user &&
@@ -242,7 +275,7 @@ export function TurnView({ turn, live, streaming, waiting, foldPrompt = false }:
           </div>
         ))}
       {hasWork && (
-        <button type="button" className="work-toggle" onClick={() => setOpen(!expanded)} aria-expanded={expanded}>
+        <button type="button" className="work-toggle" onClick={toggle} aria-expanded={expanded}>
           {live && <ThermalMark size={14} state={waiting ? "waiting" : "working"} />}
           <span>
             {live ? (waiting ? "Waiting for your approval" : "Working") : "Worked"}
@@ -252,9 +285,11 @@ export function TurnView({ turn, live, streaming, waiting, foldPrompt = false }:
           <ChevronRight size={13} className={`step-chevron ${expanded ? "is-open" : ""}`} />
         </button>
       )}
-      {expanded && turn.steps.length > 0 && (
+      {expanded && (steps.length > 0 || typeof fetched === "string") && (
         <div className="work">
-          {turn.steps.map((st) =>
+          {fetched === "loading" && steps.length === 0 && <div className="chat-note is-meta">Loading…</div>}
+          {fetched === "failed" && <div className="chat-note is-error">This turn&apos;s steps could not be loaded; fold and open it again to retry.</div>}
+          {steps.map((st) =>
             st.type === "tools" ? (
               <ToolGroup key={st.seq} tools={st.tools} />
             ) : st.type === "agent" ? (

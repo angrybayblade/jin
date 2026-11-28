@@ -221,7 +221,7 @@ export function Chat(props: ChatProps) {
           <div className="messages">
             {turns.map((t, i) => {
               const last = i === turns.length - 1;
-              return <TurnView key={t.user?.seq ?? `t${i}`} turn={t} live={last && working && !t.endedAt} streaming={last ? streaming : ""} waiting={state === "waiting_approval"} />;
+              return <TurnView key={t.user?.seq ?? `t${i}`} turn={t} live={last && working && !t.endedAt} streaming={last ? streaming : ""} waiting={state === "waiting_approval"} sessionId={sessionId} />;
             })}
           </div>
         )}
