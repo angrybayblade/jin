@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -911,6 +911,41 @@ export async function deleteSkill(name: string): Promise<{ removed: boolean } | 
 export async function getActivity(taskId: string): Promise<TaskActivity | { error: string }> {
   try {
     return await daemon<TaskActivity>(`/api/tasks/${encodeURIComponent(taskId)}/activity`);
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** A Linear issue's key → its id (its threads are read and answered on the home, where Composio is signed in). */
+const linearOf = (key: string) => /^linear:(.+)$/.exec(key)?.[1] ?? null;
+const task = (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`;
+
+/** The conversation on one of a task's links, read when it is opened: null when jin reads none for its kind. */
+export async function linkConversation(taskId: string, key: string): Promise<{ conversation: LinkConversation | null } | { error: string }> {
+  try {
+    const linear = linearOf(key);
+    if (linear) return { conversation: await daemon<LinkConversation>(`/api/composio/linear-threads?id=${encodeURIComponent(linear)}`, { timeoutMs: 30_000 }) };
+    return await daemon<{ conversation: LinkConversation | null }>(`${task(taskId)}/comments?key=${encodeURIComponent(key)}`, { timeoutMs: 30_000 });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Resolve or unresolve a thread on a link, as you (gh; your Linear connection). */
+export async function resolveLinkThread(taskId: string, key: string, thread: string, resolved: boolean): Promise<{ ok: true } | { error: string }> {
+  try {
+    if (linearOf(key)) return await daemon<{ ok: true }>("/api/composio/linear-threads/resolve", { method: "POST", json: { comment: thread, resolved }, timeoutMs: 30_000 });
+    return await daemon<{ ok: true }>(`${task(taskId)}/comments/resolve`, { method: "POST", json: { key, thread, resolved }, timeoutMs: 30_000 });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Reply to a thread on a link, as you: into a review or Linear thread, or (a conversation comment) as a new comment quoting it. */
+export async function replyLinkThread(taskId: string, key: string, r: { thread: string; kind: "thread" | "comment"; body: string; subject: string | null; to: { by: string; text: string } | null }): Promise<{ ok: true } | { error: string }> {
+  try {
+    if (linearOf(key)) return await daemon<{ ok: true }>("/api/composio/linear-threads/reply", { method: "POST", json: { issue: r.subject, parent: r.thread, body: r.body }, timeoutMs: 30_000 });
+    return await daemon<{ ok: true }>(`${task(taskId)}/comments/reply`, { method: "POST", json: { key, ...r }, timeoutMs: 30_000 });
   } catch (err) {
     return fail(err);
   }

@@ -18,7 +18,7 @@ export const SOURCE: Record<string, { label: string; Icon: typeof Mail }> = {
   jin: { label: "jin", Icon: Sparkles },
 };
 /** Kinds that need you, shown as a coloured dot on the collapsed thread. */
-const URGENT: Record<string, string> = { ci_failed: "Checks failing", review_requested: "Review requested", mention: "You were mentioned" };
+export const URGENT: Record<string, string> = { ci_failed: "Checks failing", review_requested: "Review requested", mention: "You were mentioned" };
 
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -80,7 +80,8 @@ function Actions({ g, stale, hint }: { g: FeedGroup; stale?: boolean; hint?: Tas
 }
 
 /** A leaf: who did what, and when. The message itself shows on hover; the link opens it. */
-function Row({ r }: { r: FeedRow }) {
+/** One line of a thread: who did what, and when (a task's Activity uses it too). */
+export function Row({ r }: { r: FeedRow }) {
   const body = (
     <>
       {r.actor && <span className="fg-actor">{r.actor}</span>}

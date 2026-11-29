@@ -156,15 +156,17 @@ html[data-sidebar="collapsed"] .sidebar-bottom :is(.button.icon-only, .machine-s
   min-width: 0;
   max-width: 100%;
 }
-.act-link {
-  min-width: 0;
-}
-.act-link :is(a, span) {
-  min-width: 0;
-}
 .act-panel :is(p, li, a, span) {
   overflow-wrap: anywhere;
 }
-.act-link :is(a, span) {
+.act-title,
+.th-by,
+.th-file,
+.th-preview {
   overflow-wrap: normal;
+}
+/* Code and tables in a comment scroll in their own box, never the panel. */
+.th-body .message-markdown :is(pre, .markdown-table) {
+  max-width: 100%;
+  overflow-x: auto;
 }

@@ -77,7 +77,46 @@ export interface TaskLink {
 }
 export interface TaskActivity {
   links: TaskLink[];
-  items: FeedItem[];
+  /** Events on what the task follows, each with the links it is about. */
+  items: (FeedItem & { links?: string[] })[];
+}
+
+/** One comment on a link's conversation. */
+export interface LinkComment {
+  id: string;
+  by: string;
+  /** Written by a bot or an app. */
+  bot: boolean;
+  at: string;
+  /** Markdown. */
+  text: string;
+  url: string | null;
+}
+
+/** A thread on a link: a review thread or a Linear thread (they resolve and take replies), a conversation comment, or a review's verdict. */
+export interface LinkThread {
+  id: string;
+  kind: "thread" | "comment" | "review";
+  path?: string | null;
+  line?: number | null;
+  /** The code it was on changed since. */
+  outdated?: boolean;
+  /** null: it does not resolve. */
+  resolved: boolean | null;
+  canResolve: boolean;
+  canReply: boolean;
+  /** A review's verdict: APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED. */
+  state?: string | null;
+  /** Oldest first. */
+  comments: LinkComment[];
+  bot: boolean;
+  at: string;
+}
+
+/** The conversation on a link (newest activity first), and where a new comment goes. */
+export interface LinkConversation {
+  threads: LinkThread[];
+  subject: string | null;
 }
 
 /** One of jin's skills (a SKILL.md), tagged; tasks get the ones their kind asks for. */

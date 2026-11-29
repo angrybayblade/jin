@@ -237,32 +237,50 @@ button.jr-ref:hover {
   gap: 8px;
   padding: 8px 0;
 }
-.act-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 0 10px;
+/* One line per thing the task follows (as the desk's threads); opened: its conversation and events. */
+.act-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--space-2);
 }
-.act-link {
-  display: inline-flex;
+.act-item {
+  min-width: 0;
+}
+.act-head {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  font-size: 11px;
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
+  gap: 6px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.act-head::-webkit-details-marker {
+  display: none;
+}
+.act-head:hover {
+  background: var(--hover);
+}
+details[open] > .act-head .fg-chevron {
+  transform: rotate(90deg);
+}
+.act-icon {
+  flex: none;
   color: var(--secondary);
 }
-.act-link a,
-.act-link span {
-  color: inherit;
-  text-decoration: none;
+.act-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
 }
 .act-unlink {
+  flex: none;
   border: 0;
   background: none;
   color: var(--muted);
@@ -272,6 +290,362 @@ button.jr-ref:hover {
 }
 .act-unlink:hover {
   color: var(--ink);
+}
+/* Under an opened line, indented with a guide line like a thread's rows. */
+.act-body {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 8px 10px;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+.act-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  font-size: 11px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.act-open:hover {
+  color: var(--ink);
+}
+.act-events {
+  display: grid;
+  gap: 2px;
+}
+.act-events-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.act-events-toggle:hover {
+  color: var(--ink);
+}
+
+/* A link's threads: a quiet bar (counts, what else to show), then one card per thread. Closed, a
+   card is its author, where it is and its first words; open, the whole thread and its actions. */
+.th-wrap {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.th-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 22px;
+}
+.th-count {
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--secondary);
+}
+.th-gap {
+  flex: 1;
+}
+.th-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  padding: 0 7px;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: pointer;
+}
+.th-chip:hover {
+  color: var(--ink);
+}
+.th-chip.is-on {
+  border-color: transparent;
+  background: var(--accent-tint);
+  color: var(--ink);
+}
+.th-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.th-icon:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.th-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+.th-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.th {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-panel);
+  background: var(--hover);
+  transition: background 120ms, border-color 120ms;
+}
+.th:hover {
+  border-color: var(--line);
+}
+.th.is-open {
+  border-color: var(--line);
+  background: none;
+}
+.th.is-resolved:not(.is-open),
+.th.is-bot:not(.is-open) {
+  opacity: 0.6;
+}
+.th-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.th.is-open .th-head {
+  padding-bottom: 6px;
+}
+.th-chev {
+  flex: none;
+  color: var(--muted);
+  transition: transform 120ms;
+}
+.th.is-open .th-chev,
+.th-chev.is-open {
+  transform: rotate(90deg);
+}
+.th-mark {
+  flex: none;
+  color: var(--secondary);
+}
+.th.is-approved .th-mark {
+  color: var(--state-done);
+}
+.th.is-changes_requested .th-mark {
+  color: var(--state-waiting);
+}
+.th-by {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--ink);
+}
+.th-what {
+  flex: none;
+  color: var(--secondary);
+}
+.th-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-code);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.th-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 15px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.th-tag.is-resolved {
+  background: var(--state-done-tint);
+  color: var(--secondary);
+}
+.th-replies {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.th-age {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.th-preview {
+  display: block;
+  width: 100%;
+  padding: 0 8px 6px 26px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--secondary);
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+/* An open thread: its comments at a reading size, replies under a guide line. */
+.th-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 10px 8px 26px;
+  min-width: 0;
+}
+.th-comment {
+  min-width: 0;
+}
+.th-comment.is-reply {
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
+.th-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 11px;
+}
+.th-body .message-markdown {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.th-body .message-markdown :is(p, ul, ol, blockquote, pre, .markdown-table) {
+  margin: 0 0 6px;
+}
+.th-body .message-markdown > :last-child {
+  margin-bottom: 0;
+}
+.th-body .message-markdown :is(ul, ol) {
+  padding-left: 16px;
+}
+.th-body .message-markdown li {
+  margin: 2px 0;
+}
+.th-body .message-markdown :is(h1, h2, h3, h4) {
+  margin: 8px 0 4px;
+  font-size: 12.5px;
+}
+.th-body .message-markdown code {
+  font-size: 11px;
+}
+.th-body .message-markdown pre {
+  max-height: 240px;
+  padding: 8px 10px;
+  font-size: 11px;
+}
+.th-body .message-markdown blockquote {
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+  color: var(--secondary);
+}
+.th-body .message-markdown img {
+  max-width: 100%;
+}
+/* A table keeps its columns and scrolls sideways in the narrow panel. */
+.th-body .message-markdown .markdown-table table {
+  width: max-content;
+  max-width: none;
+  font-size: 11.5px;
+}
+.th-body .message-markdown .markdown-table :is(td, th) {
+  min-width: 7em;
+  max-width: 22em;
+  padding: 3px 8px;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.th-empty {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.th-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.th-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.th-link:hover {
+  color: var(--ink);
+}
+.th-reply {
+  display: grid;
+  gap: 6px;
+}
+.th-reply textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.th-reply textarea:focus {
+  outline: none;
+  border-color: var(--secondary);
+}
+.th-hint {
+  flex: 1;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.th-error {
+  margin: 0;
+  font-size: 11px;
 }
 .act-add {
   display: flex;
