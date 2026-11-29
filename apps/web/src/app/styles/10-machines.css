@@ -995,6 +995,16 @@ p.machine-auth-body {
 .pick-row.is-picked .pick-chevron {
   opacity: 1;
 }
+/* A row whose name is a sentence (a memory): the sentence takes the row, its detail after it. */
+.pick-row.is-text .pick-name {
+  flex: 1;
+  max-width: none;
+  font-weight: normal;
+}
+.pick-row.is-text .pick-detail {
+  flex: none;
+  max-width: 40%;
+}
 /* The text of an overview panel (nothing picked): what the page is for. */
 .side-about {
   display: grid;

@@ -150,40 +150,17 @@
 }
 
 /* The Memory page: what finished tasks kept. */
+.mem-detail {
+  gap: var(--space-2);
+}
+.mem-detail p {
+  margin: 0;
+  white-space: pre-wrap;
+}
 .mem-tools {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-}
-.mem-list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.mem-row {
-  display: flex;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  border-top: 1px solid var(--line);
-}
-.mem-row:first-child {
-  border-top: 0;
-}
-.mem-kind {
-  flex: none;
-  margin-top: 3px;
-  color: var(--secondary);
-}
-.mem-row.is-decision .mem-kind,
-.mem-row.is-summary .mem-kind {
-  color: var(--accent, var(--ink));
-}
-.mem-body {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 3px;
 }
 .mem-text {
   color: var(--ink);
@@ -191,11 +168,6 @@
 .mem-why {
   color: var(--secondary);
   font-size: var(--type-meta);
-}
-.mem-row-actions {
-  display: flex;
-  gap: 2px;
-  align-items: flex-start;
 }
 .mem-edit {
   display: grid;
