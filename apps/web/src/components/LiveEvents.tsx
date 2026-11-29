@@ -3,6 +3,7 @@ import { Check, ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getLive, liveConnect, liveInstall, liveCancelLogin, liveLinearTeams, liveListener, liveLogin, liveProjects, liveSetEvent, liveUseProject } from "@/lib/actions";
 import type { LiveStatus } from "@/lib/daemon";
+import { PickCard, PickRow, SettingsPage, SidePanel } from "./SettingsPage";
 
 const NAME: Record<string, string> = { slack: "Slack", linear: "Linear", notion: "Notion", gmail: "Gmail", github: "GitHub" };
 const ago = (iso: string) => {
@@ -11,15 +12,35 @@ const ago = (iso: string) => {
 };
 const open = (url: string) => void window.open(url, "_blank", "noopener");
 
-function Dot({ tone }: { tone: "ok" | "busy" | "bad" | "idle" }) {
+type Tone = "ok" | "busy" | "bad" | "idle";
+function Dot({ tone }: { tone: Tone }) {
   return <span className={`machine-dot is-${tone}`} />;
 }
 
-/** Composio sign-in, and which org and project jin's triggers live in. */
-function Account({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
-  const [projects, setProjects] = useState<{ orgId: string; org: string; projects: { id: string; name: string }[] }[] | null>(null);
+/** The parts of live events, each a row in the main column and a panel beside it. */
+type Part = "composio" | "project" | "accounts" | "events" | "listening";
+
+const signInLine = (s: LiveStatus, installing = false) =>
+  s.signedIn
+    ? `${s.email ?? "signed in"}${s.org && s.org !== s.email ? ` · ${s.org}` : ""}`
+    : s.login.state === "waiting"
+      ? s.login.switching
+        ? "switching accounts: sign in with the other one in the browser…"
+        : "waiting for you in the browser…"
+      : s.installed
+        ? "not signed in"
+        : installing
+          ? "installing the composio CLI…"
+          : "the composio CLI is not installed on the home";
+const listenerTone = (s: LiveStatus): Tone => (s.listener.state === "running" ? "ok" : s.listener.state === "starting" ? "busy" : s.listener.state === "down" ? "bad" : "idle");
+const connectedSet = (s: LiveStatus) => new Set(s.accounts.filter((a) => a.status === "ACTIVE").map((a) => a.toolkit));
+
+/** Composio sign-in on the home: installing its CLI, signing in, switching accounts. */
+function ComposioPanel({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const waiting = s.login.state === "waiting";
   const signIn = async (switchAccount = false) => {
     setBusy(true);
     setError(null);
@@ -36,8 +57,6 @@ function Account({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
     if ("error" in r) setError(r.error);
     refresh();
   };
-  const waiting = s.login.state === "waiting";
-  const [installing, setInstalling] = useState(false);
   const install = async () => {
     setInstalling(true);
     setError(null);
@@ -46,133 +65,137 @@ function Account({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
     if ("error" in r) setError(r.error);
     refresh();
   };
-  const choose = async () => {
-    const r = await liveProjects();
-    if ("error" in r) setError(r.error);
-    else setProjects(r);
-  };
   return (
-    <section className="md-card">
-      <div className="md-card-head is-static">
-        <h3>Composio</h3>
-        <span className="meta">{s.signedIn ? `${s.email} · ${s.org ?? ""}` : "sign in on the home, once"}</span>
-        {s.signedIn && (
-          <button type="button" className="button small quiet md-card-action" onClick={() => void choose()}>
-            {s.project ? "Change project" : "Choose project"}
-          </button>
-        )}
-      </div>
-      <ul className="machine-auths">
-        <li className="machine-auth">
-          <div className="machine-auth-head">
-            <Dot tone={s.signedIn ? "ok" : waiting ? "busy" : "idle"} />
-            <div className="machine-auth-name">
-              <span className="machine-auth-tool">Sign-in</span>
-              <span className="meta machine-auth-state">{s.signedIn ? "signed in" : waiting ? (s.login.switching ? "switching accounts: sign in with the other one in the browser…" : "waiting for you in the browser…") : s.installed ? "not signed in" : installing ? "installing the composio CLI…" : "composio CLI is not installed on the home"}</span>
+    <SidePanel title="Composio" meta="signed in on the home, once; its connections bring the events">
+      <section className="md-card">
+        <ul className="machine-auths">
+          <li className="machine-auth">
+            <div className="machine-auth-head">
+              <Dot tone={s.signedIn ? "ok" : waiting ? "busy" : "idle"} />
+              <div className="machine-auth-name">
+                <span className="meta machine-auth-state">{signInLine(s, installing)}</span>
+              </div>
+              {!s.installed && (
+                <button type="button" className="button small" disabled={installing} onClick={() => void install()} title="Runs Composio's installer on the home (curl -fsSL https://composio.dev/install | bash)">
+                  {installing ? <LoaderCircle size={12} className="spin" /> : null} Install
+                </button>
+              )}
+              {s.signedIn && !waiting && (
+                <button type="button" className="button small quiet" disabled={busy} onClick={() => void signIn(true)} title="Sign in with another Composio account; the one you have comes back if you cancel">
+                  Switch account
+                </button>
+              )}
+              {waiting && (
+                <button type="button" className="button small quiet" disabled={busy} onClick={() => void cancel()}>
+                  Cancel
+                </button>
+              )}
+              {!s.signedIn && s.installed && (
+                <button type="button" className="button small" disabled={busy} onClick={() => void signIn()}>
+                  {waiting ? "Open again" : "Sign in"}
+                </button>
+              )}
             </div>
-            {!s.installed && (
-              <button type="button" className="button small" disabled={installing} onClick={() => void install()} title="Runs Composio's installer on the home (curl -fsSL https://composio.dev/install | bash)">
-                {installing ? <LoaderCircle size={12} className="spin" /> : null} Install
-              </button>
-            )}
-            {s.signedIn && !waiting && (
-              <button type="button" className="button small quiet" disabled={busy} onClick={() => void signIn(true)} title="Sign in with another Composio account; the one you have comes back if you cancel">
-                Switch account
-              </button>
-            )}
-            {waiting && (
-              <button type="button" className="button small quiet" disabled={busy} onClick={() => void cancel()}>
-                Cancel
-              </button>
-            )}
-            {!s.signedIn && s.installed && (
-              <button type="button" className="button small" disabled={busy} onClick={() => void signIn()}>
-                {waiting ? "Open again" : "Sign in"}
-              </button>
-            )}
-          </div>
-        </li>
-        <li className="machine-auth">
-          <div className="machine-auth-head">
-            <Dot tone={s.project ? "ok" : "idle"} />
-            <div className="machine-auth-name">
-              <span className="machine-auth-tool">Project</span>
-              <span className="meta machine-auth-state">{s.project ? `${s.project.name} · as user ${s.userId}` : "none yet"}</span>
-            </div>
-          </div>
-          {projects && (
-            <div className="machine-auth-body">
-              {projects.map((o) => (
-                <div key={o.orgId} className="live-projects">
-                  <span className="meta">{o.org}</span>
-                  {o.projects.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      className={`button small ${s.project?.id === p.id ? "primary" : "quiet"}`}
-                      onClick={() =>
-                        void liveUseProject(o.orgId, p.id, p.name).then((r) => {
-                          setError(r?.error ?? null);
-                          setProjects(null);
-                          refresh();
-                        })
-                      }
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </li>
-      </ul>
-      {error && <p className="machine-error home-error">{error}</p>}
-    </section>
+          </li>
+        </ul>
+      </section>
+      {error && <p className="machine-error">{error}</p>}
+    </SidePanel>
   );
 }
 
-function Accounts({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
+/** Which org and project jin's triggers live in: the current one, and the others to pick from. */
+function ProjectPanel({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
+  const [projects, setProjects] = useState<{ orgId: string; org: string; projects: { id: string; name: string }[] }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void liveProjects().then((r) => live && ("error" in r ? setError(r.error) : setProjects(r)));
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
-    <section className="md-card">
-      <div className="md-card-head is-static">
-        <h3>Accounts</h3>
-        <span className="meta">connected to the {s.project?.name ?? ""} project as {s.userId}</span>
-        <button type="button" className="button small quiet md-card-action" onClick={refresh} title="Check again">
-          <RefreshCw size={12} />
-        </button>
-      </div>
-      <ul className="machine-auths">
-        {s.accounts.map((a) => {
-          const ok = a.status === "ACTIVE";
-          return (
-            <li key={a.toolkit} className="machine-auth">
-              <div className="machine-auth-head">
-                <Dot tone={ok ? "ok" : a.status ? "bad" : "idle"} />
-                <div className="machine-auth-name">
-                  <span className="machine-auth-tool">{NAME[a.toolkit] ?? a.toolkit}</span>
-                  <span className="meta machine-auth-state">{ok ? "connected" : a.status ? a.status.toLowerCase() : "not connected"}</span>
-                </div>
+    <SidePanel title="Project" meta={s.project ? `${s.project.name} · as user ${s.userId}` : "the Composio project jin's triggers live in"}>
+      {error && <p className="machine-error">{error}</p>}
+      <section className="md-card">
+        <div className="md-card-body">
+          {!projects && !error && (
+            <p className="meta">
+              <LoaderCircle size={12} className="spin" /> Reading your projects…
+            </p>
+          )}
+          {projects?.map((o) => (
+            <div key={o.orgId} className="live-projects">
+              <span className="meta">{o.org}</span>
+              {o.projects.map((p) => (
                 <button
+                  key={p.id}
                   type="button"
-                  className={`button small ${ok ? "quiet" : ""}`}
+                  className={`button small ${s.project?.id === p.id ? "primary" : "quiet"}`}
                   onClick={() =>
-                    void liveConnect(a.toolkit).then((r) => {
-                      if ("error" in r) setError(r.error);
-                      else open(r.url);
+                    void liveUseProject(o.orgId, p.id, p.name).then((r) => {
+                      setError(r?.error ?? null);
+                      refresh();
                     })
                   }
                 >
-                  {ok ? "Reconnect" : "Connect"} <ExternalLink size={11} />
+                  {p.name}
                 </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p className="machine-error home-error">{error}</p>}
-    </section>
+              ))}
+            </div>
+          ))}
+        </div>
+      </section>
+    </SidePanel>
+  );
+}
+
+/** The apps connected to the project: connecting or reconnecting each. */
+function AccountsPanel({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <SidePanel
+      title="Accounts"
+      meta={`connected to the ${s.project?.name ?? ""} project as ${s.userId}`}
+      actions={
+        <button type="button" className="button small quiet icon-only" onClick={refresh} title="Check again" aria-label="Check again">
+          <RefreshCw size={12} />
+        </button>
+      }
+    >
+      <section className="md-card">
+        <ul className="machine-auths">
+          {s.accounts.map((a) => {
+            const ok = a.status === "ACTIVE";
+            return (
+              <li key={a.toolkit} className="machine-auth">
+                <div className="machine-auth-head">
+                  <Dot tone={ok ? "ok" : a.status ? "bad" : "idle"} />
+                  <div className="machine-auth-name">
+                    <span className="machine-auth-tool">{NAME[a.toolkit] ?? a.toolkit}</span>
+                    <span className="meta machine-auth-state">{ok ? "connected" : a.status ? a.status.toLowerCase() : "not connected"}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`button small ${ok ? "quiet" : ""}`}
+                    onClick={() =>
+                      void liveConnect(a.toolkit).then((r) => {
+                        if ("error" in r) setError(r.error);
+                        else open(r.url);
+                      })
+                    }
+                  >
+                    {ok ? "Reconnect" : "Connect"} <ExternalLink size={11} />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+      {error && <p className="machine-error">{error}</p>}
+    </SidePanel>
   );
 }
 
@@ -221,7 +244,8 @@ function LinearTeams({ chosen, onSave }: { chosen: string[]; onSave: (ids: strin
   );
 }
 
-function Events({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
+/** Which events come in: a switch each, and the Linear teams watched. */
+function EventsPanel({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [teams, setTeams] = useState(false);
@@ -233,111 +257,119 @@ function Events({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
     if (r) setError(r.error);
     refresh();
   };
-  const connected = new Set(s.accounts.filter((a) => a.status === "ACTIVE").map((a) => a.toolkit));
+  const connected = connectedSet(s);
   return (
-    <section className="md-card">
-      <div className="md-card-head is-static">
-        <h3>Events</h3>
-        <span className="meta">each goes to the feed and its desk; ones for you also notify</span>
-      </div>
-      <ul className="machine-auths">
-        {s.events.map((e) => (
-          <li key={e.kind} className="machine-auth">
-            <div className="machine-auth-head">
-              <label className="live-switch">
-                <input
-                  type="checkbox"
-                  checked={e.on}
-                  disabled={busy !== null || (!e.native && !connected.has(e.toolkit))}
-                  onChange={() => (e.kind === "linear" && !e.on ? setTeams(true) : void set(e.kind, !e.on))}
-                />
-                <span className="live-switch-track" />
-              </label>
-              <div className="machine-auth-name">
-                <span className="machine-auth-tool">{e.label}</span>
-                <span className="meta machine-auth-state">
-                  {busy === e.kind
-                    ? "updating…"
-                    : e.native
-                      ? e.on
-                        ? s.github?.error
-                          ? `gh: ${s.github.error}`
-                          : `watching ${e.triggers} PR${e.triggers === 1 ? "" : "s"} with gh${s.github?.lastCheck ? `, checked ${ago(s.github.lastCheck)} ago` : ""}`
-                        : "with gh on the home, every 2 minutes"
-                      : !connected.has(e.toolkit)
-                        ? `connect ${NAME[e.toolkit]} first`
-                        : e.on
-                          ? `${e.triggers} trigger${e.triggers === 1 ? "" : "s"} on`
-                          : ""}
-                </span>
+    <SidePanel title="Events" meta="each goes to the feed and its desk; ones for you also notify">
+      <section className="md-card">
+        <ul className="machine-auths">
+          {s.events.map((e) => (
+            <li key={e.kind} className="machine-auth">
+              <div className="machine-auth-head">
+                <label className="live-switch">
+                  <input
+                    type="checkbox"
+                    checked={e.on}
+                    disabled={busy !== null || (!e.native && !connected.has(e.toolkit))}
+                    onChange={() => (e.kind === "linear" && !e.on ? setTeams(true) : void set(e.kind, !e.on))}
+                  />
+                  <span className="live-switch-track" />
+                </label>
+                <div className="machine-auth-name">
+                  <span className="machine-auth-tool">{e.label}</span>
+                  <span className="meta machine-auth-state">
+                    {busy === e.kind
+                      ? "updating…"
+                      : e.native
+                        ? e.on
+                          ? s.github?.error
+                            ? `gh: ${s.github.error}`
+                            : `watching ${e.triggers} PR${e.triggers === 1 ? "" : "s"} with gh${s.github?.lastCheck ? `, checked ${ago(s.github.lastCheck)} ago` : ""}`
+                          : "with gh on the home, every 2 minutes"
+                        : !connected.has(e.toolkit)
+                          ? `connect ${NAME[e.toolkit]} first`
+                          : e.on
+                            ? `${e.triggers} trigger${e.triggers === 1 ? "" : "s"} on`
+                            : ""}
+                  </span>
+                </div>
+                {e.kind === "linear" && e.on && (
+                  <button type="button" className="button small quiet" onClick={() => setTeams((v) => !v)}>
+                    {s.linearTeams.length} team{s.linearTeams.length === 1 ? "" : "s"}
+                  </button>
+                )}
               </div>
-              {e.kind === "linear" && e.on && (
-                <button type="button" className="button small quiet" onClick={() => setTeams((v) => !v)}>
-                  {s.linearTeams.length} team{s.linearTeams.length === 1 ? "" : "s"}
-                </button>
-              )}
-            </div>
-            {e.kind === "linear" && teams && (
-              <div className="machine-auth-body">
-                <LinearTeams
-                  chosen={s.linearTeams}
-                  onSave={(ids) => {
-                    setTeams(false);
-                    void set("linear", true, ids);
-                  }}
-                />
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-      {error && <p className="machine-error home-error">{error}</p>}
-    </section>
-  );
-}
-
-function Listener({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
-  const tone = s.listener.state === "running" ? "ok" : s.listener.state === "starting" ? "busy" : s.listener.state === "down" ? "bad" : "idle";
-  return (
-    <section className="md-card">
-      <div className="md-card-head is-static">
-        <h3>Listening</h3>
-        <span className="meta">
-          <Dot tone={tone} /> {s.listener.state}
-          {s.listener.since && s.listener.state === "running" ? ` since ${ago(s.listener.since)} ago` : ""}
-        </span>
-        <button type="button" className="button small quiet md-card-action" onClick={() => void liveListener(true).then(refresh)} title="Restart the listener">
-          <RefreshCw size={12} />
-        </button>
-      </div>
-      {s.listener.error && <p className="machine-error home-error">{s.listener.error}</p>}
-      {s.recent.length === 0 ? (
-        <p className="meta live-empty">No events yet. They show here as they arrive.</p>
-      ) : (
-        <ul className="live-events">
-          {s.recent.map((e) => (
-            <li key={e.id} className={`live-event ${e.forYou ? "is-for-you" : ""}`}>
-              <span className="live-event-when">{ago(e.at)}</span>
-              <span className="live-event-tool">{NAME[e.toolkit] ?? e.toolkit}</span>
-              <span className="live-event-title" title={e.summary}>
-                {e.title}
-              </span>
-              {e.url && (
-                <button type="button" className="button small quiet icon-only" onClick={() => open(e.url!)} aria-label="Open">
-                  <ExternalLink size={12} />
-                </button>
+              {e.kind === "linear" && teams && (
+                <div className="machine-auth-body">
+                  <LinearTeams
+                    chosen={s.linearTeams}
+                    onSave={(ids) => {
+                      setTeams(false);
+                      void set("linear", true, ids);
+                    }}
+                  />
+                </div>
               )}
             </li>
           ))}
         </ul>
-      )}
-    </section>
+      </section>
+      {error && <p className="machine-error">{error}</p>}
+    </SidePanel>
   );
 }
 
-/** Live events from Slack, Linear, Notion, Gmail and GitHub through Composio, running on the home. */
+/** The listener: its state, restarting it, and the events as they arrive. */
+function ListeningPanel({ s, refresh }: { s: LiveStatus; refresh: () => void }) {
+  return (
+    <SidePanel
+      title="Listening"
+      badge={<Dot tone={listenerTone(s)} />}
+      meta={`${s.listener.state}${s.listener.since && s.listener.state === "running" ? ` since ${ago(s.listener.since)} ago` : ""}`}
+      actions={
+        <button type="button" className="button small quiet icon-only" onClick={() => void liveListener(true).then(refresh)} title="Restart the listener" aria-label="Restart the listener">
+          <RefreshCw size={12} />
+        </button>
+      }
+    >
+      {s.listener.error && <p className="machine-error">{s.listener.error}</p>}
+      <section className="md-card">
+        <div className="md-card-head is-static">
+          <h3>Recent</h3>
+          <span className="meta">{s.recent.length ? `${s.recent.length}` : "none yet"}</span>
+        </div>
+        {s.recent.length === 0 ? (
+          <p className="meta live-empty">No events yet. They show here as they arrive.</p>
+        ) : (
+          <ul className="live-events">
+            {s.recent.map((e) => (
+              <li key={e.id} className={`live-event ${e.forYou ? "is-for-you" : ""}`}>
+                <span className="live-event-when">{ago(e.at)}</span>
+                <span className="live-event-tool">{NAME[e.toolkit] ?? e.toolkit}</span>
+                <span className="live-event-title" title={e.summary}>
+                  {e.title}
+                </span>
+                {e.url && (
+                  <button type="button" className="button small quiet icon-only" onClick={() => open(e.url!)} aria-label="Open">
+                    <ExternalLink size={12} />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </SidePanel>
+  );
+}
+
+/**
+ * Live events from Slack, Linear, Notion, Gmail and GitHub through Composio, running on the home:
+ * each part a row in the main column, its detail beside it. Until it is set up, the side panel
+ * holds the next step; after, what is coming in.
+ */
 export function LiveEvents({ initial, home }: { initial: LiveStatus; home: string }) {
   const [s, setS] = useState(initial);
+  const [picked, setPicked] = useState<Part | null>(null);
   const refresh = () => void getLive().then(setS, () => {});
   useEffect(() => {
     const t = setInterval(() => {
@@ -345,30 +377,39 @@ export function LiveEvents({ initial, home }: { initial: LiveStatus; home: strin
     }, 4000);
     return () => clearInterval(t);
   }, []);
-  const ready = s.signedIn && s.project;
+  const ready = Boolean(s.signedIn && s.project);
+  const shown: Part = picked && (ready || picked === "composio" || (picked === "project" && s.signedIn)) ? picked : !s.signedIn ? "composio" : !s.project ? "project" : "listening";
+  const connected = connectedSet(s);
+  const on = s.events.filter((e) => e.on).length;
+  const Panel = { composio: ComposioPanel, project: ProjectPanel, accounts: AccountsPanel, events: EventsPanel, listening: ListeningPanel }[shown];
   return (
-    <div className="machines">
-      <header className="pane-header">
-        <div className="pane-title">
-          <span className="pane-name">Live events</span>
-          <span className="meta">Slack, Linear, Notion, Gmail and GitHub through Composio, on {home}</span>
-        </div>
-        {ready && s.listener.state === "running" && (
+    <SettingsPage
+      title="Live events"
+      meta={<>Slack, Linear, Notion, Gmail and GitHub through Composio, on {home}</>}
+      side={<Panel s={s} refresh={refresh} />}
+      actions={
+        ready && s.listener.state === "running" ? (
           <span className="meta setup-done">
             <Check size={12} className="step-done" /> listening
           </span>
+        ) : undefined
+      }
+    >
+      <PickCard title="Live events" meta={ready ? "pick one to see and change it" : "sign in and pick a project to start"}>
+        <PickRow picked={shown === "composio"} onPick={() => setPicked("composio")} lead={<Dot tone={s.signedIn ? "ok" : s.login.state === "waiting" ? "busy" : "idle"} />} name="Composio" detail={signInLine(s)} />
+        {s.signedIn && <PickRow picked={shown === "project"} onPick={() => setPicked("project")} lead={<Dot tone={s.project ? "ok" : "idle"} />} name="Project" detail={s.project ? `${s.project.name} · as user ${s.userId}` : "none yet"} />}
+        {ready && <PickRow picked={shown === "accounts"} onPick={() => setPicked("accounts")} lead={<Dot tone={connected.size ? "ok" : "idle"} />} name="Accounts" detail={`${connected.size} of ${s.accounts.length} connected`} />}
+        {ready && <PickRow picked={shown === "events"} onPick={() => setPicked("events")} lead={<Dot tone={on ? "ok" : "idle"} />} name="Events" detail={on ? `${on} of ${s.events.length} on` : "none on"} />}
+        {ready && (
+          <PickRow
+            picked={shown === "listening"}
+            onPick={() => setPicked("listening")}
+            lead={<Dot tone={listenerTone(s)} />}
+            name="Listening"
+            detail={`${s.listener.state}${s.listener.since && s.listener.state === "running" ? ` since ${ago(s.listener.since)} ago` : ""}${s.recent[0] ? ` · last event ${ago(s.recent[0].at)} ago` : ""}`}
+          />
         )}
-      </header>
-      <div className="machines-body is-single" data-scroll="y">
-        <main className="machines-main">
-          <article className="machine-detail">
-            <Account s={s} refresh={refresh} />
-            {ready && <Accounts s={s} refresh={refresh} />}
-            {ready && <Events s={s} refresh={refresh} />}
-            {ready && <Listener s={s} refresh={refresh} />}
-          </article>
-        </main>
-      </div>
-    </div>
+      </PickCard>
+    </SettingsPage>
   );
 }
