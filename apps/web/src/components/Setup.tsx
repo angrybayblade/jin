@@ -1,12 +1,13 @@
 "use client";
-import { SettingsPage } from "./SettingsPage";
-import { Check, FolderGit2, LoaderCircle, RefreshCw } from "lucide-react";
+import { PickCard, PickRow, SettingsPage, SidePanel } from "./SettingsPage";
+import { Check, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { cancelSetupSignIn, checkSetupAuth, getSetup, installSetupWorkspace, startSetupSignIn, submitSetupSignInCode, adoptSetupWorkspace } from "@/lib/actions";
 import type { SetupState } from "@/lib/daemon";
-import { InstallOptions, SignIn, type SignInActions, Steps } from "./Machines";
+import { SignInList, SignInPanel, type SignInActions } from "./Machines";
+import { AddWorkspacePanel, WorkspaceList, WorkspacePanel, type WorkspaceCtl } from "./MachineWorkspaces";
 
 const actions: SignInActions = {
   where: "this machine",
@@ -15,14 +16,19 @@ const actions: SignInActions = {
   code: submitSetupSignInCode,
 };
 
-/** First-run setup for this machine: a workspace, and gh and Claude Code signed in. */
+/** What jin needs signed in before it is ready (the rest can wait). */
+const NEEDED = ["gh", "claude"];
+
+type Picked = { kind: "add" } | { kind: "workspace"; id: string } | { kind: "signin"; tool: string } | { kind: "ready" };
+
+/**
+ * First-run setup for this machine: a workspace, and gh and Claude Code signed in. The main column
+ * gives each in a row; the side panel holds what is picked, and on its own the next step left.
+ */
 export function Setup({ initial }: { initial: SetupState }) {
   const router = useRouter();
   const [s, setS] = useState(initial);
-  const [path, setPath] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  // With a workspace already: adding another one (a repo, a folder).
-  const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const refresh = () => void getSetup().then(setS, () => {});
   useEffect(() => {
     const t = setInterval(() => {
@@ -30,107 +36,73 @@ export function Setup({ initial }: { initial: SetupState }) {
     }, 1500);
     return () => clearInterval(t);
   }, []);
-  const use = (p: string, provider?: string) =>
-    void adoptSetupWorkspace(p, provider).then((r) => {
-      setError(r?.error ?? null);
-      if (!r?.error) setAdding(false), setPath("");
-      refresh();
-      router.refresh();
-    });
-  const label = (id: string) => s.providers.find((p) => p.id === id)?.label ?? id;
+  const ctl: WorkspaceCtl = {
+    machine: "local",
+    where: "this machine",
+    list: s.workspaces,
+    candidates: s.candidates,
+    providers: s.providers,
+    step: s.install ?? null,
+    busy: false,
+    use: (provider, path) => adoptSetupWorkspace(path, provider).then((r) => (router.refresh(), r)),
+    install: (provider, source) => installSetupWorkspace(provider, source),
+    refresh,
+  };
   const installing = s.install?.state === "running";
+  const missing = s.auth.find((a) => NEEDED.includes(a.tool) && a.state !== "signed-in");
+  // Nothing picked: the next step left, or that jin is ready.
+  const next: Picked = !s.workspaces.length || installing ? { kind: "add" } : missing ? { kind: "signin", tool: missing.tool } : { kind: "ready" };
+  const shown = picked ?? next;
+  const row = shown.kind === "workspace" ? s.workspaces.find((w) => w.id === shown.id) : undefined;
+  const auth = shown.kind === "signin" ? s.auth.find((a) => a.tool === shown.tool) : undefined;
+  const side =
+    shown.kind === "add" ? (
+      <AddWorkspacePanel ctl={ctl} onAdded={() => setPicked(null)} />
+    ) : row ? (
+      <WorkspacePanel key={row.id} ctl={ctl} row={row} onGone={() => (setPicked(null), refresh(), router.refresh())} />
+    ) : auth ? (
+      <SignInPanel actions={actions} auth={auth} refresh={refresh} />
+    ) : (
+      <SidePanel
+        title={s.ready ? "jin is ready" : "Set up jin"}
+        meta={s.ready ? "a workspace, and GitHub and Claude Code signed in" : "a workspace, then GitHub and Claude Code signed in"}
+      >
+        <div className="side-about">
+          <p className="meta">jin&apos;s coding agents work in a workspace: your repos, and the tooling that gives each task its own checkouts. Signing in opens your browser; any code shows here.</p>
+        </div>
+      </SidePanel>
+    );
   return (
-    <SettingsPage title="Set up jin" meta={<>on this machine</>} actions={<>
-      {s.ready && (
-        <Link href="/" className="button small primary">
-          Open jin
-        </Link>
-      )}
-      </>}>
-        <section className="md-card">
-          <div className="md-card-head is-static">
-            <h3>Workspace</h3>
-            <span className="meta">where jin's coding agents work: your repos, and the tooling that gives each task its own checkouts</span>
-          </div>
-          <div className="md-card-body">
-          {s.workspaces.map((w) => (
-            <p key={w.id} className="setup-done">
-              <Check size={14} className="step-done" /> {w.id} ({label(w.adapter)}) at {w.root}
-            </p>
-          ))}
-          {s.install && <Steps steps={[s.install]} />}
-          {s.workspaces.length > 0 && !adding && !installing && (
-            <button type="button" className="button small quiet setup-other" onClick={() => setAdding(true)}>
-              Add another…
-            </button>
-          )}
-          {(s.workspaces.length === 0 || adding) && !installing && (
-            <div className="setup-options">
-              {s.candidates.map((c) => (
-                <div key={c.root} className="setup-option">
-                  <FolderGit2 size={14} />
-                  <span className="setup-option-path">{c.root}</span>
-                  <span className="meta setup-option-hint">{label(c.provider)}{c.preferred ? " · its tooling uses this one" : ""}</span>
-                  <button type="button" className="button small primary" onClick={() => use(c.root, c.provider)}>
-                    Use this one
-                  </button>
-                </div>
-              ))}
-              <form
-                className="machine-inline-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  use(path);
-                }}
-              >
-                <input className="machine-input" value={path} onChange={(e) => setPath(e.target.value)} placeholder={s.candidates.length ? "or another: ~/path/to/a/workspace or repo" : "~/path/to/a/workspace or repo"} spellCheck={false} />
-                <button type="submit" className="button small" disabled={!path.trim()}>
-                  Use
-                </button>
-              </form>
-              <InstallOptions
-                // One a workspace is already made from is not offered again, unless it takes a source (another repo).
-                providers={s.providers.filter((p) => p.source || !s.workspaces.some((w) => w.adapter === p.id))}
-                onInstall={(id, source) =>
-                  void installSetupWorkspace(id, source).then((r) => {
-                    setError(r?.error ?? null);
-                    if (!r?.error) setAdding(false);
-                    refresh();
-                  })
-                }
-              />
-            </div>
-          )}
-          {error && <p className="machine-error">{error}</p>}
-          </div>
-        </section>
-        <section className="md-card">
-          <div className="md-card-head is-static">
-            <h3>Sign-ins</h3>
-            <span className="meta">signing in opens your browser; any code shows here</span>
-            <button type="button" className="button small quiet md-card-action" onClick={() => void checkSetupAuth().then(refresh)} title="Check again">
-              <RefreshCw size={12} />
-            </button>
-          </div>
-          <ul className="machine-auths">
-            {s.auth.map((a) => (
-              <SignIn key={a.tool} actions={actions} auth={a} refresh={refresh} />
-            ))}
-          </ul>
-        </section>
-        {s.ready ? (
-          <p className="setup-done">
-            <Check size={14} className="step-done" /> jin is ready.{" "}
-            <Link href="/" className="machine-link">
-              Open it
-            </Link>
-          </p>
-        ) : (
-          <p className="meta setup-done">
-            {installing ? <LoaderCircle size={12} className="spin" /> : null}
-            {s.workspaces.length === 0 ? "Pick a workspace" : "Sign in to GitHub and Claude Code"} to finish.
-          </p>
-        )}
+    <SettingsPage
+      title="Set up jin"
+      meta={<>on this machine</>}
+      side={side}
+      actions={
+        s.ready && (
+          <Link href="/" className="button small primary">
+            Open jin
+          </Link>
+        )
+      }
+    >
+      <WorkspaceList
+        ctl={ctl}
+        picked={shown.kind === "workspace" ? shown.id : null}
+        adding={shown.kind === "add"}
+        onPick={(id) => setPicked({ kind: "workspace", id })}
+        onAdd={() => setPicked({ kind: "add" })}
+        onStep={() => setPicked({ kind: "add" })}
+      />
+      <SignInList auths={s.auth} meta="signing in opens your browser; any code shows here" onCheck={() => void checkSetupAuth().then(refresh)} picked={auth?.tool ?? null} onPick={(tool) => setPicked({ kind: "signin", tool })} />
+      <PickCard title="Ready">
+        <PickRow
+          picked={shown.kind === "ready"}
+          onPick={() => setPicked({ kind: "ready" })}
+          lead={s.ready ? <Check size={14} className="step-done" /> : installing ? <LoaderCircle size={14} className="spin" /> : <span className="machine-dot is-idle" />}
+          name={s.ready ? "jin is ready" : "Not yet"}
+          detail={s.ready ? "open it from the header" : !s.workspaces.length ? "pick a workspace to finish" : "sign in to GitHub and Claude Code to finish"}
+        />
+      </PickCard>
     </SettingsPage>
   );
 }

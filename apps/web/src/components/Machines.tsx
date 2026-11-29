@@ -169,7 +169,7 @@ export function SignInPanel({ actions, auth, refresh }: { actions: SignInActions
 }
 
 /** A sign-in with what it takes, in the side panel (which names it). */
-export function SignIn({ actions, auth, refresh }: { actions: SignInActions; auth: MachineAuth; refresh: () => void }) {
+function SignIn({ actions, auth, refresh }: { actions: SignInActions; auth: MachineAuth; refresh: () => void }) {
   const [code, setCode] = useState("");
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
