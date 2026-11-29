@@ -1004,8 +1004,41 @@ p.machine-auth-body {
   margin: 0;
 }
 
-.ws-installing {
-  margin-top: var(--space-2);
+/* A sign-in, or a workspace being installed, as a row: its mark, its name, a few words, the chevron. */
+.si-row,
+.ws-step-row {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+.si-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--type-meta);
+}
+/* A card that is one line (setup, the home): picking it opens it in the side panel, tinted while it
+   is open there (never an outline). */
+.md-card > button.md-card-head:hover {
+  background: var(--hover);
+}
+.md-card > button.md-card-head.is-picked {
+  background: var(--accent-tint);
+}
+.md-card > button.md-card-head:focus-visible {
+  outline: none;
+  background: var(--accent-tint);
+}
+.md-card-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+}
+.home-panel-body {
+  display: grid;
+  gap: var(--space-2);
+}
+.home-panel-body p {
+  margin: 0;
 }
 .md-card-action.is-picked {
   background: var(--accent-tint);

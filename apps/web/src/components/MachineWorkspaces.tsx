@@ -2,7 +2,7 @@
 
 import { SidePanel } from "@/components/MachineAgents";
 import { InstallOptions, Steps } from "@/components/Machines";
-import { Boxes, ChevronRight, FolderGit2, GitBranch, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Boxes, ChevronRight, CircleAlert, FolderGit2, GitBranch, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { forgetWorkspace, listWorkspaces, workspaceRepos } from "@/lib/actions";
 import type { DetectedWorkspace, MachineStep, Repo, WorkspaceProviderView } from "@/lib/daemon";
@@ -44,9 +44,13 @@ export function useWorkspaceList(machine: string, enabled: boolean, key: unknown
 const isRepo = (w: { adapter: string }) => w.adapter === "git";
 const kindLabel = (ctl: WorkspaceCtl, adapter: string) => ctl.providers.find((p) => p.id === adapter)?.label ?? adapter;
 
-/** The main column's list: each workspace and git repo, picked to manage it in the side panel; Add opens adding one there. */
-export function WorkspaceList({ ctl, picked, onPick, onAdd, adding }: { ctl: WorkspaceCtl; picked: string | null; onPick: (id: string) => void; onAdd: () => void; adding: boolean }) {
+/**
+ * The main column's list: each workspace and git repo, picked to manage it in the side panel; Add
+ * opens adding one there. One being installed is a row too: its steps show in the side panel.
+ */
+export function WorkspaceList({ ctl, picked, onPick, onAdd, onStep, adding }: { ctl: WorkspaceCtl; picked: string | null; onPick: (id: string) => void; onAdd: () => void; onStep: () => void; adding: boolean }) {
   const running = ctl.step?.state === "running";
+  const failed = ctl.step?.state === "failed";
   const list = ctl.list ?? [];
   return (
     <section className="md-card">
@@ -88,10 +92,13 @@ export function WorkspaceList({ ctl, picked, onPick, onAdd, adding }: { ctl: Wor
             })}
           </ul>
         )}
-        {running && ctl.step && (
-          <div className="ws-installing">
-            <Steps steps={[ctl.step]} />
-          </div>
+        {ctl.step && (running || failed) && (
+          <button type="button" className={`ws-row ws-step-row ${adding ? "is-picked" : ""}`} onClick={onStep} aria-pressed={adding}>
+            {running ? <LoaderCircle size={14} className="spin ws-icon" /> : <CircleAlert size={14} className="step-failed" />}
+            <span className="ws-name">{ctl.step.label}</span>
+            <span className="si-state">{running ? "its progress is beside" : "it stopped; why is beside"}</span>
+            <ChevronRight size={13} className="ws-chevron" aria-hidden />
+          </button>
         )}
       </div>
     </section>

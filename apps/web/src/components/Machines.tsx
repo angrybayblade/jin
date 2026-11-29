@@ -1,7 +1,7 @@
 "use client";
 import { AgentPanel, AgentSelector, SidePanel, useMachineAgents } from "@/components/MachineAgents";
 import { Empty } from "@/components/States";
-import { Check, ChevronDown, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Plus, RefreshCw, Server, Trash2, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Plus, RefreshCw, Server, Trash2, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -112,6 +112,63 @@ export interface SignInActions {
   token?: (tool: string, token: string) => Promise<{ error: string } | null>;
 }
 
+/** A sign-in's state in a few words: for its row in the main column and its head in the side panel. */
+function authLine(auth: MachineAuth): string | undefined {
+  if (auth.state === "signed-in") return auth.providers ? `Signed in to ${auth.account ?? "a provider"}` : `Signed in${auth.account ? ` as ${auth.account}` : ""}`;
+  if (auth.state === "missing") return "Not installed";
+  if (auth.state === "waiting") return "Waiting for you";
+  if (auth.state === "unknown") return "Checking…";
+  if (auth.state === "failed") return "Sign-in failed";
+  return auth.why;
+}
+const authTone = (auth: MachineAuth) => (auth.state === "signed-in" ? "ok" : auth.state === "waiting" ? "busy" : auth.state === "failed" ? "bad" : "idle");
+
+/**
+ * The main column's sign-ins: a row each, in a few words; picking one opens it in the side panel,
+ * where signing in happens.
+ */
+export function SignInList({ auths, meta, onCheck, picked, onPick }: { auths: MachineAuth[]; meta: string; onCheck: () => void; picked: string | null; onPick: (tool: string) => void }) {
+  return (
+    <section className="md-card">
+      <div className="md-card-head is-static">
+        <h3>Sign-ins</h3>
+        <span className="meta">{meta}</span>
+        <button type="button" className="button small quiet md-card-action" onClick={onCheck} title="Check again">
+          <RefreshCw size={12} />
+        </button>
+      </div>
+      <div className="md-card-body">
+        <ul className="ws-list">
+          {auths.map((a) => (
+            <li key={a.tool}>
+              <button type="button" className={`ws-row si-row ${picked === a.tool ? "is-picked" : ""}`} onClick={() => onPick(a.tool)} aria-pressed={picked === a.tool}>
+                <span className={`machine-dot is-${authTone(a)}`} />
+                <span className="ws-name">{a.label}</span>
+                <span className="si-state">{authLine(a)}</span>
+                <ChevronRight size={13} className="ws-chevron" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+/** One sign-in in the side panel: its state, signing in (the link, the code, a token) and what went wrong. */
+export function SignInPanel({ actions, auth, refresh }: { actions: SignInActions; auth: MachineAuth; refresh: () => void }) {
+  return (
+    <SidePanel title={auth.label} meta={`signs in on ${actions.where}; no credentials are copied`}>
+      <section className="md-card">
+        <ul className="machine-auths">
+          <SignIn key={auth.tool} actions={actions} auth={auth} refresh={refresh} />
+        </ul>
+      </section>
+    </SidePanel>
+  );
+}
+
+/** A sign-in with what it takes, in the side panel (which names it). */
 export function SignIn({ actions, auth, refresh }: { actions: SignInActions; auth: MachineAuth; refresh: () => void }) {
   const [code, setCode] = useState("");
   const [token, setToken] = useState("");
@@ -122,23 +179,10 @@ export function SignIn({ actions, auth, refresh }: { actions: SignInActions; aut
   return (
     <li className={`machine-auth is-${auth.state}`}>
       <div className="machine-auth-head">
-        <span className={`machine-dot is-${signedIn ? "ok" : auth.state === "waiting" ? "busy" : auth.state === "failed" ? "bad" : "idle"}`} />
+        <span className={`machine-dot is-${authTone(auth)}`} />
         <div className="machine-auth-name">
-          <span className="machine-auth-tool">{auth.label}</span>
           <span className="meta machine-auth-state" title={auth.state === "signed-out" ? auth.why : undefined}>
-            {signedIn
-              ? auth.providers
-                ? `Signed in to ${auth.account ?? "a provider"}`
-                : `Signed in${auth.account ? ` as ${auth.account}` : ""}`
-              : auth.state === "missing"
-                ? "Not installed"
-                : auth.state === "waiting"
-                  ? "Waiting for you"
-                  : auth.state === "unknown"
-                    ? "Checking…"
-                    : auth.state === "failed"
-                      ? "Sign-in failed"
-                      : auth.why}
+            {authLine(auth)}
           </span>
         </div>
         {auth.tokenHint && actions.token && !signedIn && auth.state !== "missing" && auth.state !== "waiting" && !showToken && (
@@ -236,8 +280,20 @@ export function SignIn({ actions, auth, refresh }: { actions: SignInActions; aut
   );
 }
 
-/** What the side panel shows: the picked coding agent, a workspace to manage or adding one, a forwarded port or forwarding one. */
-type Side = { kind: "agent" } | { kind: "workspace"; id: string } | { kind: "add" } | { kind: "port"; id: string } | { kind: "add-port" };
+/**
+ * What the side panel shows: the main column gives each part of a machine in a line or a row, and
+ * the side panel holds its detail: setup's steps, a sign-in, the picked coding agent, a workspace
+ * to manage or adding one, a forwarded port or forwarding one, the home.
+ */
+type Side =
+  | { kind: "agent" }
+  | { kind: "setup" }
+  | { kind: "signin"; tool: string }
+  | { kind: "workspace"; id: string }
+  | { kind: "add" }
+  | { kind: "port"; id: string }
+  | { kind: "add-port" }
+  | { kind: "home" };
 
 /** The side panel's choice, and after adding, the new workspace picked once it shows in the list. */
 function useSide(list: WorkspaceRow[] | null) {
@@ -311,7 +367,21 @@ const movedLine = (m: HomeMoved) =>
  * Using a machine as jin's always-on home (the hub). Switching moves everything the home holds
  * from where it is now (the old home, or this machine); stopping brings it back here.
  */
-function Home({ machine, current, refresh }: { machine: Machine; current: string; refresh: () => void }) {
+/** The main column's line for the home: what it means here; picking it opens it in the side panel. */
+function HomeRow({ machine, picked, onPick }: { machine: Machine; picked: boolean; onPick: () => void }) {
+  return (
+    <section className="md-card">
+      <button type="button" className={`md-card-head ${picked ? "is-picked" : ""}`} onClick={onPick} aria-pressed={picked}>
+        <h3>Home</h3>
+        <span className="meta">{machine.home ? "jin's always-on home; this machine is attached to it" : "run jin's main daemon here, always on"}</span>
+        <ChevronRight size={13} className="md-card-chevron" aria-hidden />
+      </button>
+    </section>
+  );
+}
+
+/** The home in the side panel: making this machine the home, or, once it is, its key and connections, and bringing the home back. */
+function HomePanel({ machine, current, refresh }: { machine: Machine; current: string; refresh: () => void }) {
   const router = useRouter();
   const [key, setKey] = useState<string | null>(null);
   const [connected, setConnected] = useState<{ id: string; ok: boolean; error?: string }[] | null>(null);
@@ -332,13 +402,13 @@ function Home({ machine, current, refresh }: { machine: Machine; current: string
   const last = moved ?? machine.lastMove?.moved ?? null;
   if (!machine.home) {
     return (
-      <section className="md-card">
-        <div className="md-card-head is-static">
-          <h3>Home</h3>
-          <span className="meta">run jin's main daemon here, always on</span>
+      <SidePanel
+        title="Home"
+        meta={`run jin's main daemon on ${machine.label}, always on`}
+        actions={
           <button
             type="button"
-            className={`button small md-card-action ${armed === "switch" ? "primary" : ""}`}
+            className={`button small ${armed === "switch" ? "primary" : ""}`}
             disabled={busy !== null || !machine.connected}
             onClick={() => (armed === "switch" ? (setArmed(null), void run("switch", setMachineHome(machine.id, true), (r) => setMoved(r.moved))) : setArmed("switch"))}
           >
@@ -352,8 +422,9 @@ function Home({ machine, current, refresh }: { machine: Machine; current: string
               "Use as home"
             )}
           </button>
-        </div>
-        <div className="md-card-body">
+        }
+      >
+        <div className="home-panel-body">
           {armed === "switch" && (
             <p className="machine-notice">
               Your chats, the desk, docs, memory and their settings move from {current} to {machine.label}, and the app switches to it. {current === "this machine" ? "This machine" : current} stops running the desk. Click again to confirm.
@@ -366,25 +437,28 @@ function Home({ machine, current, refresh }: { machine: Machine; current: string
           </p>
           {error && <p className="machine-error">{error}</p>}
         </div>
-      </section>
+      </SidePanel>
     );
   }
   return (
-    <section className="md-card">
-      <div className="md-card-head is-static">
-        <h3>Home</h3>
-        <span className="meta">jin&apos;s always-on home; this machine is attached to it</span>
+    <SidePanel
+      title="Home"
+      badge={<span className="machine-pill is-home">home</span>}
+      meta="jin's always-on home; this machine is attached to it"
+      actions={
         <button
           type="button"
-          className={`button small quiet md-card-action ${armed === "stop" ? "is-armed" : ""}`}
+          className={`button small quiet ${armed === "stop" ? "is-armed" : ""}`}
           disabled={busy !== null}
           onClick={() => (armed === "stop" ? (setArmed(null), void run("stop", setMachineHome(machine.id, false), () => {})) : setArmed("stop"))}
           title="Bring the home back to this machine"
         >
           {busy === "stop" ? <LoaderCircle size={12} className="spin" /> : null} {armed === "stop" ? "Click again to bring it here" : "Stop"}
         </button>
-      </div>
-      {armed === "stop" && <p className="machine-notice home-error">Your chats, the desk, docs and memory move back to this machine, and {machine.label} stops running the desk.</p>}
+      }
+    >
+      {armed === "stop" && <p className="machine-notice">Your chats, the desk, docs and memory move back to this machine, and {machine.label} stops running the desk.</p>}
+      <section className="md-card">
       <ul className="home-steps">
         <li className="home-step">
           <span className="home-step-icon">{last ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
@@ -441,8 +515,9 @@ function Home({ machine, current, refresh }: { machine: Machine; current: string
           )}
         </li>
       </ul>
-      {error && <p className="machine-error home-error">{error}</p>}
-    </section>
+      </section>
+      {error && <p className="machine-error">{error}</p>}
+    </SidePanel>
   );
 }
 
@@ -469,10 +544,8 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
     code: (t, c) => submitMachineSignInCode(m.id, t, c),
     token: (tool, tok) => setMachineToolToken(m.id, tool, tok),
   };
-  const [showSteps, setShowSteps] = useState(!ready);
-  // Onboarding shows its steps; once everything is done they fold into one line.
-  useEffect(() => setShowSteps(!ready), [ready]);
   const doneSteps = m.steps.filter((x) => x.state === "done").length;
+  const setupLine = ready ? "done" : m.busy ? `step ${Math.min(doneSteps + 1, m.steps.length)} of ${m.steps.length}` : m.steps.some((x) => x.state === "failed") ? "stopped" : `${doneSteps} of ${m.steps.length}`;
   const tunnelPort = m.localPort ? `127.0.0.1:${m.localPort}` : null;
   const ws = useWorkspaceList(m.id, ready && m.connected, `${m.workspace}:${m.workspaceStep?.state}`);
   const ctl: WorkspaceCtl = {
@@ -497,6 +570,24 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
     ) : picked ? (
       <PortPanel key={picked.id} machine={m.id} where={m.label} forward={picked} onGone={() => (setSide({ kind: "agent" }), refresh())} />
     ) : null;
+  const signIn = side.kind === "signin" ? m.auth.find((a) => a.tool === side.tool) : undefined;
+  // Until setup is done, its steps are the side panel.
+  const panel =
+    !ready || side.kind === "setup" ? (
+      <SidePanel title="Setup" meta={`jin on ${m.label}: ${setupLine}`}>
+        <section className="md-card">
+          <div className="md-card-body">
+            <Steps steps={m.steps} />
+          </div>
+        </section>
+      </SidePanel>
+    ) : signIn ? (
+      <SignInPanel actions={signInActions} auth={signIn} refresh={refresh} />
+    ) : side.kind === "home" ? (
+      <HomePanel machine={m} current={homeLabel} refresh={refresh} />
+    ) : (
+      (portSide ?? <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine={m.id} name={m.label} />} />)
+    );
   return (
     <div className="machine-page">
     <article className="machine-detail">
@@ -556,41 +647,25 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
       )}
 
       <section className="md-card">
-        <button type="button" className="md-card-head" onClick={() => setShowSteps((v) => !v)} aria-expanded={showSteps}>
-          {showSteps ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        <button type="button" className={`md-card-head ${!ready || side.kind === "setup" ? "is-picked" : ""}`} onClick={() => setSide({ kind: "setup" })} aria-pressed={!ready || side.kind === "setup"}>
           <h3>Setup</h3>
-          <span className="meta">
-            {ready ? "done" : m.busy ? `step ${Math.min(doneSteps + 1, m.steps.length)} of ${m.steps.length}` : m.steps.some((x) => x.state === "failed") ? "stopped" : `${doneSteps} of ${m.steps.length}`}
-          </span>
+          <span className="meta">{setupLine}</span>
+          <ChevronRight size={13} className="md-card-chevron" aria-hidden />
         </button>
-        {(showSteps || !ready) && <Steps steps={m.steps} />}
       </section>
 
       {ready && (
         <>
-          <section className="md-card">
-            <div className="md-card-head is-static">
-              <h3>Sign-ins</h3>
-              <span className="meta">run on {m.label}; no credentials are copied</span>
-              <button type="button" className="button small quiet md-card-action" onClick={() => void checkMachineAuth(m.id).then(refresh)} title="Check again">
-                <RefreshCw size={12} />
-              </button>
-            </div>
-            <ul className="machine-auths">
-              {m.auth.map((a) => (
-                <SignIn key={a.tool} actions={signInActions} auth={a} refresh={refresh} />
-              ))}
-            </ul>
-          </section>
-          <WorkspaceList ctl={ctl} picked={side.kind === "workspace" ? side.id : null} adding={side.kind === "add"} onPick={(id) => setSide({ kind: "workspace", id })} onAdd={() => (setSide({ kind: "add" }), ctl.detect?.())} />
+          <SignInList auths={m.auth} meta={`run on ${m.label}; no credentials are copied`} onCheck={() => void checkMachineAuth(m.id).then(refresh)} picked={signIn?.tool ?? null} onPick={(tool) => setSide({ kind: "signin", tool })} />
+          <WorkspaceList ctl={ctl} picked={side.kind === "workspace" ? side.id : null} adding={side.kind === "add"} onPick={(id) => setSide({ kind: "workspace", id })} onAdd={() => (setSide({ kind: "add" }), ctl.detect?.())} onStep={() => setSide({ kind: "add" })} />
           {!m.attached && <PortList where={m.label} forwards={forwards} picked={side.kind === "port" ? side.id : null} adding={side.kind === "add-port"} onPick={(id) => setSide({ kind: "port", id })} onAdd={() => setSide({ kind: "add-port" })} />}
           <AgentSelector agents={ag.agents} error={ag.error} pick={side.kind === "agent" ? ag.pick : null} onPick={(id) => (ag.setPick(id), setSide({ kind: "agent" }))} name={m.label} />
-          <Home machine={m} current={homeLabel} refresh={refresh} />
+          <HomeRow machine={m} picked={side.kind === "home"} onPick={() => setSide({ kind: "home" })} />
         </>
       )}
     </article>
-    {/* Beside it on a wide screen: the picked coding agent's settings, a workspace or a port to manage, or adding one. */}
-    {ready && (portSide ?? <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine={m.id} name={m.label} />} />)}
+    {/* Beside it on a wide screen: the detail of what is picked in the main column. */}
+    {panel}
     </div>
   );
 }
@@ -641,6 +716,7 @@ function LocalMachine() {
     refresh,
   };
   const { side, setSide, added } = useSide(ctl.list);
+  const signIn = side.kind === "signin" ? setup?.auth.find((a) => a.tool === side.tool) : undefined;
   return (
     <div className="machine-page">
       <article className="machine-detail">
@@ -682,24 +758,11 @@ function LocalMachine() {
             </dd>
           </div>
         </dl>
-        <section className="md-card">
-          <div className="md-card-head is-static">
-            <h3>Sign-ins</h3>
-            <span className="meta">on this machine</span>
-            <button type="button" className="button small quiet md-card-action" onClick={() => void checkSetupAuth().then(refresh)} title="Check again">
-              <RefreshCw size={12} />
-            </button>
-          </div>
-          <ul className="machine-auths">
-            {(setup?.auth ?? []).map((a) => (
-              <SignIn key={a.tool} actions={localSignIns} auth={a} refresh={refresh} />
-            ))}
-          </ul>
-        </section>
-        <WorkspaceList ctl={ctl} picked={side.kind === "workspace" ? side.id : null} adding={side.kind === "add"} onPick={(id) => setSide({ kind: "workspace", id })} onAdd={() => setSide({ kind: "add" })} />
+        <SignInList auths={setup?.auth ?? []} meta="on this machine" onCheck={() => void checkSetupAuth().then(refresh)} picked={signIn?.tool ?? null} onPick={(tool) => setSide({ kind: "signin", tool })} />
+        <WorkspaceList ctl={ctl} picked={side.kind === "workspace" ? side.id : null} adding={side.kind === "add"} onPick={(id) => setSide({ kind: "workspace", id })} onAdd={() => setSide({ kind: "add" })} onStep={() => setSide({ kind: "add" })} />
         <AgentSelector agents={ag.agents} error={ag.error} pick={side.kind === "agent" ? ag.pick : null} onPick={(id) => (ag.setPick(id), setSide({ kind: "agent" }))} name="this machine" />
       </article>
-      <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine="local" name="this machine" />} />
+      {signIn ? <SignInPanel actions={localSignIns} auth={signIn} refresh={refresh} /> : <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine="local" name="this machine" />} />}
     </div>
   );
 }
