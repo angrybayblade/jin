@@ -928,6 +928,82 @@ p.machine-auth-body {
   color: var(--ink);
   background: var(--hover);
 }
+/* A settings page's rows (PickRow): the same look as a machine's rows, each opening in the side panel. */
+.pick-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pick-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.pick-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 7px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pick-row:hover {
+  background: var(--hover);
+}
+.pick-row.is-picked,
+.pick-row:focus-visible {
+  outline: none;
+  background: var(--accent-tint);
+}
+.pick-row > svg:first-child {
+  flex: none;
+  color: var(--secondary);
+}
+.pick-name {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.pick-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--type-meta);
+}
+.pick-chevron {
+  flex: none;
+  color: var(--muted);
+  opacity: 0;
+}
+.pick-row:hover .pick-chevron,
+.pick-row.is-picked .pick-chevron {
+  opacity: 1;
+}
+/* The text of an overview panel (nothing picked): what the page is for. */
+.side-about {
+  display: grid;
+  gap: var(--space-2);
+}
+.side-about p {
+  margin: 0;
+}
+
 .ws-installing {
   margin-top: var(--space-2);
 }

@@ -1,4 +1,5 @@
 "use client";
+import { SidePanel } from "@/components/SettingsPage";
 import { LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { AgentSettingsEditor } from "@/components/AgentSettings";
@@ -90,26 +91,6 @@ export function AgentSelector({ agents, error, pick, onPick, name }: { agents: M
   );
 }
 
-/** The side panel: a title, what it is, its actions, and the settings of whatever the main column picked. */
-export function SidePanel({ title, badge, meta, actions, children }: { title: string; badge?: React.ReactNode; meta?: string; actions?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="machine-side-col">
-      <aside className="machine-side" aria-label={title}>
-        <header className="md-head">
-          <div className="md-title">
-            <div className="md-name">
-              <h2>{title}</h2>
-              {badge}
-            </div>
-            {meta && <span className="meta">{meta}</span>}
-          </div>
-          {actions && <div className="md-actions">{actions}</div>}
-        </header>
-        {children}
-      </aside>
-    </div>
-  );
-}
 
 /** One agent in the side panel: whether it is the default (and making it so), and its settings. */
 export function AgentPanel({ agent, isDefault, machine, name, makeDefault }: { agent: Agent; isDefault: boolean; machine: string; name: string; makeDefault: (id: AgentId) => Promise<string | null> }) {
@@ -204,3 +185,5 @@ function AgentSettingsCard({ agent, label, machine, name }: { agent: HarnessSett
     );
   return <AgentSettingsEditor key={file.hash} initial={file} machine={machine} name={name} label={label} onSaved={setFile} />;
 }
+
+export { SidePanel };
