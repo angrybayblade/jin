@@ -65,7 +65,7 @@ export interface Step {
 export type AuthTool = string;
 export interface AuthState {
   tool: AuthTool;
-  state: "unknown" | "signed-in" | "signed-out" | "missing" | "waiting" | "failed";
+  state: "unknown" | "signed-in" | "signed-out" | "missing" | "installing" | "waiting" | "failed";
   /** Who is signed in, when the tool says. */
   account: string | null;
   /** While signing in: where to go, and the code to enter there (or that the page gives back). */
@@ -74,6 +74,9 @@ export interface AuthState {
   /** Claude Code: the sign-in page shows a code you paste back here. */
   needsCode: boolean;
   error: string | null;
+  /** Installing it from jin: the last lines it printed, and that it was just installed (so it asks you to sign in). */
+  installLog?: string[];
+  installed?: boolean;
 }
 
 export interface MachineView extends Omit<MachineRecord, "token"> {
@@ -88,7 +91,7 @@ export interface MachineView extends Omit<MachineRecord, "token"> {
   workspaceCandidates: Detected[] | null;
   /** The kinds of workspace jin can set up there. */
   providers: ProviderView[];
-  auth: AuthState[];
+  auth: (AuthState & ToolView)[];
   /** Its ports reached here (`localhost:<local>` → its `localhost:<remote>`). */
   forwards: ForwardView[];
   /** What moved over when it last became the home. */
@@ -209,9 +212,15 @@ export interface ToolView {
   tokenHint: string | null;
   providers?: boolean;
   signInHint?: string | null;
+  /** jin can install it on the machine when it is missing. */
+  installable?: boolean;
 }
 
 export function describeTool(tool: AuthTool): ToolView {
+  return { ...toolView(tool), installable: installScript(tool) !== null };
+}
+
+function toolView(tool: AuthTool): ToolView {
   if (tool === "gh") return { label: "GitHub (gh)", why: "Clones the workspace's repos; PRs and checks.", optional: false, tokenHint: null };
   if (tool === "claude") return { label: "Claude Code", why: "Runs Claude Code and jin's chats there.", optional: false, tokenHint: null };
   if (tool === "codex") return { label: "Codex", why: "Runs Codex there, when it is the machine's coding agent.", optional: true, tokenHint: null };
@@ -266,6 +275,15 @@ install_gh() {
   echo "gh $v, in ~/.local/bin"
 }`;
 const CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1";
+
+/**
+ * POSIX sh that installs one missing tool (gh, Claude Code, or a workspace's tool that says how),
+ * printing what it does; null when jin cannot install it.
+ */
+export function installScript(tool: AuthTool): string | null {
+  const how = tool === "gh" ? `echo "installing gh"; install_gh` : tool === "claude" ? `echo "installing Claude Code"; ${CLAUDE_INSTALL}` : (providerTools().find((t) => t.id === tool)?.install ?? null);
+  return how ? `set -e\n${PATH_LINE}\n${INSTALL_HELPERS}\n${GH_INSTALL}\n${how}\n` : null;
+}
 
 const TOOLS_SCRIPT = () => `
 set -e
@@ -1086,15 +1104,40 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     this.auth.set(id, all);
   }
 
-  /** Ask the machine who is signed in to gh, Claude Code and Doppler. */
-  async checkAuth(id: string) {
+  /** Ask the machine who is signed in to gh, Claude Code and Doppler. `installed`: the tool just installed, read again although it still says "installing". */
+  async checkAuth(id: string, installed?: AuthTool) {
     const m = this.record(id);
     const { out } = await this.ssh(m.host, AUTH_STATUS_SCRIPT(), () => {});
     const found = readAuthStatus(out);
     for (const [tool, s] of Object.entries(found) as [AuthTool, { state: AuthState["state"]; account: string | null }][]) {
       if (this.signIns.has(`${id}:${tool}`)) continue; // a sign-in in progress keeps its link and code
+      if (this.authOf(id, tool).state === "installing" && tool !== installed) continue;
       this.setAuth(id, tool, { state: s.state, account: s.account, url: null, code: null, needsCode: false, error: null });
     }
+  }
+
+  /**
+   * Install a missing tool on the machine (its sign-in row offers it); what it prints shows as it
+   * goes, and once it is there the row asks you to sign in.
+   */
+  install(id: string, tool: AuthTool) {
+    const script = installScript(tool);
+    if (!script) throw new HttpError(400, `jin cannot install ${describeTool(tool).label}; install it on the machine yourself`);
+    if (this.authOf(id, tool).state === "installing") throw new HttpError(409, `${describeTool(tool).label} is already being installed`);
+    const m = this.record(id);
+    const log: string[] = [];
+    this.setAuth(id, tool, { state: "installing", error: null, installLog: [], installed: false });
+    void this.ssh(m.host, script, (l) => {
+      log.push(l);
+      this.setAuth(id, tool, { installLog: log.slice(-8) });
+    })
+      .then(async ({ code }) => {
+        // Still "installing" until it is read again: the page follows it until then.
+        await this.checkAuth(id, tool).catch(() => {});
+        const there = this.authOf(id, tool).state !== "missing" && this.authOf(id, tool).state !== "installing";
+        this.setAuth(id, tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
+      })
+      .catch((err) => this.setAuth(id, tool, { state: "missing", error: String(err instanceof Error ? err.message : err) }));
   }
 
   /** Start a sign-in on the machine; its link and code show up in the machine's view. */
@@ -1104,6 +1147,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     const m = this.record(id);
     const key = `${id}:${tool}`;
     this.signIns.get(key)?.proc.kill();
+    this.setAuth(id, tool, { installed: false, installLog: undefined });
     // A terminal on the far end (-tt) so the tools print their prompts; BROWSER=false: there is none there.
     const proc = this.spawn(["ssh", ...SSH_OPTS, "-tt", m.host, `${PATH_LINE}; BROWSER=false ${signInCommand(tool)}`], { stdin: "pipe" });
     this.setAuth(id, tool, { state: "waiting", url: null, code: null, needsCode: false, error: null });
@@ -1262,6 +1306,10 @@ export function machineRoutes(router: Router, machines: Machines) {
     .on("DELETE", "/api/machines/:id/auth/:tool", (_req, p) => {
       machines.cancelSignIn(p.id!, tool(p.tool));
       return json(machines.view(p.id!));
+    })
+    .on("POST", "/api/machines/:id/auth/:tool/install", (_req, p) => {
+      machines.install(p.id!, tool(p.tool));
+      return json(machines.view(p.id!), 202);
     })
     .on("POST", "/api/machines/:id/auth/:tool/code", async (req, p) => {
       const { code } = await body<{ code?: string }>(req);

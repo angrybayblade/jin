@@ -90,3 +90,33 @@ test("stopping using a workspace forgets it (its files stay), not while it has o
   setup.useWorkspace(ws);
   expect(workspaces.map((w) => w.id)).toEqual(["composio"]);
 });
+
+test("a missing gh installs from jin, shows what it printed, then asks to sign in", async () => {
+  const base = mkdtempSync(join(tmpdir(), "jin-setup-"));
+  let there = false;
+  const out = (text: string, code = 0) => ({ stdout: new Response(text).body, stderr: new Response("").body, exited: Promise.resolve(code), kill() {} });
+  const spawn = ((cmd: string[]) => {
+    if (cmd[0] === "bash" && cmd[1] === "-s") return (there = true), out("installing gh\ngh 2.99.0, in ~/.local/bin\n");
+    return out(there ? "gh no\nclaude yes me@example.com\n" : "gh missing\nclaude yes me@example.com\n");
+  }) as never;
+  const setup = new LocalSetup({ home: join(base, "jin") } as Config, [], () => {}, spawn, join(base, "user"));
+  const gh = async () => (await setup.view()).auth.find((a) => a.tool === "gh")!;
+  expect(await gh()).toMatchObject({ state: "missing", installable: true });
+  expect((await setup.view()).auth.find((a) => a.tool === "codex")!.installable).toBe(false);
+  expect(() => setup.installTool("codex")).toThrow("jin cannot install Codex");
+  setup.installTool("gh");
+  expect((await gh()).state).toBe("installing");
+  for (let i = 0; i < 50 && (await gh()).state === "installing"; i++) await Bun.sleep(5);
+  expect(await gh()).toMatchObject({ state: "signed-out", installed: true, error: null, installLog: ["installing gh", "gh 2.99.0, in ~/.local/bin"] });
+});
+
+test("an install that leaves the tool missing says so", async () => {
+  const base = mkdtempSync(join(tmpdir(), "jin-setup-"));
+  const out = (text: string, code = 0) => ({ stdout: new Response(text).body, stderr: new Response("").body, exited: Promise.resolve(code), kill() {} });
+  const spawn = ((cmd: string[]) => (cmd[1] === "-s" ? out("gh: no release for riscv64\n", 1) : out("gh missing\n"))) as never;
+  const setup = new LocalSetup({ home: join(base, "jin") } as Config, [], () => {}, spawn, join(base, "user"));
+  setup.installTool("gh");
+  const gh = async () => (await setup.view()).auth.find((a) => a.tool === "gh")!;
+  for (let i = 0; i < 50 && (await gh()).state === "installing"; i++) await Bun.sleep(5);
+  expect(await gh()).toMatchObject({ state: "missing", error: "installing GitHub (gh) failed; see the log", installLog: ["gh: no release for riscv64"] });
+});

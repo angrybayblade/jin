@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { type Detected, detectionScript, installPlan, isWorkspaceAt, provider, PROVIDERS, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
 import { type Config, type WorkspaceConfig, workspaceFile } from "./config";
 import { body, HttpError, json, type Router } from "./http";
-import { AUTH_STATUS_SCRIPT, type AuthState, type AuthTool, authTools, defaultSpawn, describeTool, driveSignIn, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
+import { AUTH_STATUS_SCRIPT, type AuthState, type AuthTool, authTools, type ToolView, defaultSpawn, describeTool, driveSignIn, installScript, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
 
 /** What jin needs on this machine before it is useful, and how far along it is. */
 export interface SetupView {
@@ -15,7 +15,7 @@ export interface SetupView {
   candidates: Detected[];
   /** The kinds of workspace jin can use, and which it can install. */
   providers: ProviderView[];
-  auth: AuthState[];
+  auth: (AuthState & ToolView)[];
   install: Step | null;
   /** A workspace, and gh and Claude Code signed in. */
   ready: boolean;
@@ -104,7 +104,8 @@ export class LocalSetup {
   }
 
   /** Ask gh, Claude Code and the workspaces' tools who is signed in. */
-  async checkAuth() {
+  /** `installed`: the tool just installed, read again although it still says "installing". */
+  async checkAuth(installed?: AuthTool) {
     // As an argument, not on stdin: no tool it runs can read the script, or wait for input.
     const proc = this.spawn(["bash", "-c", AUTH_STATUS_SCRIPT()], { stdin: "ignore" });
     // Whatever happens to a tool, the check ends: after a minute it goes on with no answer (signed out).
@@ -112,13 +113,42 @@ export class LocalSetup {
     this.checked = true;
     for (const [tool, s] of Object.entries(readAuthStatus(out)) as [AuthTool, { state: AuthState["state"]; account: string | null }][]) {
       if (this.signIns.has(tool)) continue;
+      if (this.authOf(tool).state === "installing" && tool !== installed) continue;
       this.setAuth(tool, { state: s.state, account: s.account, url: null, code: null, needsCode: false, error: null });
     }
+  }
+
+  /** Install a missing tool here; once it is there its row asks you to sign in. */
+  installTool(tool: AuthTool) {
+    const script = installScript(tool);
+    if (!script) throw new HttpError(400, `jin cannot install ${describeTool(tool).label}; install it yourself`);
+    if (this.authOf(tool).state === "installing") throw new HttpError(409, `${describeTool(tool).label} is already being installed`);
+    const log: string[] = [];
+    const say = (l: string) => {
+      log.push(l);
+      this.setAuth(tool, { installLog: log.slice(-8) });
+    };
+    this.setAuth(tool, { state: "installing", error: null, installLog: [], installed: false });
+    void (async () => {
+      let code = 1;
+      try {
+        const proc = this.spawn(["bash", "-s"], { stdin: new Blob([script]) });
+        await Promise.all([lines(proc.stdout, say), lines(proc.stderr, say)]);
+        code = await proc.exited;
+      } catch (err) {
+        say(err instanceof Error ? err.message : String(err));
+      }
+      // Still "installing" until it is read again: the page follows it until then.
+      await this.checkAuth(tool).catch(() => {});
+      const there = this.authOf(tool).state !== "missing" && this.authOf(tool).state !== "installing";
+      this.setAuth(tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
+    })();
   }
 
   /** Sign in here, in a terminal (`script` gives the tool one), so it can open your browser. */
   signIn(tool: AuthTool) {
     this.signIns.get(tool)?.proc.kill();
+    this.setAuth(tool, { installed: false, installLog: undefined });
     const cmd = `${PATH_LINE}; ${signInCommand(tool)}`;
     const argv = process.platform === "darwin" ? ["script", "-q", "/dev/null", "/bin/bash", "-c", cmd] : ["script", "-qfec", cmd, "/dev/null"];
     const proc = this.spawn(argv, { stdin: "pipe" });
@@ -224,6 +254,10 @@ export function setupRoutes(router: Router, setup: LocalSetup) {
     .on("DELETE", "/api/setup/auth/:tool", async (_req, p) => {
       setup.cancelSignIn(tool(p.tool));
       return json(await setup.view());
+    })
+    .on("POST", "/api/setup/auth/:tool/install", async (_req, p) => {
+      setup.installTool(tool(p.tool));
+      return json(await setup.view(), 202);
     })
     .on("POST", "/api/setup/auth/:tool/code", async (req, p) => {
       const { code } = await body<{ code?: string }>(req);

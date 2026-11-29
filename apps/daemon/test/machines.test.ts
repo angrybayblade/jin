@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readDetections } from "../src/adapters";
-import { daemonScript, describeTool, machineId, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost } from "../src/machines";
+import { daemonScript, describeTool, installScript, machineId, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost } from "../src/machines";
 import { machineSetup } from "../src/config";
 
 test("a machine's id comes from its host, and never collides", () => {
@@ -173,4 +173,15 @@ test("a machine jin sets up runs no desk of its own, unless it is the home", () 
   const home = daemonScript(7317, "http://127.0.0.1:3917", undefined, true);
   expect(home).toContain('rm -f "$H/not-home"');
   expect(home).not.toContain('> "$H/not-home"');
+});
+
+test("gh installs from GitHub's release into ~/.local/bin, with no root; Codex has no installer yet", () => {
+  const gh = installScript("gh")!;
+  expect(gh).toContain("install_gh");
+  expect(gh).toContain("https://github.com/cli/cli/releases/download/v$v");
+  expect(gh).toContain('"$HOME/.local/bin/gh"');
+  expect(installScript("claude")).toContain("https://claude.ai/install.sh");
+  expect(installScript("codex")).toBeNull();
+  expect(describeTool("gh").installable).toBe(true);
+  expect(describeTool("pi").installable).toBe(false);
 });
