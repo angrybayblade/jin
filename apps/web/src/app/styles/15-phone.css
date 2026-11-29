@@ -222,7 +222,7 @@
   .work-toggle,
   .lane-more,
   .machines-item,
-  .hook-title {
+  .pick-row {
     min-height: var(--m-target);
   }
   .button,

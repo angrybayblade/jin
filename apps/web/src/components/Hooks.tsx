@@ -1,6 +1,5 @@
 "use client";
-import { SettingsPage } from "./SettingsPage";
-import { Empty } from "@/components/States";
+import { PickCard, PickRow, SettingsPage, SidePanel } from "./SettingsPage";
 import { Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -27,49 +26,45 @@ const parseFilter = (t: string): Record<string, string> =>
       }),
   );
 
-/** One hook: open to edit its event, filter and instructions. */
-function HookCard({ hook, s, onSaved, startOpen = false, onCancel }: { hook?: Hook; s: HooksStatus; onSaved: () => void; startOpen?: boolean; onCancel?: () => void }) {
-  const [open, setOpen] = useState(startOpen);
+/** One hook in the side panel: its event, filter and instructions to edit, and its recent runs. A new one when `hook` is absent. */
+function HookPanel({ hook, s, onSaved, onGone }: { hook?: Hook; s: HooksStatus; onSaved: (h: Hook) => void; onGone: () => void }) {
   const [d, setD] = useState<Draft>(toDraft(hook));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [armed, setArmed] = useState(false);
   const event = s.events.find((e) => e.id === d.event);
   const runs = hook ? s.runs.filter((r) => r.hookId === hook.id) : [];
-  const save = async (patch?: Partial<Hook>) => {
+  const changed = JSON.stringify(d) !== JSON.stringify(toDraft(hook));
+  const save = async () => {
     setBusy(true);
     setError(null);
-    const r = await saveHook(patch ? { id: hook!.id, ...patch } : { id: hook?.id, name: d.name, event: d.event, instructions: d.instructions, enabled: d.enabled, filter: parseFilter(d.filterText) });
+    const r = await saveHook({ id: hook?.id, name: d.name, event: d.event, instructions: d.instructions, enabled: d.enabled, filter: parseFilter(d.filterText) });
     setBusy(false);
     if ("error" in r) return setError(r.error);
-    if (!patch) setOpen(false);
-    onSaved();
+    onSaved(r);
   };
   const remove = async () => {
-    if (!hook || !confirm(`Delete the hook "${hook.name}"?`)) return;
+    if (!hook) return;
+    if (!armed) return setArmed(true);
     const r = await deleteHook(hook.id);
     if ("error" in r) setError(r.error);
-    else onSaved();
+    else onGone();
   };
   return (
-    <section className="md-card hook-card">
-      <div className="md-card-head is-static">
-        {hook && (
-          <label className="live-switch" title={hook.enabled ? "On" : "Off"}>
-            <input type="checkbox" checked={hook.enabled} disabled={busy} onChange={() => void save({ enabled: !hook.enabled })} />
-            <span className="live-switch-track" />
-          </label>
-        )}
-        <button type="button" className="hook-title" onClick={() => setOpen(!open)}>
-          <h3>{hook?.name ?? "New hook"}</h3>
-          <span className="meta">
-            {s.events.find((e) => e.id === (hook?.event ?? d.event))?.label}
-            {hook && Object.keys(hook.filter).length > 0 && ` · ${Object.entries(hook.filter).map(([k, v]) => `${k}=${v}`).join(", ")}`}
-          </span>
-        </button>
-        {runs[0] && <span className="meta hook-last">ran {ago(runs[0].at)} ago</span>}
-      </div>
-      {open && (
-        <div className="md-card-body">
+    <SidePanel
+      title={hook?.name || "New hook"}
+      meta={hook ? `${hook.enabled ? "on" : "off"} · ${s.events.find((e) => e.id === hook.event)?.label ?? hook.event}` : "an agent follows your instructions when the event happens"}
+      actions={
+        hook && (
+          <button type="button" className={`button small quiet icon-only ${armed ? "is-armed" : ""}`} onClick={() => void remove()} title={armed ? "Click again to delete this hook" : "Delete this hook"} aria-label="Delete this hook">
+            <Trash2 size={13} />
+          </button>
+        )
+      }
+    >
+      {armed && <p className="machine-notice is-danger">Click the bin again to delete {hook?.name}. Chats it started stay.</p>}
+      <section className="md-card hook-card">
+        <div className="md-card-body hook-form">
           <div className="field-row">
             <label className="field">
               <span>Name</span>
@@ -94,65 +89,121 @@ function HookCard({ hook, s, onSaved, startOpen = false, onCancel }: { hook?: Ho
           </label>
           <label className="field">
             <span>Instructions for the agent</span>
-            <textarea rows={9} value={d.instructions ?? ""} onChange={(e) => setD({ ...d, instructions: e.target.value })} placeholder="Steps the agent follows. It gets the event's details, jin's tools and your connectors; anything outward waits for your approval." />
+            <textarea rows={12} value={d.instructions ?? ""} onChange={(e) => setD({ ...d, instructions: e.target.value })} placeholder="Steps the agent follows. It gets the event's details, jin's tools and your connectors; anything outward waits for your approval." />
           </label>
           {error && <p className="machine-error">{error}</p>}
           <div className="hook-actions">
-            {hook && (
-              <button type="button" className="button quiet small" onClick={() => void remove()}>
-                <Trash2 size={13} /> Delete
+            <span className="hook-spacer" />
+            {(changed || !hook) && (
+              <button type="button" className="button quiet small" onClick={() => (hook ? setD(toDraft(hook)) : onGone())}>
+                {hook ? "Undo changes" : "Cancel"}
               </button>
             )}
-            <span className="hook-spacer" />
-            <button type="button" className="button quiet small" onClick={() => (hook ? (setD(toDraft(hook)), setOpen(false)) : onCancel?.())}>
-              Cancel
-            </button>
-            <button type="button" className="button small" disabled={busy} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save"}
+            <button type="button" className="button small primary" disabled={busy || (hook ? !changed : !d.name?.trim())} onClick={() => void save()}>
+              {busy ? "Saving…" : hook ? "Save" : "Add hook"}
             </button>
           </div>
-          {runs.length > 0 && (
-            <ul className="hook-runs">
-              {runs.slice(0, 5).map((r) => (
-                <li key={r.id}>
-                  <span className="meta">{ago(r.at)} ago</span> <span className="mono">{r.key}</span>{" "}
-                  {r.chatId ? (
-                    <Link href={`/?chat=${r.chatId}`}>open chat</Link>
-                  ) : (
-                    <span className="machine-error">{r.error}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
         </div>
+      </section>
+      {hook && (
+        <section className="md-card">
+          <div className="md-card-head is-static">
+            <h3>Recent runs</h3>
+            <span className="meta">{runs.length ? `${runs.length}` : "none yet"}</span>
+          </div>
+          {runs.length > 0 && (
+            <div className="md-card-body">
+              <ul className="hook-runs">
+                {runs.slice(0, 10).map((r) => (
+                  <li key={r.id}>
+                    <span className="meta">{ago(r.at)} ago</span> <span className="mono">{r.key}</span>{" "}
+                    {r.chatId ? <Link href={`/?chat=${r.chatId}`}>open chat</Link> : <span className="machine-error">{r.error}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
       )}
-    </section>
+    </SidePanel>
   );
 }
 
+type Picked = { kind: "hook"; id: string } | { kind: "new" } | null;
+
 export function HooksPage({ initial, home }: { initial: HooksStatus; home: string }) {
   const [s, setS] = useState(initial);
-  const [adding, setAdding] = useState(false);
+  const [picked, setPicked] = useState<Picked>(null);
+  const [error, setError] = useState<string | null>(null);
   const refresh = () => void getHooks().then(setS, () => {});
   useEffect(() => {
     const t = setInterval(() => document.visibilityState === "visible" && refresh(), 10_000);
     return () => clearInterval(t);
   }, []);
+  const hook = picked?.kind === "hook" ? s.hooks.find((h) => h.id === picked.id) : undefined;
+  const label = (h: Hook) => s.events.find((e) => e.id === h.event)?.label ?? h.event;
+  const toggle = async (h: Hook) => {
+    setError(null);
+    const r = await saveHook({ id: h.id, enabled: !h.enabled });
+    if ("error" in r) setError(r.error);
+    refresh();
+  };
+  const side =
+    picked?.kind === "new" ? (
+      <HookPanel key="new" s={s} onSaved={(h) => (refresh(), setPicked({ kind: "hook", id: h.id }))} onGone={() => setPicked(null)} />
+    ) : hook ? (
+      <HookPanel key={hook.id} hook={hook} s={s} onSaved={() => refresh()} onGone={() => (setPicked(null), refresh())} />
+    ) : (
+      <SidePanel title="About hooks" meta="when something happens, an agent follows your instructions">
+        <div className="side-about">
+          <p className="meta">
+            A hook starts a jin chat with its instructions and the event&apos;s details, once per event. The agent has jin&apos;s tools and your connectors; Linear and Slack changes, and removing worktrees, wait for your approval.
+          </p>
+          <p className="meta">Pick a hook to edit it, or add one. You can also ask jin in the chat to set one up.</p>
+        </div>
+      </SidePanel>
+    );
   return (
-    <SettingsPage title="Hooks" meta={<>when something happens, an agent follows your instructions · on {home}</>} actions={<>
-      <button type="button" className="button small" onClick={() => setAdding(true)} disabled={adding}>
-        <Plus size={13} /> New hook
-      </button>
-      </>}>
-        {adding && <HookCard s={s} startOpen onSaved={() => (setAdding(false), refresh())} onCancel={() => setAdding(false)} />}
-        {s.hooks.map((h) => (
-          <HookCard key={h.id} hook={h} s={s} onSaved={refresh} />
-        ))}
-        {s.hooks.length === 0 && !adding && <Empty title="No hooks yet">Add one, or ask jin in the chat to set one up.</Empty>}
-        <p className="meta">
-          A hook starts a jin chat with its instructions and the event&apos;s details, once per event. The agent has jin&apos;s tools and your connectors; Linear and Slack changes, and removing worktrees, wait for your approval.
-        </p>
+    <SettingsPage
+      title="Hooks"
+      meta={<>when something happens, an agent follows your instructions · on {home}</>}
+      side={side}
+      actions={
+        <button type="button" className={`button small ${picked?.kind === "new" ? "is-picked" : ""}`} onClick={() => setPicked({ kind: "new" })}>
+          <Plus size={13} /> New hook
+        </button>
+      }
+    >
+      {error && <p className="machine-error">{error}</p>}
+      <PickCard
+        title="Hooks"
+        meta={s.hooks.length ? `${s.hooks.filter((h) => h.enabled).length} of ${s.hooks.length} on` : undefined}
+        empty={
+          <button type="button" className="ws-empty" onClick={() => setPicked({ kind: "new" })}>
+            No hooks yet. Add one, or ask jin in the chat to set one up.
+          </button>
+        }
+      >
+        {s.hooks.map((h) => {
+          const last = s.runs.find((r) => r.hookId === h.id);
+          return (
+            <PickRow
+              key={h.id}
+              picked={hook?.id === h.id}
+              onPick={() => setPicked({ kind: "hook", id: h.id })}
+              before={
+                <label className="live-switch" title={h.enabled ? "On" : "Off"}>
+                  <input type="checkbox" checked={h.enabled} onChange={() => void toggle(h)} aria-label={`${h.name}: ${h.enabled ? "on" : "off"}`} />
+                  <span className="live-switch-track" />
+                </label>
+              }
+              name={h.name}
+              detail={`${label(h)}${Object.keys(h.filter).length ? ` · ${Object.entries(h.filter).map(([k, v]) => `${k}=${v}`).join(", ")}` : ""}`}
+              trail={last && <span className="meta pick-trail">ran {ago(last.at)} ago</span>}
+            />
+          );
+        })}
+      </PickCard>
     </SettingsPage>
   );
 }
