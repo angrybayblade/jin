@@ -485,12 +485,17 @@ export interface MachineAuth {
   providers?: boolean;
   /** It signs in only in its own terminal: how, instead of a sign-in here. */
   signInHint?: string | null;
-  state: "unknown" | "signed-in" | "signed-out" | "missing" | "waiting" | "failed";
+  /** jin can install it on the machine when it is missing. */
+  installable?: boolean;
+  state: "unknown" | "signed-in" | "signed-out" | "missing" | "installing" | "waiting" | "failed";
   account: string | null;
   url: string | null;
   code: string | null;
   needsCode: boolean;
   error: string | null;
+  /** Installing it from jin: the last lines it printed, and that it was just installed (so it asks you to sign in). */
+  installLog?: string[];
+  installed?: boolean;
 }
 
 /** A remote machine, as this machine's daemon sees it (never its token). */

@@ -19,6 +19,8 @@ import {
   setMachineToolToken,
   setupMachineWorkspace,
   startMachineSignIn,
+  installMachineTool,
+  installSetupTool,
   submitMachineSignInCode,
   cancelSetupSignIn,
   checkSetupAuth,
@@ -110,18 +112,22 @@ export interface SignInActions {
   cancel: (tool: string) => Promise<unknown>;
   code: (tool: string, code: string) => Promise<{ error: string } | null>;
   token?: (tool: string, token: string) => Promise<{ error: string } | null>;
+  /** Install a missing tool there. */
+  install?: (tool: string) => Promise<unknown>;
 }
 
 /** A sign-in's state in a few words: for its row in the main column and its head in the side panel. */
 function authLine(auth: MachineAuth): string | undefined {
   if (auth.state === "signed-in") return auth.providers ? `Signed in to ${auth.account ?? "a provider"}` : `Signed in${auth.account ? ` as ${auth.account}` : ""}`;
   if (auth.state === "missing") return "Not installed";
+  if (auth.state === "installing") return "Installing…";
+  if (auth.state === "signed-out" && auth.installed) return "Installed · sign in to finish";
   if (auth.state === "waiting") return "Waiting for you";
   if (auth.state === "unknown") return "Checking…";
   if (auth.state === "failed") return "Sign-in failed";
   return auth.why;
 }
-const authTone = (auth: MachineAuth) => (auth.state === "signed-in" ? "ok" : auth.state === "waiting" ? "busy" : auth.state === "failed" ? "bad" : "idle");
+const authTone = (auth: MachineAuth) => (auth.state === "signed-in" ? "ok" : auth.state === "waiting" || auth.state === "installing" ? "busy" : auth.state === "failed" ? "bad" : "idle");
 
 /**
  * The main column's sign-ins: a row each, in a few words; picking one opens it in the side panel,
@@ -190,21 +196,47 @@ function SignIn({ actions, auth, refresh }: { actions: SignInActions; auth: Mach
             Use a token
           </button>
         )}
+        {auth.state === "missing" && auth.installable && actions.install && (
+          <button type="button" className="button small primary" onClick={() => act(actions.install!(auth.tool))}>
+            {auth.error ? "Install again" : "Install"}
+          </button>
+        )}
         {auth.state === "waiting" ? (
           <button type="button" className="button small quiet" onClick={() => act(actions.cancel(auth.tool))}>
             Cancel
           </button>
         ) : (
           auth.state !== "missing" &&
+          auth.state !== "installing" &&
           auth.state !== "unknown" &&
           !auth.signInHint && (
-            <button type="button" className={`button small ${signedIn ? "quiet" : ""}`} onClick={() => act(actions.start(auth.tool))}>
+            <button type="button" className={`button small ${signedIn ? "quiet" : auth.installed ? "primary" : ""}`} onClick={() => act(actions.start(auth.tool))}>
               {signedIn ? "Sign in again" : "Sign in"}
             </button>
           )
         )}
       </div>
       {auth.signInHint && auth.state !== "missing" && auth.state !== "unknown" && <p className="meta machine-auth-body">{auth.signInHint}</p>}
+      {auth.state === "missing" && !auth.error && (
+        <p className="meta machine-auth-body">
+          {auth.installable && actions.install ? `${auth.label} is not on ${actions.where}. Install it here, then sign in.` : `${auth.label} is not on ${actions.where}; install it there yourself, then check again.`}
+        </p>
+      )}
+      {auth.state === "installing" && (
+        <div className="machine-auth-body">
+          <p className="meta setup-done">
+            <LoaderCircle size={12} className="spin" /> Installing {auth.label} on {actions.where}…
+          </p>
+          {(auth.installLog?.length ?? 0) > 0 && <pre className="machine-log">{auth.installLog!.join("\n")}</pre>}
+        </div>
+      )}
+      {auth.state === "missing" && auth.error && (
+        <div className="machine-auth-body">
+          <p className="machine-error">{auth.error}</p>
+          {(auth.installLog?.length ?? 0) > 0 && <pre className="machine-log">{auth.installLog!.join("\n")}</pre>}
+        </div>
+      )}
+      {auth.installed && auth.state === "signed-out" && <p className="machine-notice machine-auth-body">{auth.label} is installed on {actions.where}. Sign in to finish.</p>}
       {auth.state === "waiting" && !auth.url && (
         <p className="meta machine-auth-body">
           <LoaderCircle size={12} className="spin" /> Starting the sign-in on {actions.where}…
@@ -543,6 +575,7 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
     cancel: (t) => cancelMachineSignIn(m.id, t),
     code: (t, c) => submitMachineSignInCode(m.id, t, c),
     token: (tool, tok) => setMachineToolToken(m.id, tool, tok),
+    install: (t) => installMachineTool(m.id, t),
   };
   const doneSteps = m.steps.filter((x) => x.state === "done").length;
   const setupLine = ready ? "done" : m.busy ? `step ${Math.min(doneSteps + 1, m.steps.length)} of ${m.steps.length}` : m.steps.some((x) => x.state === "failed") ? "stopped" : `${doneSteps} of ${m.steps.length}`;
@@ -682,7 +715,7 @@ function AgentSide({ ag, machine, name }: { ag: ReturnType<typeof useMachineAgen
   return <AgentPanel agent={agent} isDefault={ag.agents.default === agent.id} machine={machine} name={name} makeDefault={ag.makeDefault} />;
 }
 
-const localSignIns: SignInActions = { where: "this machine", start: startSetupSignIn, cancel: cancelSetupSignIn, code: submitSetupSignInCode };
+const localSignIns: SignInActions = { where: "this machine", start: startSetupSignIn, cancel: cancelSetupSignIn, code: submitSetupSignInCode, install: installSetupTool };
 
 /** This machine, laid out as a remote machine is: what it is, its sign-ins and workspaces, and its coding agents beside them. */
 function LocalMachine() {
@@ -695,7 +728,7 @@ function LocalMachine() {
   }, []);
   useEffect(() => refresh(), [refresh]);
   // A sign-in in progress reports its link and code as it goes; so does a workspace being installed.
-  const waiting = (setup?.auth.some((a) => a.state === "waiting") ?? false) || setup?.install?.state === "running";
+  const waiting = (setup?.auth.some((a) => a.state === "waiting" || a.state === "installing") ?? false) || setup?.install?.state === "running";
   useEffect(() => {
     if (!waiting) return;
     const t = setInterval(refresh, 2000);

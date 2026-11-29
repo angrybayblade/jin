@@ -526,6 +526,13 @@ export async function startMachineSignIn(id: string, tool: string): Promise<void
   });
 }
 
+/** Install a missing tool on a machine (gh, Claude Code, a workspace's tool); its sign-in row follows it. */
+export async function installMachineTool(id: string, tool: string): Promise<void> {
+  return failSafe(async () => {
+    await daemon(machinePath(id, `/auth/${tool}/install`), { method: "POST", local: true });
+  });
+}
+
 export async function cancelMachineSignIn(id: string, tool: string): Promise<void> {
   return failSafe(async () => {
     await daemon(machinePath(id, `/auth/${tool}`), { method: "DELETE", local: true });
@@ -629,6 +636,13 @@ export async function checkSetupAuth(): Promise<void> {
 export async function startSetupSignIn(tool: string): Promise<void> {
   return failSafe(async () => {
     await daemon(`/api/setup/auth/${tool}`, { method: "POST", local: true });
+  });
+}
+
+/** Install a missing tool on this machine; its sign-in row follows it. */
+export async function installSetupTool(tool: string): Promise<void> {
+  return failSafe(async () => {
+    await daemon(`/api/setup/auth/${tool}/install`, { method: "POST", local: true });
   });
 }
 

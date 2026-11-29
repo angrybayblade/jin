@@ -4,7 +4,7 @@ import { Check, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { cancelSetupSignIn, checkSetupAuth, getSetup, installSetupWorkspace, startSetupSignIn, submitSetupSignInCode, adoptSetupWorkspace } from "@/lib/actions";
+import { cancelSetupSignIn, checkSetupAuth, getSetup, installSetupTool, installSetupWorkspace, startSetupSignIn, submitSetupSignInCode, adoptSetupWorkspace } from "@/lib/actions";
 import type { SetupState } from "@/lib/daemon";
 import { SignInList, SignInPanel, type SignInActions } from "./Machines";
 import { AddWorkspacePanel, WorkspaceList, WorkspacePanel, type WorkspaceCtl } from "./MachineWorkspaces";
@@ -14,6 +14,7 @@ const actions: SignInActions = {
   start: startSetupSignIn,
   cancel: cancelSetupSignIn,
   code: submitSetupSignInCode,
+  install: installSetupTool,
 };
 
 /** What jin needs signed in before it is ready (the rest can wait). */
