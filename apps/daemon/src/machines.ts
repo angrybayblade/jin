@@ -234,9 +234,8 @@ export function readAuthStatus(out: string): Partial<Record<AuthTool, { state: A
   return res;
 }
 
-const TOOLS_SCRIPT = () => `
-set -e
-${PATH_LINE}
+/** What the install scripts share: `have`, `$SUDO` (empty without passwordless sudo) and `pkg` (the system's package manager). */
+const INSTALL_HELPERS = `
 have() { command -v "$1" >/dev/null 2>&1; }
 SUDO=""
 if [ "$(id -u)" = 0 ]; then SUDO=" "; elif sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
@@ -245,7 +244,34 @@ pkg() {
   if have apt-get; then $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
   elif have dnf; then $SUDO dnf install -y -q "$@" >/dev/null
   else echo "no apt-get or dnf to install $*"; return 1; fi
-}
+}`;
+
+/**
+ * gh from GitHub's own release, into ~/.local/bin: no root needed (a package manager needs sudo,
+ * and Ubuntu's gh is years old). Linux and macOS, x86_64 and arm64.
+ */
+export const GH_INSTALL = `
+install_gh() {
+  case "$(uname -m)" in x86_64|amd64) a=amd64 ;; aarch64|arm64) a=arm64 ;; *) echo "gh: no release for $(uname -m)"; return 1 ;; esac
+  v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest | sed 's|.*/tag/v||')
+  case "$v" in [0-9]*) ;; *) echo "gh: could not find its latest release"; return 1 ;; esac
+  t=$(mktemp -d); u="https://github.com/cli/cli/releases/download/v$v"
+  case "$(uname -s)" in
+    Linux) d="gh_\${v}_linux_$a"; curl -fsSL "$u/$d.tar.gz" | tar -xz -C "$t" ;;
+    Darwin) d="gh_\${v}_macOS_$a"; curl -fsSL -o "$t/gh.zip" "$u/$d.zip" && unzip -q "$t/gh.zip" -d "$t" ;;
+    *) echo "gh: no release for $(uname -s)"; rm -rf "$t"; return 1 ;;
+  esac
+  mkdir -p "$HOME/.local/bin" && cp "$t/$d/bin/gh" "$HOME/.local/bin/gh" && chmod +x "$HOME/.local/bin/gh"
+  rm -rf "$t"
+  echo "gh $v, in ~/.local/bin"
+}`;
+const CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1";
+
+const TOOLS_SCRIPT = () => `
+set -e
+${PATH_LINE}
+${INSTALL_HELPERS}
+${GH_INSTALL}
 missing=""
 for t in git curl tar unzip; do have $t || missing="$missing $t"; done
 if [ -n "$missing" ]; then
@@ -254,8 +280,8 @@ if [ -n "$missing" ]; then
   pkg $missing
 fi
 have bun || { echo "installing Bun"; curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1; }
-have gh || { echo "installing gh"; pkg gh || echo "gh: not installed"; }
-have claude || { echo "installing Claude Code"; curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1 || echo "Claude Code: not installed"; }
+have gh || { echo "installing gh"; install_gh || echo "gh: not installed"; }
+have claude || { echo "installing Claude Code"; ${CLAUDE_INSTALL} || echo "Claude Code: not installed"; }
 # Tools the workspaces jin knows need (their providers say how to install them).
 ${providerTools()
   .map((t) => t.install ?? "")
