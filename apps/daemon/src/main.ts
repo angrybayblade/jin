@@ -20,6 +20,7 @@ import { Finder, finderRoutes } from "./finder";
 import { jobRoutes, TaskJobs } from "./jobs";
 import { reviewRoutes } from "./reviews";
 import { linkRoutes, ownLinks, type TaskLink, TaskLinks, watchRoutes, Watches } from "./links";
+import { type Conversation, GH_COMMENT, GH_REPLY, GH_RESOLVE, GH_UNRESOLVE, githubRef, githubThreads, ISSUE_QUERY, LINEAR_QUERY, LINEAR_REPLY, LINEAR_RESOLVE, LINEAR_UNRESOLVE, linearThreads, PR_QUERY, quoteReply, validBody, validId } from "./comments";
 import { skillRoutes, Skills, tagsFor, writeTaskPlugin, type SkillBody } from "./skills";
 import { localVersion, machineId, machineRoutes, Machines } from "./machines";
 import { forwardRoutes, Forwards } from "./forwards";
@@ -668,12 +669,80 @@ const retitle = (links: TaskLink[]) =>
       if (t && t !== l.label) taskLinks.setLabel(l.taskId, l.key, t);
     }
   })();
+/** `gh api graphql` with its variables, on this machine (gh is signed in where the task's repos are): its JSON answer. */
+const ghGraphql = async (query: string, vars: Record<string, string | number>): Promise<unknown> => {
+  const args = ["gh", "api", "graphql", "-f", `query=${query}`, ...Object.entries(vars).flatMap(([k, v]) => [typeof v === "number" ? "-F" : "-f", `${k}=${v}`])];
+  const p = Bun.spawn(args, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  if ((await p.exited) !== 0) throw new HttpError(502, `gh: ${err.trim().split("\n")[0] || "the query failed"}`);
+  return JSON.parse(out);
+};
+/** A Linear GraphQL query or mutation through Composio (signed in on the home): its answer. */
+const linearGraphql = async (query: string, variables: Record<string, string>) =>
+  within(composio.tool("LINEAR_RUN_QUERY_OR_MUTATION", { query_or_mutation: query, variables }, { strict: true }), 20_000);
+const linearIssueId = (id: string) => {
+  if (!/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(id)) throw new HttpError(400, `not a Linear issue id: ${id}`);
+  return id;
+};
+/** A Linear issue's threads, resolving one, replying to one: on the home (a task's machine asks it). */
+const linear = {
+  read: async (id: string): Promise<Conversation> => linearThreads(await linearGraphql(LINEAR_QUERY, { id: linearIssueId(id) })),
+  resolve: async (comment: string, resolved: boolean) => {
+    if (!validId(comment)) throw new HttpError(400, "which thread?");
+    await linearGraphql(resolved ? LINEAR_RESOLVE : LINEAR_UNRESOLVE, { id: comment });
+  },
+  reply: async (issue: string, parent: string, text: string) => {
+    if (!validId(issue) || !validId(parent)) throw new HttpError(400, "which thread?");
+    if (!validBody(text)) throw new HttpError(400, "a reply needs words (at most 20,000 characters)");
+    await linearGraphql(LINEAR_REPLY, { issue, parent, body: text });
+  },
+};
+/** Where a link's conversation is: a PR or a GitHub issue (gh, here), a Linear issue (the home), or nowhere jin reads. */
+const conversationOf = (l: TaskLink): { gh: ReturnType<typeof githubRef> } | { linear: string } | null => {
+  if (l.kind === "github") return l.url && githubRef(l.url) ? { gh: githubRef(l.url) } : null;
+  if (l.kind !== "issue") return null;
+  const of = trackers.ofKey(l.key);
+  if (of?.tracker.id === "linear") return { linear: of.id };
+  const m = of?.tracker.id === "github" ? /^([\w.-]+)\/([\w.-]+)#(\d+)$/.exec(of.id) : null;
+  return m ? { gh: { owner: m[1]!, repo: m[2]!, number: Number(m[3]), pr: false } } : null;
+};
+/** Ask the home (or this machine, when it is the home) about a Linear issue. */
+const onHome = <T,>(method: "GET" | "POST", path: string, b: unknown, here: () => Promise<T>): Promise<T> => {
+  const home = homeLink();
+  return home ? machines.call<T>(home.id, method, path, b) : here();
+};
+const linkComments = {
+  read: async (l: TaskLink): Promise<Conversation | null> => {
+    const at = conversationOf(l);
+    if (!at) return null;
+    if ("linear" in at) return onHome("GET", `/api/composio/linear-threads?id=${encodeURIComponent(at.linear)}`, undefined, () => linear.read(at.linear));
+    const g = at.gh!;
+    return githubThreads(await within(ghGraphql(g.pr ? PR_QUERY : ISSUE_QUERY, { o: g.owner, r: g.repo, n: g.number }), 20_000));
+  },
+  resolve: async (l: TaskLink, thread: string, resolved: boolean) => {
+    const at = conversationOf(l);
+    if (!at) throw new HttpError(400, "jin reads no conversation on this link");
+    if ("linear" in at) return void (await onHome("POST", "/api/composio/linear-threads/resolve", { comment: thread, resolved }, () => linear.resolve(thread, resolved)));
+    await within(ghGraphql(resolved ? GH_RESOLVE : GH_UNRESOLVE, { id: thread }), 20_000);
+  },
+  reply: async (l: TaskLink, r: { thread: string; kind: "thread" | "comment"; body: string; subject: string | null; to: { by: string; text: string } | null }) => {
+    const at = conversationOf(l);
+    if (!at) throw new HttpError(400, "jin reads no conversation on this link");
+    if ("linear" in at) {
+      if (!r.subject) throw new HttpError(400, "which issue?");
+      return void (await onHome("POST", "/api/composio/linear-threads/reply", { issue: r.subject, parent: r.thread, body: r.body }, () => linear.reply(r.subject!, r.thread, r.body)));
+    }
+    if (r.kind === "thread") await within(ghGraphql(GH_REPLY, { id: r.thread, body: r.body }), 20_000);
+    else await within(ghGraphql(GH_COMMENT, { id: r.subject!, body: r.to ? quoteReply({ by: String(r.to.by), text: String(r.to.text) }, r.body) : r.body }), 20_000);
+  },
+};
 linkRoutes(app.router, {
   trackers,
   links: taskLinks,
   linksOf,
   changed: pushWatches,
   title: linkTitle,
+  comments: linkComments,
   context: {
     taskOf: (terminalId) => terminals.get(terminalId).taskId ?? null,
     task: (id) => tasks.get(id),
@@ -837,6 +906,19 @@ mentions = new Mentions({
 });
 mentionRoutes(app.router, mentions, (id) => sessions.events(id));
 // Linear's issues are read through Composio (only the fields shown, and the issue's own link).
+// A Linear issue's threads, resolving and replying to one, asked by the app or a task's machine (Composio is signed in here, on the home).
+app.router
+  .on("GET", "/api/composio/linear-threads", async (_req, _p, url) => json(await linear.read(url.searchParams.get("id") ?? "")))
+  .on("POST", "/api/composio/linear-threads/resolve", async (req) => {
+    const b = await body<{ comment?: string; resolved?: boolean }>(req);
+    await linear.resolve(String(b.comment ?? ""), b.resolved !== false);
+    return json({ ok: true });
+  })
+  .on("POST", "/api/composio/linear-threads/reply", async (req) => {
+    const b = await body<{ issue?: string; parent?: string; body?: string }>(req);
+    await linear.reply(String(b.issue ?? ""), String(b.parent ?? ""), String(b.body ?? ""));
+    return json({ ok: true });
+  });
 lookupLinear = async (id) => {
   const d = await within(composio.tool("LINEAR_RUN_QUERY_OR_MUTATION", { query_or_mutation: "query($id:String!){ issue(id:$id){ title url state{name} assignee{displayName} team{name} } }", variables: { id } }), 10_000);
   const i = ((d?.data as Record<string, unknown> | undefined)?.issue ?? null) as { title?: string; url?: string; state?: { name?: string }; assignee?: { displayName?: string } | null; team?: { name?: string } | null } | null;

@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { type Conversation, type LinkComment, validBody, validId } from "./comments";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { now } from "./db";
@@ -218,6 +219,16 @@ export function activity(links: TaskLink[], items: FeedItem[]): FeedItem[] {
   return items.filter((i) => links.some((l) => belongs(i, l))).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 }
 
+/** A reply to a thread: into a review thread (or a Linear thread), or a new comment quoting a conversation comment (`to`). */
+export interface Reply {
+  thread: string;
+  kind: "thread" | "comment";
+  body: string;
+  /** Where a conversation comment's reply goes (the PR's or issue's node id). */
+  subject: string | null;
+  to: Pick<LinkComment, "by" | "text"> | null;
+}
+
 export function linkRoutes(
   router: Router,
   deps: {
@@ -227,6 +238,12 @@ export function linkRoutes(
     changed: () => void;
     /** A link's real name where its address has none (a Notion page's title), or null. */
     title?: (l: TaskLink) => Promise<string | null>;
+    /** The conversation on a link (a PR's threads, comments and reviews; an issue's comments), and resolving and replying, as you; null where jin reads none. */
+    comments?: {
+      read: (l: TaskLink) => Promise<Conversation | null>;
+      resolve: (l: TaskLink, thread: string, resolved: boolean) => Promise<void>;
+      reply: (l: TaskLink, r: Reply) => Promise<void>;
+    };
     /** How an agent reads an issue link (its tracker says). */
     trackers?: Trackers;
     /** For a terminal's Claude Code: its task, and the task's PRs with their state. */
@@ -263,8 +280,34 @@ export function linkRoutes(
     })
     .on("GET", "/api/tasks/:id/activity", async (_req, p) => {
       const links = deps.linksOf(p.id!);
-      return json({ links, items: activity(links, await deps.feedItems()) });
+      // Each event says which of the task's links it is about, so each link shows its own.
+      return json({ links, items: activity(links, await deps.feedItems()).map((i) => ({ ...i, links: links.filter((l) => belongs(i, l)).map((l) => l.key) })) });
+    })
+    // A link's conversation, read when it is opened: { conversation } (null: jin reads none for this kind).
+    .on("GET", "/api/tasks/:id/comments", async (_req, p, url) => json({ conversation: deps.comments ? await deps.comments.read(followed(p.id!, url.searchParams.get("key"))) : null }))
+    // Resolving a thread, and replying to one: as you, on GitHub or Linear.
+    .on("POST", "/api/tasks/:id/comments/resolve", async (req, p) => {
+      const b = await body<{ key?: string; thread?: string; resolved?: boolean }>(req);
+      if (!deps.comments) throw new HttpError(501, "jin reads no conversations here");
+      if (!validId(b.thread)) throw new HttpError(400, "which thread?");
+      await deps.comments.resolve(followed(p.id!, b.key), b.thread, b.resolved !== false);
+      return json({ ok: true });
+    })
+    .on("POST", "/api/tasks/:id/comments/reply", async (req, p) => {
+      const b = await body<Partial<Reply> & { key?: string }>(req);
+      if (!deps.comments) throw new HttpError(501, "jin reads no conversations here");
+      if (!validId(b.thread) || (b.kind !== "thread" && b.kind !== "comment")) throw new HttpError(400, "which thread?");
+      if (!validBody(b.body)) throw new HttpError(400, "a reply needs words (at most 20,000 characters)");
+      if (b.kind === "comment" && !validId(b.subject)) throw new HttpError(400, "where does the reply go?");
+      await deps.comments.reply(followed(p.id!, b.key), { thread: b.thread, kind: b.kind, body: b.body, subject: b.subject ?? null, to: b.to ?? null });
+      return json({ ok: true });
     });
+  /** One of the task's links, by key (only what it follows is read or answered). */
+  function followed(taskId: string, key: string | null | undefined): TaskLink {
+    const l = deps.linksOf(taskId).find((x) => x.key === key);
+    if (!l) throw new HttpError(404, `the task follows no ${key ?? "such link"}`);
+    return l;
+  }
 }
 
 /** How Claude Code reads a link in full (with the tools it has). */
