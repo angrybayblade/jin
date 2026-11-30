@@ -195,7 +195,7 @@ export async function until<T>(fn: () => Promise<T> | T, ms = 10_000, what = "co
 }
 
 /** A prompt the scripted harness executes step by step, asking jin's policy before each tool call. */
-export const scripted = (steps: ({ tool: string; input: Record<string, unknown> } | { text: string })[]) =>
+export const scripted = (steps: ({ tool: string; input: Record<string, unknown> } | { text: string } | { sleep: number })[]) =>
   JSON.stringify({ script: steps });
 
 const pr = (o: Partial<Record<string, unknown>> & { number: number; repo: string; title: string; ci?: string }) => ({

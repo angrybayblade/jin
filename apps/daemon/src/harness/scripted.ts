@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Harness, HarnessRun } from "./types";
 
-type Step = { tool: string; input: Record<string, unknown> } | { text: string } | { jinTool: string; input: Record<string, unknown> };
+type Step = { tool: string; input: Record<string, unknown> } | { text: string } | { jinTool: string; input: Record<string, unknown> } | { sleep: number };
 
 /**
  * A deterministic stand-in for Claude, selected with JIN_HARNESS=scripted (tests only).
@@ -26,6 +26,14 @@ export class ScriptedHarness implements Harness {
     }
     for (const step of steps) {
       run.signal.throwIfAborted();
+      // A pause mid-turn (a turn under way, for the pages that show one), cut short by Stop.
+      if ("sleep" in step) {
+        await new Promise<void>((done) => {
+          const t = setTimeout(done, step.sleep);
+          run.signal.addEventListener("abort", () => (clearTimeout(t), done()), { once: true });
+        });
+        continue;
+      }
       if ("text" in step) {
         // Stream it word by word first, like the real harness, then record the message.
         if (process.env.JIN_SCRIPTED_STREAM_MS) {
