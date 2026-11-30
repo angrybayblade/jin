@@ -22,7 +22,7 @@ ideas and drops the multi-tenant machinery.
 | Model | `claude-opus-5-5` by default for both (`model:` in `~/.jin/config.yaml`). |
 | Credentials | Jin stores none. GitHub through the machine's `gh`; integrations through the user's Claude MCP servers; secrets through the workspace's own tooling. |
 | UI | Next.js (App Router) on Zero's design system; a Bun daemon owns every long-lived process. |
-| Repo | `angrybayblade/jin`, private. |
+| Repo | `angrybayblade/jin`, public. |
 
 ## Shape
 
