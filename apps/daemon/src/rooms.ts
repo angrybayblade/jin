@@ -9,7 +9,7 @@ import { now } from "./db";
 import type { JinTool } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
 import { type Effort, readChoice } from "./models";
-import type { Approval, Session, SessionEvent, Sessions, SessionState } from "./sessions";
+import { forChat, type Approval, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
 import type { Tasks } from "./tasks";
 import { MENTION, type Mention } from "./mentions";
 import { JOURNAL_KINDS, type Journal } from "./journal";
@@ -1164,7 +1164,11 @@ export function roomRoutes(router: Router, rooms: Rooms) {
     })
     .on("POST", "/api/tasks/:id/room/agents/:aid/fresh", (_req, p) => json(rooms.fresh(p.id!, p.aid!)))
     .on("POST", "/api/tasks/:id/room/agents/:aid/stop", (_req, p) => json(rooms.stop(p.id!, p.aid!)))
-    .on("GET", "/api/tasks/:id/room/agents/:aid/events", (_req, p, url) => json(rooms.agentEvents(p.id!, p.aid!, Number(url.searchParams.get("after") ?? 0))))
+    .on("GET", "/api/tasks/:id/room/agents/:aid/events", (_req, p, url) => {
+      const events = rooms.agentEvents(p.id!, p.aid!, Number(url.searchParams.get("after") ?? 0));
+      // ?for=chat: as a chat shows them (finished turns folded), for the room's live turn.
+      return json(url.searchParams.get("for") === "chat" ? forChat(events) : events);
+    })
     // What a terminal tab in the room reads and posts (jin-task's room tools); refused until you add it.
     .on("GET", "/api/terminals/:id/room/threads", (_req, p) => {
       const { taskId, member } = rooms.tabMember(p.id!);

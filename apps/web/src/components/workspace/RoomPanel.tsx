@@ -6,7 +6,7 @@ import type { ModelChoices, RoomAgent, RoomApproval, RoomMember, RoomMessage, Ro
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
 import { ActionMark } from "../ThermalMark";
-import { Transcript } from "../Transcript";
+import { toItems, toTurns, Transcript, TurnView, type Turn } from "../Transcript";
 import { AGENT_LABEL, fromRoom } from "@/lib/agent-state";
 import { AgentGlob, globState } from "@/components/AgentGlob";
 
@@ -402,24 +402,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             ),
           )}
           {working.map((a) => (
-            <div key={a.id} className={`room-working ${a.draft ? "has-draft" : ""}`} data-color={a.color}>
-              {a.draft && (
-                <div className="room-draft" title="What it is writing now. Only its final message goes to the room.">
-                  <Markdown content={a.draft} streaming />
-                </div>
-              )}
-              <AgentGlob id={a.id} color={a.color} size={22} state={globState(fromRoom(a.state))} label={`${a.name}: ${STATE(a.state)}`} />
-              <span className="room-msg-name">{a.name}</span>
-              <span className="meta room-working-what">{a.state === "queued" ? "waiting its turn" : a.state === "waiting_approval" ? "needs your approval" : (a.activity ?? "working")}</span>
-              <button type="button" className="button quiet small" onClick={() => setSide({ view: "activity", id: a.id })}>
-                <Eye size={12} /> Watch
-              </button>
-              {a.state !== "queued" && (
-                <button type="button" className="button quiet small" onClick={() => void act(a, "stop")}>
-                  <Square size={11} /> Stop
-                </button>
-              )}
-            </div>
+            <LiveTurn key={a.id} taskId={taskId} agent={a} onWatch={() => setSide({ view: "activity", id: a.id })} onStop={() => void act(a, "stop")} />
           ))}
         </div>
 
@@ -868,6 +851,60 @@ function Composer({ taskId, agents, members = [], threadTitle = "General", onSen
         </button>
       </div>
     </form>
+  );
+}
+
+const NO_TURN: Turn = { user: null, steps: [], answer: null, error: null, startedAt: null, endedAt: null, folded: null };
+
+/**
+ * A working agent in the room as a chat shows its live turn: its name, then "Working for 12s" with
+ * the steps as they happen (folded when done) and what it is writing. Only its final message goes
+ * to the room; Watch opens its whole session beside the room.
+ */
+function LiveTurn({ taskId, agent, onWatch, onStop }: { taskId: string; agent: RoomAgent; onWatch: () => void; onStop: () => void }) {
+  const [events, setEvents] = useState<SessionEvent[]>([]);
+  const queued = agent.state === "queued";
+  useEffect(() => {
+    if (queued) return;
+    let live = true;
+    const load = async () => {
+      const evs = await roomAgentEvents(taskId, agent.id, 0, true);
+      if (live) setEvents(evs);
+    };
+    void load();
+    const t = setInterval(() => document.visibilityState === "visible" && void load(), 1500);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [taskId, agent.id, agent.sessionId, queued]);
+  // The turn under way, without what it was handed (the room, generated) and before its answer.
+  const turn = useMemo(() => {
+    const t = toTurns(toItems(events)).at(-1);
+    return t && !t.endedAt ? { ...t, user: null, answer: null } : NO_TURN;
+  }, [events]);
+  return (
+    <article className="room-msg room-live" data-color={agent.color} aria-live="polite">
+      <header className="room-msg-head">
+        <AgentGlob id={agent.id} color={agent.color} size={22} state={globState(fromRoom(agent.state))} label={`${agent.name}: ${STATE(agent.state)}`} />
+        <span className="room-msg-name">{agent.name}</span>
+        {agent.handle && <span className="meta">@{agent.handle}</span>}
+        {queued && <span className="meta">waiting its turn</span>}
+        <button type="button" className="room-pin" onClick={onWatch} title="Watch: its whole session, beside the room" aria-label={`Watch ${agent.name}`}>
+          <Eye size={12} />
+        </button>
+        {!queued && (
+          <button type="button" className="room-pin" onClick={onStop} title="Stop this turn" aria-label={`Stop ${agent.name}`}>
+            <Square size={11} />
+          </button>
+        )}
+      </header>
+      {!queued && (
+        <div className="room-msg-body">
+          <TurnView turn={turn} live streaming={agent.draft ?? ""} waiting={agent.state === "waiting_approval"} />
+        </div>
+      )}
+    </article>
   );
 }
 

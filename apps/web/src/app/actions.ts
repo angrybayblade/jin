@@ -1411,8 +1411,9 @@ export async function roomAgentAction(taskId: string, id: string, action: "remov
 }
 
 /** An agent's own steps (its session's events): for you to look at, never shown to the other agents. */
-export async function roomAgentEvents(taskId: string, id: string, after = 0): Promise<SessionEvent[]> {
-  return daemon<SessionEvent[]>(roomPath(taskId, `/agents/${encodeURIComponent(id)}/events?after=${after}`)).catch(() => []);
+/** A room agent's session events; asChat: as a chat shows them (finished turns folded away). */
+export async function roomAgentEvents(taskId: string, id: string, after = 0, asChat = false): Promise<SessionEvent[]> {
+  return daemon<SessionEvent[]>(roomPath(taskId, `/agents/${encodeURIComponent(id)}/events?after=${after}${asChat ? "&for=chat" : ""}`)).catch(() => []);
 }
 
 export async function decideRoomApproval(taskId: string, approvalId: string, decision: "approve" | "reject"): Promise<{ ok: true } | { error: string }> {

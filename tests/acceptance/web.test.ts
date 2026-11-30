@@ -191,6 +191,8 @@ test(
     const doc = await d.json<{ id: string }>("/api/docs", { method: "POST", json: { title: "Smoke spec", body: "# Smoke spec\n\nA line." } });
     await d.json("/api/tasks/PLEN-7/room/messages", { method: "POST", json: { text: `@reviewer ${scripted([{ text: "smoke reply" }])}` } });
     await until(async () => (await d.json<{ messages: { authorHandle: string | null }[] }>("/api/tasks/PLEN-7/room")).messages.some((m) => m.authorHandle === "reviewer"), 15_000, "the reviewer's reply");
+    // And an agent at work, for the room's live turn: a command, then a long pause (stopped when the suite ends).
+    await d.json("/api/tasks/PLEN-7/room/messages", { method: "POST", json: { text: `@designer ${scripted([{ tool: "Read", input: { file_path: "README.md" } }, { sleep: 240_000 }])}` } });
 
     const run = Bun.spawn(["node", join(REPO, "tests/smoke/webkit.mjs")], { cwd: REPO, env: { ...process.env, ORIGIN: WEB_ORIGIN, TASK: "PLEN-7", DOC: doc.id }, stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);

@@ -63,6 +63,11 @@ await visit("task page: the agent room", `/t/${TASK}`, {
     await page.locator(".room-agent").first().waitFor({ timeout: 20_000 });
     if ((await count(page, ".room-agent")) !== 3) fail("the room does not start with three agents");
     if (!(await page.locator(".room-msg", { hasText: "smoke reply" }).count())) fail("the agent's reply is not in the room");
+    // An agent at work shows its live turn as a chat does: "Working for …" and the step it is on.
+    const live = page.locator(".room-live");
+    await live.locator(".work-toggle", { hasText: "Working" }).waitFor({ timeout: 15_000 }).catch(() => fail("a working agent shows no live turn"));
+    await live.locator(".step-line").first().waitFor({ timeout: 10_000 }).catch(() => fail("the live turn does not show the agent's steps"));
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/room-live.png` });
     await page.locator(".room-composer textarea").fill("@");
     await page.locator(".room-composer textarea").dispatchEvent("input");
     await page.locator(".room-pick button").first().waitFor({ timeout: 5_000 }).catch(() => fail("typing @ offers no agents"));
