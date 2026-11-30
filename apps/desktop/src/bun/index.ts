@@ -205,12 +205,19 @@ function toggleZoom() {
 // its gap for the buttons.
 let buttonsShown = true;
 const hideButtons = windowButtonsHider();
+const markPage = () => hideButtons && win.webview.executeJavascript(`document.documentElement.toggleAttribute("data-window-buttons-hidden", ${!buttonsShown})`);
+/** Hide them again when AppKit may have laid the title bar out anew and brought them back. */
+const keepHidden = () => !buttonsShown && hideButtons?.(true);
 function showWindowButtons(show: boolean) {
   buttonsShown = show;
   if (!hideButtons) return;
   hideButtons(!show);
-  win.webview.executeJavascript(`document.documentElement.toggleAttribute("data-window-buttons-hidden", ${!show})`);
+  // Asked as the window opens (the sidebar was left collapsed), the buttons come back once the
+  // window has appeared: hide them again a moment later.
+  if (!show) for (const ms of [150, 600, 1500]) setTimeout(keepHidden, ms);
+  markPage();
 }
+win.on("focus", () => setTimeout(keepHidden, 30));
 
 /**
  * Hide or show the window's close, minimize and zoom buttons: [[win standardWindowButton:n]
@@ -270,7 +277,11 @@ win.on("resize", () =>
     if (!buttonsShown) hideButtons?.(true);
   }, 60),
 );
-win.webview.on("dom-ready", syncFullScreen);
+// A reloaded page starts without the attributes: tell it again.
+win.webview.on("dom-ready", () => {
+  syncFullScreen();
+  markPage();
+});
 
 // ---------------------------------------------------------------- Dock badge
 
