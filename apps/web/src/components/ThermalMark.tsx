@@ -49,19 +49,17 @@ mat2 turn(float angle) {
   float c = cos(angle), s = sin(angle);
   return mat2(c, -s, s, c);
 }
+// The app icon's heat gradient (apps/desktop/icon.svg): silver, crimson, rust, gold, orange, crimson, silver.
 vec3 thermalMetal(float t) {
-  vec3 color = vec3(0.77, 0.78, 0.82);
-  color = mix(color, vec3(0.71, 0.72, 0.80), smoothstep(0.08, 0.18, t));
-  color = mix(color, vec3(0.44, 0.18, 0.20), smoothstep(0.19, 0.27, t));
-  color = mix(color, vec3(0.73, 0.27, 0.19), smoothstep(0.28, 0.36, t));
-  color = mix(color, vec3(0.91, 0.58, 0.18), smoothstep(0.37, 0.45, t));
-  color = mix(color, vec3(0.94, 0.76, 0.43), smoothstep(0.46, 0.51, t));
-  color = mix(color, vec3(0.93, 0.67, 0.25), smoothstep(0.52, 0.58, t));
-  color = mix(color, vec3(0.78, 0.31, 0.19), smoothstep(0.59, 0.67, t));
-  color = mix(color, vec3(0.48, 0.21, 0.24), smoothstep(0.68, 0.75, t));
-  color = mix(color, vec3(0.73, 0.77, 0.84), smoothstep(0.76, 0.81, t));
-  color = mix(color, vec3(0.65, 0.67, 0.75), smoothstep(0.82, 0.86, t));
-  return mix(color, vec3(0.35, 0.19, 0.22), smoothstep(0.87, 0.99, t));
+  vec3 silver = vec3(0.725, 0.761, 0.839);
+  vec3 crimson = vec3(0.439, 0.176, 0.200);
+  vec3 color = silver;
+  color = mix(color, crimson, smoothstep(0.10, 0.22, t));
+  color = mix(color, vec3(0.776, 0.361, 0.188), smoothstep(0.26, 0.38, t));
+  color = mix(color, vec3(0.949, 0.776, 0.380), smoothstep(0.42, 0.53, t));
+  color = mix(color, vec3(0.839, 0.475, 0.188), smoothstep(0.58, 0.68, t));
+  color = mix(color, crimson, smoothstep(0.72, 0.84, t));
+  return mix(color, silver, smoothstep(0.87, 0.98, t));
 }
 void main() {
   vec2 uv = (gl_FragCoord.xy * 2.0 - u_resolution) / min(u_resolution.x, u_resolution.y);
@@ -289,9 +287,16 @@ export function ThermalMark({
     >
       <svg className="thermal-mark-fallback" viewBox="0 0 100 100" aria-hidden="true">
         <defs>
-          <pattern id={pattern} width="100" height="100" patternUnits="userSpaceOnUse">
-            <image href="/thermal-metal.svg" x="-39" width="178" height="100" preserveAspectRatio="none" />
-          </pattern>
+          {/* The app icon's heat gradient, as in apps/desktop/icon.svg. */}
+          <linearGradient id={pattern} x1="0" y1="0" x2=".6" y2="1">
+            <stop stopColor="#b9c2d6" />
+            <stop offset=".2" stopColor="#702d33" />
+            <stop offset=".4" stopColor="#c65c30" />
+            <stop offset=".55" stopColor="#f2c661" />
+            <stop offset=".7" stopColor="#d67930" />
+            <stop offset=".85" stopColor="#702d33" />
+            <stop offset="1" stopColor="#b9c2d6" />
+          </linearGradient>
         </defs>
         <path d={markPaths[variant]} fillRule="evenodd" fill={`url(#${pattern})`} />
       </svg>
