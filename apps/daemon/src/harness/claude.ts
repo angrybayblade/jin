@@ -15,7 +15,7 @@ export async function connectorsReady(status: () => Promise<McpServerStatus[]>, 
     await Bun.sleep(250);
   }
 }
-import { effortFor } from "../models";
+import { claudeModel, effortFor } from "../models";
 import type { Harness, HarnessRun } from "./types";
 
 /**
@@ -86,8 +86,9 @@ export class ClaudeHarness implements Harness {
         // An added folder's CLAUDE.md is read too (the workspace's, for a chat that started elsewhere).
         env: { ...process.env, ...(run.addDirs?.length ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" } : {}), ...run.env } as Record<string, string>,
         resume: run.resume,
-        model: run.model,
-        effort: effortFor(run.model, run.effort),
+        // A model for another agent (a Codex one, when the machine's default model is Codex's): Claude Code's own default instead.
+        model: claudeModel(run.model),
+        effort: effortFor(claudeModel(run.model), run.effort),
         abortController: controller,
         permissionMode: "default",
         systemPrompt: run.instructions ? { type: "preset", preset: "claude_code", append: run.instructions } : { type: "preset", preset: "claude_code" },

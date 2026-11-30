@@ -35,6 +35,11 @@ export const MODELS: readonly ModelInfo[] = [
   { id: "claude-haiku-4-5", label: "Haiku 4.5", earlier: true, efforts: [] },
 ];
 
+/** The model to hand Claude Code: a Claude id or alias, else none (its own default); a Codex or other agent's model is not for it. */
+export function claudeModel(model: string | undefined): string | undefined {
+  return model && /^(claude-|opus|sonnet|haiku|fable|default$)/.test(model) ? model : undefined;
+}
+
 /** The effort to run a model at: the one asked for, else the nearest the model takes (the lower on a tie); none when it takes none. */
 export function effortFor(model: string | undefined, effort: Effort | undefined): Effort | undefined {
   if (!effort) return undefined;

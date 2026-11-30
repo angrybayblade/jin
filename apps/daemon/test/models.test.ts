@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { MODELS, effortFor } from "../src/models";
+import { MODELS, claudeModel, effortFor } from "../src/models";
 
 test("the composer lists the current models first, then earlier ones still served; no Mythos", () => {
   const ids = MODELS.map((m) => m.id);
@@ -18,4 +18,11 @@ test("a model runs at the nearest effort it takes, and at none when it takes non
   expect(effortFor("claude-haiku-4-5", "high")).toBeUndefined();
   expect(effortFor("claude-unknown-9", "low")).toBe("low"); // a model jin does not list: as asked
   expect(effortFor("claude-opus-5-5", undefined)).toBeUndefined();
+});
+
+test("Claude Code is handed Claude models only; another agent's model leaves it at its default", () => {
+  expect(claudeModel("claude-opus-5-5")).toBe("claude-opus-5-5");
+  expect(claudeModel("opus")).toBe("opus");
+  expect(claudeModel("gpt-5.6-terra")).toBeUndefined();
+  expect(claudeModel(undefined)).toBeUndefined();
 });
