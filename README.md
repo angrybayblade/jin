@@ -1,107 +1,79 @@
-# jin
+<p align="center">
+  <img src="apps/desktop/icon.svg" width="112" alt="jin">
+</p>
 
-A personal orchestrator: catches you up, helps you prioritise, and runs coding agents in
-your organisation's workspace. Single-user; runs locally or on a private VM.
+<h1 align="center">jin</h1>
 
-- [Design](docs/design.md): what jin is and how it fits together, and what is next.
-- [Security surfaces](docs/security.md): what the single-user version relies on, and
-  everything a hosted, multi-tenant jin would have to handle.
-- [Known limitations](docs/limitations.md): what jin does not do yet, and what to do instead.
-- [Changelog](CHANGELOG.md).
+<p align="center">
+  A personal orchestrator for one engineer's work.<br>
+  It catches you up, helps you decide what matters, and runs coding agents on it,<br>
+  on your Mac and on the machines you reach over SSH.
+</p>
 
-## Install (macOS)
+<p align="center">
+  <a href="docs/getting-started.md">Get started</a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="docs/configuration.md">Configuration</a> ·
+  <a href="docs/development.md">Development</a> ·
+  <a href="docs/design.md">Design</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Requirements: Bun 1.4, Node 24, git, and the hutch toolchain for the desktop build
-(`HUTCH_HOME`, default `~/.jin/toolchain/hutch`).
+jin is single-user by design. It runs as a desktop app on your Mac, with a daemon on each machine
+you add, and it keeps everything on machines you control. It stores no credentials of its own:
+GitHub goes through your `gh`, coding agents through their own sign-ins, and Slack, Linear, Notion
+and Gmail through your Composio account.
+
+## What it does
+
+- **Catches you up.** One desk for GitHub, Slack, Linear, Notion and Gmail, kept to what involves
+  you. A small model triages each item: what needs you now, a group per task, then work and
+  personal. Desktop notifications for what matters, never for what you are already looking at.
+- **Runs coding agents on the work.** A task is a workspace checkout for one issue, PR review or
+  experiment, with Claude Code (or Codex, pi or opencode) in persistent terminals you can leave
+  and come back to, an agent room where several agents work together, files, diffs and its PRs.
+- **Keeps you in charge.** Every tool call an agent makes passes jin's policy; anything outward
+  (a push, a message, a comment) waits for your approval.
+- **Follows the work around.** A task's Activity shows its PRs and issue with their review
+  threads, which you can read, resolve and reply to without leaving jin.
+- **Remembers.** When a task is merged or wrapped up, jin keeps what no record holds (decisions
+  and their reasons, facts nobody wrote down), and every new task starts with what bears on it.
+- **Reaches your machines.** Add any host you can `ssh` to: jin installs what it needs, runs its
+  own daemon there, forwards its ports, and can make it the always-on home for your chats and desk.
+
+And a chat with jin itself, docs you write with it (synced to Notion when you ask), hooks that
+start an agent when something happens, and skills handed to the tasks that need them.
+
+## Quick start (macOS)
+
+You need [Bun](https://bun.sh) 1.4, Node 24, git, Xcode's command line tools and the hutch
+toolchain for the desktop build.
 
 ```bash
+git clone https://github.com/angrybayblade/jin && cd jin
 bun install
-./scripts/release-local.sh   # builds this commit into ~/.jin/release/app, installs ~/Applications/jin.app
+./scripts/release-local.sh    # builds this commit and installs ~/Applications/jin.app
 ```
 
-Open jin from Applications. It starts its daemon (127.0.0.1:7317) and web app
-(127.0.0.1:3917) when they are not running; logs go to `~/.jin/logs`. A fresh install opens
-**Set up jin**: pick or install a composio workspace, and sign in to gh and Claude Code (each
-sign-in opens your browser). Rerun the script to update; it restarts jin's services.
+Open **jin** from Applications. A fresh install opens **Set up jin**: pick or install a
+workspace, and sign in to GitHub and Claude Code. The whole first run is in
+[Getting started](docs/getting-started.md).
 
-**Machines** (sidebar footer → Add a machine): any host you reach with `ssh`. jin installs
-what it needs there, runs its own daemon, and switches the whole app to it through a tunnel.
+## Documentation
 
-## Develop
+| Doc | What is in it |
+| --- | --- |
+| [Getting started](docs/getting-started.md) | Install, the first run, adding a machine, making it your home. |
+| [Guide](docs/guide.md) | Chats, the desk, tasks and their agents, Activity, docs, memory, settings. |
+| [Configuration](docs/configuration.md) | `config.yaml`, workspaces, coding agents, environment variables. |
+| [Development](docs/development.md) | A development copy beside the real one, the layout, the checks. |
+| [Releasing](docs/releasing.md) | Versions, tags, and updating your Mac and machines. |
+| [Design](docs/design.md) | What jin is, how it fits together, and why. |
+| [Security](docs/security.md) | What the single-user version relies on, and what a hosted jin would need. |
+| [Known limitations](docs/limitations.md) | What jin does not do yet, and what to do instead. |
 
-Run a development copy next to the installed app, with its own home and ports:
+## Status
 
-```bash
-export JIN_HOME=$HOME/.jin-dev && mkdir -p $JIN_HOME   # not /tmp: macOS cleans it
-cat > $JIN_HOME/config.yaml <<'YAML'
-port: 7417
-webOrigins: [http://127.0.0.1:3937]
-machines:              # on machines it adds, its own jin beside the real one
-  home: .jin-dev
-  port: 7318
-  service: jin-dev-daemon
-  source: worktree     # copies this checkout's files as they are, uncommitted changes included
-YAML
-bun run --cwd apps/daemon start                                   # daemon on 7417
-(cd apps/web && JIN_WEB_DIST=.next-dev bunx next dev --webpack -H 127.0.0.1 -p 3937)
-# desktop window against it: (cd apps/desktop && JIN_URL=http://127.0.0.1:3937 hutch electrobun dev)
-```
-
-Machines added in the development copy get a second jin in `~/.jin-dev` on port 7318, next to
-the real one in `~/.jin` on 7317; the two share only the tools (bun, gh, the agent CLIs) and
-the workspace you point them at. "Update jin" on a machine there sends the working tree again.
-Leave `machines:` out and a copy sets up the real jin, as the installed app does.
-
-`$JIN_HOME/config.yaml` (all optional):
-
-```yaml
-mode: local              # vm on a machine without a desktop (no notifications); machines get this
-model: claude-opus-5-5   # jin's chats and the Claude Code sessions jin starts
-port: 7317               # the daemon's port
-webOrigin: http://127.0.0.1:3917   # the only browser origin the daemon accepts
-```
-
-Workspaces are `$JIN_HOME/workspaces/<id>.yaml` (the setup page writes one; jin can use
-several). `adapter` names the workspace provider: `cws` (composio-workspace) or `git` (one
-git clone, or a folder of them); GitHub owners are read from the workspace when left out:
-
-```yaml
-id: web
-adapter: git
-root: /Users/you/repos/web   # a clone, or a folder whose subfolders are clones
-tracker: github              # optional: linear, github or none
-```
-
-**Codex instead of Claude Code** (Machines → the machine → Coding agent): new agent
-tabs, task chats and agent rooms on that machine run Codex, with its own `~/.codex` setup and
-sign-in (a machine's Sign-ins card signs in with a device code). jin trusts its
-hooks in Codex before the first start (a `hooks.state` entry in `~/.codex/config.toml`) and
-runs Codex sandboxed with the network off, so outward actions ask you in the terminal. See
-[security.md §8d](docs/security.md#8d-codex-as-a-machines-agent).
-
-**pi instead** (same card): new tabs, task chats and agent rooms run pi with its own models
-and sign-ins (`/login` in a pi tab). jin's extension checks every tool call; outward actions
-ask in pi's prompt (tabs) or in jin (chats). See [security.md §8e](docs/security.md#8e-pi-as-a-machines-agent).
-
-**opencode instead** (same card): tabs, task chats and agent rooms run opencode with its own
-models and sign-ins. jin passes its plugin per launch (nothing written to your opencode
-config); outward actions ask in opencode's prompt (tabs) or in jin (chats). See
-[security.md §8f](docs/security.md#8f-opencode-as-a-machines-agent).
-
-**A repo as a workspace** (Settings → Set up jin → Add another, or a machine's Workspace
-card): type `owner/repo` or a git URL. jin clones it into `~/repos/<name>` (with `gh` for
-GitHub, so private repos work with your sign-in) and uses it; a clone you already have is
-used by its path. Tasks are git worktrees beside the clone, in `~/repos/.jin-tasks/<name>/`,
-never inside it.
-
-## Layout
-
-- `apps/daemon` (Bun): workspace providers (`adapters/`: cws, git), the
-  GitHub feed, persistent terminals (an agent, Claude Code or Codex, and shells), agent hooks, PRs on
-  tasks, notifications, Agent SDK chats with approvals, policy, tickets, first-run setup,
-  remote machines over ssh, SQLite.
-- `apps/web` (Next.js): jin's chat, the task view (agent and shell tabs, files, PR
-  badges), desks, setup and machines, on Zero's design system with light/dark themes.
-- `apps/desktop` (Electrobun): the macOS window; starts jin's services from the release.
-- `tests/acceptance`: the v0 acceptance suite (`bun run acceptance`), black box, with fake
-  `gh` and `cws` (and real local git repos for the git provider); runs on its own port next to a dev server. Unit tests: `bun test apps`.
+jin is pre-1.0 and changes quickly. The latest release is
+[0.1.0](https://github.com/angrybayblade/jin/releases/tag/v0.1.0); 0.2.0 is next, and what has
+landed since is under **Unreleased** in the [changelog](CHANGELOG.md).
