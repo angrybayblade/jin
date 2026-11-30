@@ -171,6 +171,15 @@ rooms = new Rooms({
   db,
   sessions,
   tasks,
+  // A terminal tab, to add it to its task's room and to know who posts from it.
+  terminal: (id) => {
+    try {
+      const t = terminals.get(id);
+      return { taskId: t.taskId ?? null, title: t.title, agent: t.kind === "agent" ? (t.agent ?? "claude") : null };
+    } catch {
+      return null;
+    }
+  },
   // Docs live on the home: from another machine an agent's doc tools run there.
   docTools: (by) =>
     docTools(docs, by).map((t) => ({

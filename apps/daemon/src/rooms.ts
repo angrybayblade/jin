@@ -13,15 +13,17 @@ import type { Approval, Session, SessionEvent, Sessions, SessionState } from "./
 import type { Tasks } from "./tasks";
 import { MENTION, type Mention } from "./mentions";
 import { JOURNAL_KINDS, type Journal } from "./journal";
+import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, tabReader, threadHead, type ThreadView } from "./room-threads";
 
 /**
  * A task's agent room: several agents, each with a role of its own (a profile: its brief, whether
  * it may change the code, its model), and you directing them.
  *
- * - Agents are reactive: one runs only when you @-mention it.
- * - An agent sees the room's messages since its last turn, and of the other agents only their
- *   final message: never their reasoning or tool calls. Older messages are read on request
- *   (room_history).
+ * - The room holds threads (room-threads.ts): #1 General, and the ones you open, each with what
+ *   may and may not be discussed in it. Terminal tabs you add take part too, through jin's tools.
+ * - Agents are reactive: one runs only when you @-mention it, in a thread; nobody wakes anybody.
+ * - An agent is handed that thread's messages it has not read, and of the other agents only their
+ *   final message: never their reasoning or tool calls. The room tools read more on request.
  * - Several mentions in one message run at the same time when they only read; in the order
  *   named once one of them writes code.
  * - Each agent is one Claude session in the task's folder, resumed turn after turn.
@@ -66,7 +68,9 @@ export interface RoomAgentView extends RoomAgent {
 export interface RoomMessage {
   seq: number;
   taskId: string;
-  /** "you", or an agent's id. */
+  /** The thread it is in (#1 is General). */
+  thread: number;
+  /** "you", an agent's id, a tab's "tab:<terminal id>", or "room" for a note. */
   author: string;
   authorName: string;
   authorHandle: string | null;
@@ -149,7 +153,13 @@ function changedBetween(dir: string, before: TreeState, after: TreeState): strin
 export interface RoomState {
   taskId: string;
   agents: RoomAgentView[];
-  /** Messages after the `after` asked for. */
+  /** The terminal tabs you added: they read and post when you ask them, never on a mention. */
+  members: RoomMember[];
+  /** Every thread, with your unread in each. */
+  threads: ThreadView[];
+  /** The thread asked for (General unless another was). */
+  thread: number;
+  /** Its messages after the `after` asked for. */
   messages: RoomMessage[];
   pinned: RoomMessage[];
   lastSeq: number;
@@ -191,7 +201,7 @@ export const ROOM_PRESETS: Pick<RoomAgent, "handle" | "name" | "access" | "color
 const SHELL_WRITE = /(^|[;&|(]\s*)git\s+(-C\s+\S+\s+)?(commit|push|add|rm|mv|checkout|switch|restore|reset|stash|merge|rebase|cherry-pick|revert|apply|am|clean|pull)\b|\b(sed|perl)\s+(-[a-zA-Z]*i|--in-place)\b/;
 const HANDLE = /^[a-z][a-z0-9_-]{1,23}$/;
 const RESERVED = new Set(["you", "user", "all", "everyone", "jin", "room"]);
-/** How many messages an agent is handed at once; older ones are read with room_history. */
+/** How many unread messages an agent is handed with its turn; room_unread reads the rest. */
 const MAX_DELTA = 40;
 
 const toAgent = (r: any): RoomAgent => ({
@@ -212,6 +222,7 @@ const toAgent = (r: any): RoomAgent => ({
 const toMessage = (r: any): RoomMessage => ({
   seq: r.seq,
   taskId: r.task_id,
+  thread: r.thread ?? GENERAL,
   author: r.author,
   authorName: r.author_name,
   authorHandle: r.author_handle ?? null,
@@ -254,6 +265,8 @@ export interface RoomDeps {
   docInfo?: (id: string) => Promise<{ title: string; body: string } | null>;
   /** PRs, issues and tasks the user tagged, resolved for the message's chips. */
   mentions?: (text: string) => Promise<Mention[]>;
+  /** A terminal tab: its task, title and agent (to add it to the room, and to know who posts). */
+  terminal?: (id: string) => { taskId: string | null; title: string; agent: string | null } | null;
   /** The task's journal (its memory rows), shared with its terminal tabs: agents write and read it. */
   journal?: Pick<Journal, "write" | "contextText">;
   /** Long-term memory of the task's workspace, as text (from the home when there is one). */
@@ -264,6 +277,7 @@ export interface RoomDeps {
 
 export class Rooms {
   private db: Database;
+  readonly threads: RoomThreads;
   /** Per agent: its turns, one after another. */
   private tails = new Map<string, Promise<boolean>>();
   private queued = new Map<string, number>();
@@ -278,6 +292,7 @@ export class Rooms {
 
   constructor(private deps: RoomDeps) {
     this.db = deps.db;
+    this.threads = new RoomThreads(deps.db);
     // jin restarted: a turn that was running was cut off (its session is interrupted), and turns
     // waiting behind it are gone. Each room says so once, where you look.
     for (const a of this.db.query("select * from room_agents where session_id is not null").all().map(toAgent)) {
@@ -311,6 +326,7 @@ export class Rooms {
     if (this.db.query("select 1 from rooms where task_id = ?").get(taskId)) return;
     this.db.transaction(() => {
       this.db.query("insert into rooms (task_id, created_at) values (?, ?)").run(taskId, now());
+      this.threads.ensureGeneral(taskId);
       ROOM_PRESETS.forEach((p, i) => this.insertAgent(taskId, { ...p, model: null, effort: null }, i));
     })();
   }
@@ -460,30 +476,47 @@ export class Rooms {
 
   // ---------------------------------------------------------------- messages
 
-  private add(taskId: string, author: { id: string; name: string; handle: string | null }, kind: "message" | "note", text: string, mentions: string[] = [], refs: RoomRef[] = []): RoomMessage {
+  private add(taskId: string, author: { id: string; name: string; handle: string | null }, kind: "message" | "note", text: string, mentions: string[] = [], refs: RoomRef[] = [], thread = GENERAL): RoomMessage {
     const r = this.db
-      .query("insert into room_messages (task_id, author, author_name, author_handle, kind, text, mentions, refs, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?) returning *")
-      .get(taskId, author.id, author.name, author.handle, kind, text, JSON.stringify(mentions), JSON.stringify(refs), now());
+      .query("insert into room_messages (task_id, thread, author, author_name, author_handle, kind, text, mentions, refs, at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning *")
+      .get(taskId, thread, author.id, author.name, author.handle, kind, text, JSON.stringify(mentions), JSON.stringify(refs), now());
     return toMessage(r);
   }
 
-  private note(taskId: string, text: string): RoomMessage {
-    return this.add(taskId, { id: "room", name: "room", handle: null }, "note", text);
+  private note(taskId: string, text: string, thread = GENERAL): RoomMessage {
+    return this.add(taskId, { id: "room", name: "room", handle: null }, "note", text, [], [], thread);
+  }
+
+  /** Every handle in the room, agents' and tabs' (a mention of a tab marks the post for it; only agents run). */
+  private handles(taskId: string): { handle: string }[] {
+    return [...this.agents(taskId), ...this.threads.members(taskId)];
+  }
+
+  /** A thread that takes posts: there, and open. */
+  private open(taskId: string, no: number): RoomThread {
+    const t = this.threads.get(taskId, no);
+    if (t.closedAt) throw new HttpError(409, `#${t.no} ${t.title} is closed: it takes no new posts`);
+    return t;
   }
 
   private lastSeq(taskId: string): number {
     return (this.db.query("select coalesce(max(seq), 0) as n from room_messages where task_id = ?").get(taskId) as { n: number }).n;
   }
 
-  state(taskId: string, after = 0): RoomState {
+  state(taskId: string, after = 0, thread = GENERAL): RoomState {
     this.ensure(taskId);
+    this.threads.ensureGeneral(taskId);
+    this.threads.get(taskId, thread);
     const agents = this.agents(taskId);
     const bySession = new Map(agents.filter((a) => a.sessionId).map((a) => [a.sessionId!, a.id]));
     return {
       taskId,
       agents: agents.map((a) => this.view(a)),
-      messages: this.db.query("select * from (select * from room_messages where task_id = ? and seq > ? order by seq desc limit 500) order by seq").all(taskId, after).map(toMessage),
-      pinned: this.db.query("select * from room_messages where task_id = ? and pinned = 1 order by seq").all(taskId).map(toMessage),
+      members: this.threads.members(taskId),
+      threads: this.threads.list(taskId, "you"),
+      thread,
+      messages: this.db.query("select * from (select * from room_messages where task_id = ? and thread = ? and seq > ? order by seq desc limit 500) order by seq").all(taskId, thread, after).map(toMessage),
+      pinned: this.db.query("select * from room_messages where task_id = ? and thread = ? and pinned = 1 order by seq").all(taskId, thread).map(toMessage),
       lastSeq: this.lastSeq(taskId),
       approvals: bySession.size
         ? this.deps.sessions
@@ -519,7 +552,10 @@ export class Rooms {
     if (working.length) throw new HttpError(409, `${working.map((a) => `@${a.handle}`).join(", ")} ${working.length === 1 ? "is" : "are"} working; stop ${working.length === 1 ? "it" : "them"} first`);
     for (const a of agents) this.retire(a);
     this.db.query("update room_agents set session_id = null, last_seen = 0 where task_id = ?").run(taskId);
+    // Its threads go too (General stays, empty); its tabs stay in it.
+    this.db.query("delete from room_reads where seq in (select seq from room_messages where task_id = ?)").run(taskId);
     this.db.query("delete from room_messages where task_id = ?").run(taskId);
+    this.db.query("delete from room_threads where task_id = ? and no != ?").run(taskId, GENERAL);
   }
 
   pin(taskId: string, seq: number, pinned: boolean): RoomMessage {
@@ -536,14 +572,19 @@ export class Rooms {
     return this.deps.sessions.decide(approvalId, decision);
   }
 
-  /** You, in the room: the agents you name take a turn; with none named it is said to the room, and nobody runs. */
-  post(taskId: string, text: string): RoomMessage {
+  /**
+   * You, in a thread: the agents you name take a turn there; tabs you name are only marked (they
+   * read when you ask them); with none named it is said to the thread, and nobody runs.
+   */
+  post(taskId: string, text: string, thread = GENERAL): RoomMessage {
     this.ensure(taskId);
     if (!text?.trim()) throw new HttpError(400, "a message is required");
+    this.threads.ensureGeneral(taskId);
+    this.open(taskId, thread);
     const agents = this.agents(taskId);
-    const named = mentionsIn(text, agents);
-    const msg = this.add(taskId, { id: "you", name: "You", handle: null }, "message", text.trim(), named);
-    const list = named.map((h) => agents.find((a) => a.handle === h)!);
+    const named = mentionsIn(text, this.handles(taskId));
+    const msg = this.add(taskId, { id: "you", name: "You", handle: null }, "message", text.trim(), named, [], thread);
+    const list = named.map((h) => agents.find((a) => a.handle === h)).filter((a): a is RoomAgent => Boolean(a));
     // Tagged docs and files first (the agents are handed them with the message), then its turns;
     // PRs, issues and tasks show as chips once resolved (the agent's own run resolves them too).
     void this.tag(taskId, msg)
@@ -625,7 +666,7 @@ export class Rooms {
     for (const [i, a] of list.entries()) {
       if (await this.enqueue(a.id, trigger)) continue;
       const rest = list.slice(i + 1);
-      if (rest.length) this.note(taskId, `${rest.map((r) => `@${r.handle}`).join(", ")} did not run: @${a.handle}'s turn did not finish.`);
+      if (rest.length) this.note(taskId, `${rest.map((r) => `@${r.handle}`).join(", ")} did not run: @${a.handle}'s turn did not finish.`, this.threadOf(trigger));
       return;
     }
   }
@@ -658,43 +699,58 @@ export class Rooms {
     return next;
   }
 
+  /** The thread a message is in. */
+  private threadOf(seq: number): number {
+    return (this.db.query("select thread from room_messages where seq = ?").get(seq) as { thread: number } | null)?.thread ?? GENERAL;
+  }
+
   private async turn(agentId: string, trigger: number): Promise<boolean> {
     const a = this.find(agentId);
     if (!a) return false;
-    // A turn that started after this mention was posted has already answered it.
-    if (trigger <= a.lastSeen) return true;
-    return a.access === "writer" ? this.exclusive(a.taskId, () => this.run(agentId)) : this.run(agentId);
+    // A turn that started after this mention was posted has already read (and answered) it.
+    if (this.threads.isRead(a.id, trigger)) return true;
+    const thread = this.threadOf(trigger);
+    return a.access === "writer" ? this.exclusive(a.taskId, () => this.run(agentId, thread)) : this.run(agentId, thread);
   }
 
-  /** What an agent is handed: the room since its last turn, final messages only. */
-  private prompt(a: RoomAgent, delta: RoomMessage[], omitted: number, first: boolean, tagged = new Map<number, string>()): string {
+  /** What an agent is handed: the thread's head (its rules first), and what it has not read there, final messages only. */
+  private prompt(a: RoomAgent, t: RoomThread, delta: RoomMessage[], more: number, first: boolean, tagged = new Map<number, string>()): string {
     const said = (m: RoomMessage) => `${m.author === "you" ? "user" : m.author === a.id ? "you (earlier)" : `@${m.authorHandle}`}: ${m.text}${tagged.has(m.seq) ? `\n${tagged.get(m.seq)}` : ""}`;
     return [
-      first ? "[Agent room: the conversation so far. Of the other agents you see final messages only.]" : "[Agent room: new since your last turn. Of the other agents you see final messages only.]",
-      omitted ? `(${omitted} older message${omitted === 1 ? "" : "s"} not shown; room_history reads them.)` : "",
+      `[Agent room, thread ${threadHead(t)}]`,
+      first ? "[This thread so far. Of the other participants you see final messages only.]" : "[New in this thread since you last read it. Of the other participants you see final messages only.]",
+      more ? `(${more} more unread here; room_unread reads them.)` : "",
       ...delta.map(said),
-      `[The user mentioned you (@${a.handle}). Do what was asked of you; your final message is your reply to the room.]`,
+      `[The user mentioned you (@${a.handle}) in #${t.no}. Do what was asked of you, within the thread's rules; your final message is your reply in #${t.no}.]`,
     ]
       .filter(Boolean)
       .join("\n\n");
   }
 
-  private async run(agentId: string): Promise<boolean> {
+  private async run(agentId: string, thread = GENERAL): Promise<boolean> {
     const a = this.find(agentId);
     if (!a) return false;
     const { sessions } = this.deps;
     let session = this.session(a);
     const first = !session;
     const upto = this.lastSeq(a.taskId);
-    // A new session (the first turn, or after a fresh start) is also handed what it said itself.
-    const rows = this.db
-      .query(`select * from room_messages where task_id = ? and kind = 'message' and seq > ? and seq <= ? ${first ? "" : "and author != ?"} order by seq`)
-      .all(...(first ? [a.taskId, a.lastSeen, upto] : [a.taskId, a.lastSeen, upto, a.id]))
-      .map(toMessage);
-    const delta = rows.slice(-MAX_DELTA);
+    const t = this.threads.get(a.taskId, thread);
+    // A new session (the first turn, or after a fresh start) is handed the thread's latest, its own
+    // messages included; a running one, what it has not read there. Either way it has read them now.
+    let delta: RoomMessage[];
+    let more = 0;
+    if (first) {
+      delta = this.db.query("select * from (select * from room_messages where task_id = ? and thread = ? and kind = 'message' order by seq desc limit ?) order by seq").all(a.taskId, thread, MAX_DELTA).map(toMessage);
+      this.threads.readUpTo(a.taskId, a.id, thread, upto);
+    } else {
+      const unread = this.threads.takeUnread(a.taskId, a.id, thread, MAX_DELTA);
+      more = unread.more;
+      const seqs = unread.posts.map((p) => p.seq);
+      delta = seqs.length ? this.db.query(`select * from room_messages where seq in (${seqs.map(() => "?").join(",")}) order by seq`).all(...seqs).map(toMessage) : [];
+    }
     const pre = first && this.deps.preContext ? await Promise.race([this.deps.preContext(a.taskId).catch(() => ""), Bun.sleep(20_000).then(() => "")]) : "";
-    const prompt = [pre, this.prompt(a, delta, rows.length - delta.length, first, await this.tagged(delta))].filter(Boolean).join("\n\n");
-    this.db.query("update room_agents set last_seen = ? where id = ?").run(upto, a.id);
+    const prompt = [pre, this.prompt(a, t, delta, more, first, await this.tagged(delta))].filter(Boolean).join("\n\n");
+    this.db.query("update room_agents set last_seen = max(last_seen, ?) where id = ?").run(upto, a.id);
 
     this.turnRefs.set(a.id, []);
     // A writer's turn: the worktrees before it, to say what it changed.
@@ -715,7 +771,7 @@ export class Rooms {
       }
       await done;
     } catch (err) {
-      this.note(a.taskId, `@${a.handle} could not start: ${err instanceof Error ? err.message : String(err)}`);
+      this.note(a.taskId, `@${a.handle} could not start: ${err instanceof Error ? err.message : String(err)}`, thread);
       return false;
     } finally {
       this.waiting.delete(sid);
@@ -734,7 +790,7 @@ export class Rooms {
     if (state !== "idle") {
       const failed = this.db.query("select payload from events where session_id = ? and kind = 'session.failed' order by seq desc limit 1").get(sid) as { payload: string } | null;
       const why = failed ? String((JSON.parse(failed.payload) as { error?: string }).error ?? "") : "";
-      this.note(a.taskId, state === "interrupted" ? `@${a.handle} was stopped.` : `@${a.handle} failed${why ? `: ${why}` : "."}`);
+      this.note(a.taskId, state === "interrupted" ? `@${a.handle} was stopped.` : `@${a.handle} failed${why ? `: ${why}` : "."}`, thread);
       return false;
     }
     // Its final message: the last text of this run. Its steps and reasoning stay in its own session.
@@ -743,12 +799,148 @@ export class Rooms {
       .get(sid, sid) as { payload: string } | null;
     const text = last ? String((JSON.parse(last.payload) as { text?: string }).text ?? "").trim() : "";
     if (!text) {
-      this.add(a.taskId, { id: "room", name: "room", handle: null }, "note", `@${a.handle} finished without a reply.`, [], refs);
+      this.add(a.taskId, { id: "room", name: "room", handle: null }, "note", `@${a.handle} finished without a reply.`, [], refs, thread);
       return true;
     }
-    // Agents it names are recorded, and run nobody: only you hand a turn to an agent.
-    this.add(a.taskId, author, "message", text, mentionsIn(text, this.agents(a.taskId)).filter((h) => h !== a.handle), refs);
+    // Who it names is recorded, and runs nobody: only you hand a turn to an agent. Its reply goes
+    // where it was asked, even if you closed the thread meanwhile.
+    this.add(a.taskId, author, "message", text, mentionsIn(text, this.handles(a.taskId)).filter((h) => h !== a.handle), refs, thread);
     return true;
+  }
+
+  // ---------------------------------------------------------------- threads (you open, change and close them)
+
+  openThread(taskId: string, p: { title?: string; description?: string; rules?: string }): RoomThread {
+    this.ensure(taskId);
+    return this.threads.create(taskId, p);
+  }
+
+  /** A thread's title, description or rules changed: said in the thread, so what was posted before reads against the old ones. */
+  editThread(taskId: string, no: number, p: { title?: string; description?: string; rules?: string }): RoomThread {
+    const { thread, changed } = this.threads.update(taskId, no, p);
+    if (changed.includes("rules")) this.note(taskId, thread.rules ? `The user changed this thread's rules: ${thread.rules}` : "The user removed this thread's rules.", no);
+    else if (changed.length) this.note(taskId, `The user changed this thread's ${changed.join(" and ")}.`, no);
+    return thread;
+  }
+
+  /**
+   * Close a thread: no new posts. Its conclusion goes in the task's journal as a decision, so the
+   * merge cleanup and Wrap up keep it with what the task learned.
+   */
+  closeThread(taskId: string, no: number, conclusion?: string | null): RoomThread {
+    const t = this.threads.close(taskId, no, conclusion);
+    this.note(taskId, t.conclusion ? `Closed. Conclusion: ${t.conclusion}` : "Closed.", no);
+    if (t.conclusion && this.deps.journal) {
+      try {
+        this.deps.journal.write(taskId, { terminalId: null, session: "room" }, { concern: t.title.slice(0, 60), kind: "decision", text: t.conclusion, why: `concluded in the room's thread #${t.no}${t.description ? ` (${t.description.slice(0, 120)})` : ""}` });
+      } catch (err) {
+        problems.add(`room ${taskId}: keeping thread #${no}'s conclusion in the journal`, err);
+      }
+    }
+    return t;
+  }
+
+  reopenThread(taskId: string, no: number): RoomThread {
+    const t = this.threads.reopen(taskId, no);
+    this.note(taskId, "Reopened.", no);
+    return t;
+  }
+
+  /** You have read a thread up to a message (the room tab, as you look). */
+  read(taskId: string, no: number, upto: number) {
+    this.threads.readUpTo(taskId, "you", no, upto);
+  }
+
+  /** You take a message back (an agent cannot). */
+  deleteMessage(taskId: string, seq: number) {
+    const r = this.db.query("delete from room_messages where task_id = ? and seq = ? returning seq").get(taskId, seq);
+    if (!r) throw new HttpError(404, "no such message");
+    this.db.query("delete from room_reads where seq = ?").run(seq);
+  }
+
+  // ---------------------------------------------------------------- terminal tabs in the room
+
+  /** Add an agent tab of the task to its room, named after its tab (claude-1) unless you name it. */
+  addTab(taskId: string, terminalId: string, handle?: string): RoomMember {
+    this.ensure(taskId);
+    const t = this.deps.terminal?.(terminalId);
+    if (!t || t.taskId !== taskId) throw new HttpError(404, "no such tab in this task");
+    if (!t.agent) throw new HttpError(400, "only an agent tab can take part: a shell has nobody to read the room");
+    const taken = new Set(this.handles(taskId).filter((h) => !("terminalId" in h && (h as RoomMember).terminalId === terminalId)).map((h) => h.handle));
+    const wanted = handle?.trim().toLowerCase().replace(/^@/, "");
+    if (wanted) {
+      if (!HANDLE.test(wanted) || RESERVED.has(wanted)) throw new HttpError(400, "a handle is 2 to 24 lowercase letters, digits, - or _, starting with a letter (and not you, all or jin)");
+      if (taken.has(wanted)) throw new HttpError(409, `@${wanted} is already in this room`);
+    }
+    const base = (t.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || t.agent).replace(/^[^a-z]+/, "").slice(0, 20) || "tab";
+    let auto = HANDLE.test(base) && !RESERVED.has(base) ? base : `${t.agent}-tab`;
+    for (let n = 2; taken.has(auto); n++) auto = `${base.slice(0, 18)}-${n}`;
+    return this.threads.addMember(taskId, { terminalId, handle: wanted || auto, name: t.title, agent: t.agent });
+  }
+
+  renameTab(taskId: string, terminalId: string, handle: string): RoomMember {
+    const h = handle.trim().toLowerCase().replace(/^@/, "");
+    if (!HANDLE.test(h) || RESERVED.has(h)) throw new HttpError(400, "a handle is 2 to 24 lowercase letters, digits, - or _, starting with a letter (and not you, all or jin)");
+    if (this.handles(taskId).some((x) => x.handle === h && (x as RoomMember).terminalId !== terminalId)) throw new HttpError(409, `@${h} is already in this room`);
+    return this.threads.renameMember(taskId, terminalId, h);
+  }
+
+  removeTab(taskId: string, terminalId: string) {
+    this.threads.removeMember(taskId, terminalId);
+  }
+
+  /** A tab's place in its task's room: refused until you add it. */
+  tabMember(terminalId: string): { taskId: string; member: RoomMember } {
+    const t = this.deps.terminal?.(terminalId);
+    if (!t?.taskId) throw new HttpError(404, "this terminal is not in a task");
+    const member = this.threads.member(t.taskId, terminalId);
+    if (!member) throw new HttpError(403, "this tab is not in the task's room: ask the user to add it (Room → Add a tab)");
+    return { taskId: t.taskId, member };
+  }
+
+  // ---------------------------------------------------------------- the room tools (room agents and tabs alike)
+
+  /** Threads as an agent reads them: each with its rules and the reader's unread. */
+  threadsText(taskId: string, reader: string, me: string): string {
+    this.threads.ensureGeneral(taskId);
+    const list = this.threads.list(taskId, reader);
+    return [
+      `Threads in this task's room (you are @${me}):`,
+      ...list.map((t) => `\n${threadHead(t)}\n${t.posts} message${t.posts === 1 ? "" : "s"}${t.unread ? `, ${t.unread} unread for you` : ", nothing unread for you"}`),
+    ].join("\n");
+  }
+
+  /** The reader's unread messages (one thread or all), handed over and so read. */
+  unreadText(taskId: string, reader: string, no?: number): string {
+    if (no) this.threads.get(taskId, no);
+    const { posts, more } = this.threads.takeUnread(taskId, reader, no);
+    if (!posts.length) return no ? `Nothing unread for you in #${no}.` : "Nothing unread for you in the room.";
+    return `${renderPosts((n) => this.threads.get(taskId, n), posts, reader)}${more ? `\n\n(${more} more unread: call room_unread again.)` : ""}`;
+  }
+
+  recentText(taskId: string, reader: string, no: number, n?: number): string {
+    const t = this.threads.get(taskId, no);
+    const posts = this.threads.recent(taskId, no, n ?? 20);
+    return posts.length ? renderPosts((x) => this.threads.get(taskId, x), posts, reader) : `${threadHead(t)}\n(no messages yet)`;
+  }
+
+  searchText(taskId: string, reader: string, query: string, regex = false, no?: number): string {
+    if (no) this.threads.get(taskId, no);
+    const posts = this.threads.search(taskId, query, { regex, no });
+    if (!posts.length) return `Nothing in ${no ? `#${no}` : "the room"} matches ${regex ? `/${query}/` : `"${query}"`}.`;
+    // Grouped by thread, oldest first within each, as the rest read.
+    return renderPosts(
+      (x) => this.threads.get(taskId, x),
+      [...posts].sort((a, b) => a.thread - b.thread || a.seq - b.seq),
+      reader,
+    );
+  }
+
+  /** A post by an agent or a tab: in an open thread; who it names is recorded, and runs nobody. */
+  postAs(taskId: string, author: { id: string; name: string; handle: string }, no: number, text: string): RoomMessage {
+    if (!text?.trim()) throw new HttpError(400, "a post needs words");
+    this.open(taskId, no);
+    return this.add(taskId, author, "message", text.trim().slice(0, 20_000), mentionsIn(text, this.handles(taskId)).filter((h) => h !== author.handle), [], no);
   }
 
   // ---------------------------------------------------------------- what an agent's session is given
@@ -763,12 +955,13 @@ export class Rooms {
       others.length ? `The others: ${others.map((x) => `@${x.handle} (${x.name}, ${x.access === "writer" ? "changes the code" : "read-only"})`).join(", ")}.` : "",
       `Your role: ${a.brief}`,
       "How the room works:",
-      "- You take a turn only when the user @-mentions you. With it you are given the room's messages since your last turn: the user's, and the other agents' final replies (never their reasoning or tool calls).",
-      "- Only your final message is posted to the room, and it is all the others see of your turn. Make it stand on its own: what you did or concluded, where (file paths, doc ids, commands and their results), and what is still open. Be brief; no preamble.",
+      "- The room holds threads: #1 General, and threads the user opens, each with rules saying what may and may not be discussed in it. Keep to a thread's rules; when something belongs elsewhere, say so instead of discussing it there.",
+      "- You take a turn only when the user @-mentions you, in a thread. With it you are given that thread's messages you have not read: the user's, the other agents' final replies (never their reasoning or tool calls), and posts from terminal tabs the user added to the room.",
+      "- Only your final message is posted, in that thread, and it is all the others see of your turn. Make it stand on its own: what you did or concluded, where (file paths, doc ids, commands and their results), and what is still open. Be brief; no preamble.",
       "- Do not take another agent's word for a fact you can check: read the files, the diff or the doc yourself.",
       `- ${UNTRUSTED}`,
-      "- Naming another agent (@handle) in your reply does not run them: the user decides who goes next. You may say who should pick something up.",
-      "- room_history reads earlier messages when you need more than you were given.",
+      "- Naming another participant (@handle) in your reply does not run them: the user decides who goes next. You may say who should pick something up.",
+      "- room_threads, room_unread, room_recent and room_search read the room's threads; room_post posts in another thread.",
       "- The task's journal is shared by every agent in the task, its terminal tabs too: record your decisions (with why) and findings with journal; task_journal reads what all of them recorded. memory_search reads what earlier tasks in this workspace kept long-term: use it before deciding something that may have been decided before.",
       a.access === "writer"
         ? "- You may change the code in this task's worktrees."
@@ -839,28 +1032,44 @@ export class Rooms {
         },
       };
     });
-    const history: JinTool = {
-      name: "room_history",
-      description:
-        "Read this room's earlier messages, oldest first: the user's, and each agent's final replies (never reasoning or tool calls). Narrow it with from (an agent's handle, or \"user\") and query (text to find); before (a seq) pages further back. Returns up to `last` messages (30 unless given, 50 at most).",
-      input: { from: z.string().optional(), query: z.string().optional(), last: z.number().int().min(1).max(50).optional(), before: z.number().int().optional() },
-      run: async (args) => {
-        const from = (args.from as string | undefined)?.trim().toLowerCase().replace(/^@/, "");
-        const q = (args.query as string | undefined)?.trim().toLowerCase();
-        const n = (args.last as number | undefined) ?? 30;
-        const all = this.db
-          .query("select * from room_messages where task_id = ? and kind = 'message' and seq < ? order by seq")
-          .all(taskId, (args.before as number | undefined) ?? Number.MAX_SAFE_INTEGER)
-          .map(toMessage)
-          .filter((m) => (!from || (from === "user" || from === "you" ? m.author === "you" : m.authorHandle === from)) && (!q || m.text.toLowerCase().includes(q)));
-        const page = all.slice(-n);
-        // You see that it looked back (once per turn is enough).
-        const said = `@${a.handle} read the room's history.`;
-        const lastNote = this.db.query("select text from room_messages where task_id = ? order by seq desc limit 1").get(taskId) as { text: string } | null;
-        if (lastNote?.text !== said) this.note(taskId, said);
-        return { messages: page.map((m) => ({ seq: m.seq, from: m.author === "you" ? "user" : `@${m.authorHandle}`, at: m.at, text: m.text })), earlier: all.length - page.length };
+    // The room's threads, as every participant reads them (tabs get the same tools through jin-task).
+    const me = { id: a.id, name: a.name, handle: a.handle };
+    const thread = z.number().int().min(1).optional();
+    const room: JinTool[] = [
+      {
+        name: "room_threads",
+        description: "List this room's threads: each with its number, title, description and rules (what may and may not be discussed in it), whether it is closed, and how many messages are unread for you.",
+        input: {},
+        run: async () => this.threadsText(taskId, a.id, a.handle),
       },
-    };
+      {
+        name: "room_unread",
+        description: "Read the messages you have not read, in one thread (thread: its number) or in every thread; each thread's rules come first. Handing them to you marks them read, so the next call returns only what is new. At most 30 at a time; it says when there are more.",
+        input: { thread },
+        run: async (args) => this.unreadText(taskId, a.id, args.thread as number | undefined),
+      },
+      {
+        name: "room_recent",
+        description: "Read the last n messages of a thread (20 unless given, 100 at most), yours included, with its rules first. Reads them without changing what is unread for you.",
+        input: { thread: z.number().int().min(1), n: z.number().int().min(1).max(100).optional() },
+        run: async (args) => this.recentText(taskId, a.id, args.thread as number, args.n as number | undefined),
+      },
+      {
+        name: "room_search",
+        description: "Search the room's messages, in one thread or all: by words (every word, any order), or with regex: true by a regular expression (case-insensitive). Newest matches, grouped by thread.",
+        input: { query: z.string(), regex: z.boolean().optional(), thread },
+        run: async (args) => this.searchText(taskId, a.id, String(args.query ?? ""), Boolean(args.regex), args.thread as number | undefined),
+      },
+      {
+        name: "room_post",
+        description: "Post a message in a thread (by its number), as you, within its rules. Your final message is posted in the thread you were mentioned in anyway: use this to post somewhere else. Naming someone (@handle) only marks it for them; it runs nobody. A closed thread takes no posts.",
+        input: { thread: z.number().int().min(1), text: z.string() },
+        run: async (args) => {
+          const m = this.postAs(taskId, me, args.thread as number, String(args.text ?? ""));
+          return `posted in #${m.thread} (message ${m.seq})`;
+        },
+      },
+    ];
     const journal = this.deps.journal;
     const memory: JinTool[] = journal
       ? [
@@ -887,7 +1096,7 @@ export class Rooms {
         input: { query: z.string() },
         run: async (args) => search(taskId, String(args.query ?? "")),
       });
-    return [...docs, history, ...memory];
+    return [...docs, ...room, ...memory];
   }
 
   /** A removed task's room goes with it. */
@@ -901,22 +1110,51 @@ export class Rooms {
       }
     }
     this.db.query("delete from room_agents where task_id = ?").run(taskId);
+    this.threads.removeTask(taskId);
     this.db.query("delete from room_messages where task_id = ?").run(taskId);
     this.db.query("delete from rooms where task_id = ?").run(taskId);
   }
 }
 
+const text = (t: string) => new Response(t, { headers: { "content-type": "text/plain; charset=utf-8" } });
+
 export function roomRoutes(router: Router, rooms: Rooms) {
   type Profile = { handle?: string; name?: string; brief?: string; access?: RoomAccess; model?: string; effort?: string; color?: string };
   router
-    .on("GET", "/api/tasks/:id/room", (_req, p, url) => json(rooms.state(p.id!, Number(url.searchParams.get("after") ?? 0))))
+    .on("GET", "/api/tasks/:id/room", (_req, p, url) => json(rooms.state(p.id!, Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("thread") ?? GENERAL) || GENERAL)))
     .on("GET", "/api/tasks/:id/room/status", (_req, p) => json(rooms.status(p.id!)))
     .on("PATCH", "/api/tasks/:id/room", async (req, p) => json(rooms.rename(p.id!, String((await body<{ name?: unknown }>(req)).name ?? ""))))
     .on("DELETE", "/api/tasks/:id/room/messages", (_req, p) => {
       rooms.clear(p.id!);
       return json({ cleared: true });
     })
-    .on("POST", "/api/tasks/:id/room/messages", async (req, p) => json(rooms.post(p.id!, (await body<{ text: string }>(req)).text), 201))
+    .on("POST", "/api/tasks/:id/room/messages", async (req, p) => {
+      const b = await body<{ text: string; thread?: number }>(req);
+      return json(rooms.post(p.id!, b.text, Number(b.thread ?? GENERAL) || GENERAL), 201);
+    })
+    .on("DELETE", "/api/tasks/:id/room/messages/:seq", (_req, p) => {
+      rooms.deleteMessage(p.id!, Number(p.seq));
+      return json({ removed: true });
+    })
+    // Threads: you open, change, close and reopen them, and mark what you read.
+    .on("POST", "/api/tasks/:id/room/threads", async (req, p) => json(rooms.openThread(p.id!, await body<{ title?: string; description?: string; rules?: string }>(req)), 201))
+    .on("PATCH", "/api/tasks/:id/room/threads/:no", async (req, p) => json(rooms.editThread(p.id!, Number(p.no), await body<{ title?: string; description?: string; rules?: string }>(req))))
+    .on("POST", "/api/tasks/:id/room/threads/:no/close", async (req, p) => json(rooms.closeThread(p.id!, Number(p.no), (await body<{ conclusion?: string | null }>(req)).conclusion)))
+    .on("POST", "/api/tasks/:id/room/threads/:no/reopen", (_req, p) => json(rooms.reopenThread(p.id!, Number(p.no))))
+    .on("POST", "/api/tasks/:id/room/threads/:no/read", async (req, p) => {
+      rooms.read(p.id!, Number(p.no), Number((await body<{ upto?: number }>(req)).upto ?? Number.MAX_SAFE_INTEGER));
+      return json({ ok: true });
+    })
+    // Terminal tabs you add to the room (and take out).
+    .on("POST", "/api/tasks/:id/room/members", async (req, p) => {
+      const b = await body<{ terminalId?: string; handle?: string }>(req);
+      return json(rooms.addTab(p.id!, String(b.terminalId ?? ""), b.handle), 201);
+    })
+    .on("PATCH", "/api/tasks/:id/room/members/:tid", async (req, p) => json(rooms.renameTab(p.id!, p.tid!, String((await body<{ handle?: string }>(req)).handle ?? ""))))
+    .on("DELETE", "/api/tasks/:id/room/members/:tid", (_req, p) => {
+      rooms.removeTab(p.id!, p.tid!);
+      return json({ removed: true });
+    })
     .on("PATCH", "/api/tasks/:id/room/messages/:seq", async (req, p) => json(rooms.pin(p.id!, Number(p.seq), Boolean((await body<{ pinned?: boolean }>(req)).pinned))))
     .on("POST", "/api/tasks/:id/room/agents", async (req, p) => json(rooms.addAgent(p.id!, await body<Profile>(req)), 201))
     .on("PATCH", "/api/tasks/:id/room/agents/:aid", async (req, p) => json(rooms.updateAgent(p.id!, p.aid!, await body<Profile>(req))))
@@ -927,6 +1165,29 @@ export function roomRoutes(router: Router, rooms: Rooms) {
     .on("POST", "/api/tasks/:id/room/agents/:aid/fresh", (_req, p) => json(rooms.fresh(p.id!, p.aid!)))
     .on("POST", "/api/tasks/:id/room/agents/:aid/stop", (_req, p) => json(rooms.stop(p.id!, p.aid!)))
     .on("GET", "/api/tasks/:id/room/agents/:aid/events", (_req, p, url) => json(rooms.agentEvents(p.id!, p.aid!, Number(url.searchParams.get("after") ?? 0))))
+    // What a terminal tab in the room reads and posts (jin-task's room tools); refused until you add it.
+    .on("GET", "/api/terminals/:id/room/threads", (_req, p) => {
+      const { taskId, member } = rooms.tabMember(p.id!);
+      return text(rooms.threadsText(taskId, tabReader(p.id!), member.handle));
+    })
+    .on("GET", "/api/terminals/:id/room/unread", (_req, p, url) => {
+      const { taskId } = rooms.tabMember(p.id!);
+      return text(rooms.unreadText(taskId, tabReader(p.id!), Number(url.searchParams.get("thread")) || undefined));
+    })
+    .on("GET", "/api/terminals/:id/room/recent", (_req, p, url) => {
+      const { taskId } = rooms.tabMember(p.id!);
+      return text(rooms.recentText(taskId, tabReader(p.id!), Number(url.searchParams.get("thread")) || GENERAL, Number(url.searchParams.get("n")) || undefined));
+    })
+    .on("GET", "/api/terminals/:id/room/search", (_req, p, url) => {
+      const { taskId } = rooms.tabMember(p.id!);
+      return text(rooms.searchText(taskId, tabReader(p.id!), url.searchParams.get("q") ?? "", url.searchParams.get("regex") === "1", Number(url.searchParams.get("thread")) || undefined));
+    })
+    .on("POST", "/api/terminals/:id/room/posts", async (req, p) => {
+      const { taskId, member } = rooms.tabMember(p.id!);
+      const b = await body<{ thread?: number; text?: string }>(req);
+      const m = rooms.postAs(taskId, { id: tabReader(p.id!), name: member.name, handle: member.handle }, Number(b.thread) || GENERAL, String(b.text ?? ""));
+      return text(`posted in #${m.thread} (message ${m.seq})`);
+    })
     .on("POST", "/api/tasks/:id/room/approvals/:apid", async (req, p) => {
       const { decision } = await body<{ decision: string }>(req);
       if (decision !== "approve" && decision !== "reject") throw new HttpError(400, "decision must be approve or reject");

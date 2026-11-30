@@ -187,22 +187,26 @@ test("a room takes a name for its tab, and an empty one goes back to none", () =
   expect(rooms.rename("T-1", " ").name).toBeNull();
 });
 
-test("room_history reads earlier final messages and says so; a doc an agent makes is the task's; an agent naming another runs nobody", async () => {
-  const { rooms, runs, act, settle, said, made, linked } = setup();
+test("room_recent and room_search read earlier final messages; a doc an agent makes is the task's; an agent naming another runs nobody", async () => {
+  const { rooms, runs, act, settle, made, linked } = setup();
   rooms.post("T-1", "@designer draft");
   await settle(1);
-  let history: unknown;
+  let recent: unknown;
+  let found: unknown;
   act.set("reviewer", async (r) => {
     const tools = r.tools!;
-    history = await tools.find((t) => t.name === "room_history")!.run({ from: "designer" });
+    recent = await tools.find((t) => t.name === "room_recent")!.run({ thread: 1, n: 5 });
+    found = await tools.find((t) => t.name === "room_search")!.run({ query: "designer reply" });
     await tools.find((t) => t.name === "jin_create_doc")!.run({ title: "Review", markdown: "x" });
     await tools.find((t) => t.name === "jin_comment_doc")!.run({ docId: "d0000000002", text: "why?" });
     return ["Looks wrong. @engineer should redo it."];
   });
   rooms.post("T-1", "@reviewer look back");
   await settle(3);
-  expect(history).toMatchObject({ messages: [{ from: "@designer", text: "designer reply 1" }], earlier: 0 });
-  expect(said()).toContain("note: @reviewer read the room's history.");
+  expect(String(recent)).toContain("#1 General");
+  expect(String(recent)).toContain("@designer");
+  expect(String(recent)).toContain("designer reply 1");
+  expect(String(found)).toContain("designer reply 1");
   expect(made[0]).toMatchObject({ title: "Review", tags: ["t-1"] });
   expect(linked).toEqual(["T-1:d0000000001"]);
   await Bun.sleep(30);
@@ -393,4 +397,122 @@ test("memory p2: a room agent searches long-term memory, in its task's workspace
   await settle(1);
   expect(asked).toEqual([["T-1", "retries"]]);
   expect(found).toContain("Retries belong in the proxy layer");
+});
+
+// ---------------------------------------------------------------- threads
+
+/** A room whose task has agent tabs: "t-claude" (Claude 1), "t-codex" (Codex 2), and a shell. */
+const withTabs = () =>
+  setup({
+    terminal: (id) =>
+      ({ "t-claude": { taskId: "T-1", title: "Claude 1", agent: "claude" }, "t-codex": { taskId: "T-1", title: "Codex 2", agent: "codex" }, "t-shell": { taskId: "T-1", title: "zsh", agent: null }, "t-other": { taskId: "T-2", title: "Claude 1", agent: "claude" } })[id] ?? null,
+  });
+
+test("a thread's rules come first in an agent's turn, it is handed only that thread, and it replies there", async () => {
+  const { rooms, runs, settle } = setup();
+  rooms.post("T-1", "General chatter");
+  const t = rooms.openThread("T-1", { title: "Review: auth refresh", description: "the token refresh flow", rules: "Only the refresh flow in auth/. No renames." });
+  expect(t.no).toBe(2);
+  rooms.post("T-1", "@reviewer look at refresh()", t.no);
+  for (let i = 0; i < 200 && !rooms.state("T-1", 0, 2).messages.some((m) => m.authorHandle === "reviewer"); i++) await Bun.sleep(5);
+  const prompt = runs[0]!.run.prompt;
+  expect(prompt).toContain("#2 Review: auth refresh");
+  expect(prompt).toContain("Rules (what may and may not be discussed here; keep to them): Only the refresh flow in auth/. No renames.");
+  expect(prompt).toContain("look at refresh()");
+  expect(prompt).not.toContain("General chatter");
+  expect(rooms.state("T-1", 0, 2).messages.map((m) => m.authorHandle ?? "you")).toEqual(["you", "reviewer"]);
+  expect(rooms.state("T-1").messages.map((m) => m.text)).toEqual(["General chatter"]);
+  // Its next turn in the thread: only what is new there.
+  rooms.post("T-1", "@reviewer and now?", 2);
+  for (let i = 0; i < 200 && runs.length < 2; i++) await Bun.sleep(5);
+  await settle(0);
+  expect(runs[1]!.run.prompt).toContain("and now?");
+  expect(runs[1]!.run.prompt).not.toContain("look at refresh()");
+  const threads = rooms.state("T-1").threads;
+  expect(threads.map((x) => [x.no, x.title, x.unread])).toEqual([
+    [1, "General", 0],
+    [2, "Review: auth refresh", expect.any(Number)],
+  ]);
+});
+
+test("tabs take part once added: named after the tab, refused before, mentioned without running, reading only what is new for them", async () => {
+  const { rooms, runs } = withTabs();
+  expect(() => rooms.tabMember("t-claude")).toThrow("not in the task's room");
+  expect(() => rooms.addTab("T-1", "t-shell")).toThrow("only an agent tab");
+  expect(() => rooms.addTab("T-1", "t-other")).toThrow("no such tab in this task");
+  expect(rooms.addTab("T-1", "t-claude")).toMatchObject({ handle: "claude-1", agent: "claude", name: "Claude 1" });
+  expect(rooms.addTab("T-1", "t-codex", "critic")).toMatchObject({ handle: "critic", agent: "codex" });
+  expect(() => rooms.renameTab("T-1", "t-codex", "claude-1")).toThrow("already in this room");
+  const { no } = rooms.openThread("T-1", { title: "Review", rules: "findings only" });
+  // You mention a tab: it is marked, and nobody runs.
+  rooms.post("T-1", "@critic review claude-1's last commit", no);
+  await Bun.sleep(30);
+  expect(runs).toEqual([]);
+  expect(rooms.state("T-1", 0, no).messages[0]!.mentions).toEqual(["critic"]);
+  // The critic reads it (now read for it), and posts a finding naming claude-1.
+  const reader = "tab:t-codex";
+  const first = rooms.unreadText("T-1", reader, no);
+  expect(first).toContain("Rules (what may and may not be discussed here; keep to them): findings only");
+  expect(first).toContain("review claude-1's last commit");
+  expect(rooms.unreadText("T-1", reader, no)).toBe(`Nothing unread for you in #${no}.`);
+  const m = rooms.postAs("T-1", { id: reader, name: "Codex 2", handle: "critic" }, no, "1. refresh() races. @claude-1");
+  expect(m.mentions).toEqual(["claude-1"]);
+  await Bun.sleep(30);
+  expect(runs).toEqual([]);
+  // Its own post is not unread for it; for claude-1 both are.
+  expect(rooms.unreadText("T-1", reader)).toBe("Nothing unread for you in the room.");
+  const forClaude = rooms.unreadText("T-1", "tab:t-claude");
+  expect(forClaude).toContain("refresh() races");
+  expect(forClaude).toContain("@critic");
+  // Recent includes its own; the threads list counts what is unread.
+  expect(rooms.recentText("T-1", reader, no)).toContain("— you (");
+  expect(rooms.threadsText("T-1", "tab:t-claude", "claude-1")).toContain("nothing unread for you");
+  rooms.removeTab("T-1", "t-codex");
+  expect(() => rooms.tabMember("t-codex")).toThrow("not in the task's room");
+});
+
+test("unread comes in batches; search finds words or a pattern, in a thread or the room", () => {
+  const { rooms } = withTabs();
+  rooms.addTab("T-1", "t-claude");
+  const { no } = rooms.openThread("T-1", { title: "Busy" });
+  for (let i = 1; i <= 35; i++) rooms.post("T-1", `note ${i} about caching`, no);
+  rooms.post("T-1", "PLEN-4650 needs a migration");
+  const first = rooms.unreadText("T-1", "tab:t-claude", no);
+  expect(first).toContain("note 1 about caching");
+  expect(first).toContain("(5 more unread: call room_unread again.)");
+  expect(rooms.unreadText("T-1", "tab:t-claude", no)).toContain("note 35 about caching");
+  expect(rooms.searchText("T-1", "you", "migration")).toContain("PLEN-4650 needs a migration");
+  expect(rooms.searchText("T-1", "you", "migration", false, no)).toBe(`Nothing in #${no} matches "migration".`);
+  expect(rooms.searchText("T-1", "you", "PLEN-\\d+", true)).toContain("PLEN-4650");
+  expect(rooms.searchText("T-1", "you", "note 3[0-9] ", true, no)).toContain("note 31 about caching");
+  expect(() => rooms.searchText("T-1", "you", "(", true)).toThrow("not a regular expression");
+});
+
+test("you change a thread's rules (said in it), close it with a conclusion (no new posts), and reopen it; General stays open", () => {
+  const { rooms } = withTabs();
+  rooms.addTab("T-1", "t-claude");
+  const { no } = rooms.openThread("T-1", { title: "Pick a queue", rules: "queues only" });
+  rooms.editThread("T-1", no, { rules: "queues and their costs" });
+  expect(rooms.state("T-1", 0, no).messages.at(-1)).toMatchObject({ kind: "note", text: "The user changed this thread's rules: queues and their costs" });
+  rooms.closeThread("T-1", no, "SQS, for its dead-letter queues.");
+  expect(rooms.state("T-1", 0, no).messages.at(-1)!.text).toBe("Closed. Conclusion: SQS, for its dead-letter queues.");
+  expect(() => rooms.post("T-1", "one more thing", no)).toThrow("is closed");
+  expect(() => rooms.postAs("T-1", { id: "tab:t-claude", name: "Claude 1", handle: "claude-1" }, no, "late")).toThrow("is closed");
+  expect(rooms.threads.conclusions("T-1").map((t) => [t.title, t.conclusion])).toEqual([["Pick a queue", "SQS, for its dead-letter queues."]]);
+  expect(rooms.threadsText("T-1", "tab:t-claude", "claude-1")).toContain("(closed: no new posts)");
+  rooms.reopenThread("T-1", no);
+  rooms.post("T-1", "reopened to add costs", no);
+  expect(() => rooms.closeThread("T-1", 1)).toThrow("General stays open");
+});
+
+test("a closed thread's conclusion is a decision in the task's journal, which the merge cleanup and Wrap up keep", () => {
+  const { rooms, journal } = withMemory();
+  const { no } = rooms.openThread("T-1", { title: "Pick a queue", description: "for the import pipeline" });
+  rooms.closeThread("T-1", no, "SQS, for its dead-letter queues.");
+  const rows = journal().view("T-1").concerns.flatMap((c) => c.entries.map((e) => ({ concern: c.name, kind: e.kind, text: e.text, why: e.why, by: e.session })));
+  expect(rows).toEqual([{ concern: "Pick a queue", kind: "decision", text: "SQS, for its dead-letter queues.", why: "concluded in the room's thread #2 (for the import pipeline)", by: "room" }]);
+  // Closed without a conclusion: nothing to keep.
+  const other = rooms.openThread("T-1", { title: "Naming" });
+  rooms.closeThread("T-1", other.no, null);
+  expect(journal().view("T-1").concerns.length).toBe(1);
 });
