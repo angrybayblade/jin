@@ -113,6 +113,15 @@
 .work-toggle:hover {
   color: var(--ink);
 }
+/* The room's live turn: the latest action in the toggle's place, one line. */
+.work-action {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
 .work-flag {
   color: var(--state-waiting);
 }

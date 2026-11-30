@@ -901,7 +901,7 @@ function LiveTurn({ taskId, agent, onWatch, onStop }: { taskId: string; agent: R
       </header>
       {!queued && (
         <div className="room-msg-body">
-          <TurnView turn={turn} live streaming={agent.draft ?? ""} waiting={agent.state === "waiting_approval"} />
+          <TurnView turn={turn} live streaming={agent.draft ?? ""} waiting={agent.state === "waiting_approval"} actionLine />
         </div>
       )}
     </article>

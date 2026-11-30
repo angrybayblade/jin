@@ -63,10 +63,14 @@ await visit("task page: the agent room", `/t/${TASK}`, {
     await page.locator(".room-agent").first().waitFor({ timeout: 20_000 });
     if ((await count(page, ".room-agent")) !== 3) fail("the room does not start with three agents");
     if (!(await page.locator(".room-msg", { hasText: "smoke reply" }).count())) fail("the agent's reply is not in the room");
-    // An agent at work shows its live turn as a chat does: "Working for …" and the step it is on.
+    // An agent at work: under its row, its latest action (no "Working", no second animation) folds its steps.
     const live = page.locator(".room-live");
-    await live.locator(".work-toggle", { hasText: "Working" }).waitFor({ timeout: 15_000 }).catch(() => fail("a working agent shows no live turn"));
-    await live.locator(".step-line").first().waitFor({ timeout: 10_000 }).catch(() => fail("the live turn does not show the agent's steps"));
+    await live.locator(".work-toggle", { hasText: "README.md" }).waitFor({ timeout: 15_000 }).catch(() => fail("the live turn does not name the agent's latest action"));
+    if (await live.locator(".work-toggle .thermal-mark").count()) fail("the live turn animates beside the agent's picture");
+    if (!(await live.locator(".step-line").count())) fail("a working agent shows no live steps");
+    await live.locator(".work-toggle").click();
+    if (await live.locator(".step-line").count()) fail("the toggle does not fold the steps");
+    await live.locator(".work-toggle").click();
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/room-live.png` });
     await page.locator(".room-composer textarea").fill("@");
     await page.locator(".room-composer textarea").dispatchEvent("input");

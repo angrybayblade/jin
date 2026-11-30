@@ -187,6 +187,18 @@ function toolLine(t: Tool): string {
   return t.tool.replace(/^mcp__/, "").replace(/__/g, " · ");
 }
 
+/** What a turn is doing now, in a line: its latest tool call, else the start of what it last said. */
+export function latestAction(turn: Turn): string | null {
+  const st = turn.steps.at(-1);
+  if (!st) return null;
+  if (st.type === "tools") {
+    const t = st.tools.findLast((x) => x.status === "running" || x.status === "waiting") ?? st.tools.at(-1);
+    return t ? toolLine(t) : null;
+  }
+  const line = st.text.split("\n").find((l) => l.trim());
+  return line ? line.replace(/[#*_`>]/g, "").trim() : null;
+}
+
 function ToolIcon({ t }: { t: Tool }) {
   if (t.status === "denied") return <ShieldAlert size={13} />;
   if (t.status === "running" || t.status === "waiting") return <ThermalMark size={13} state={t.status === "waiting" ? "waiting" : "working"} variant="command" />;
@@ -240,7 +252,7 @@ const duration = (from: string, to: string | number) => {
 };
 
 /** A turn: the prompt, its work folded under "Worked for …" once done, and the answer. */
-export function TurnView({ turn, live, streaming, waiting, foldPrompt = false, sessionId = null }: { turn: Turn; live: boolean; streaming: string; waiting: boolean; /** The prompt is generated (a room agent's turn is handed the room): folded to one line. */ foldPrompt?: boolean; /** Whose turn: its folded work is fetched from there. */ sessionId?: string | null }) {
+export function TurnView({ turn, live, streaming, waiting, foldPrompt = false, sessionId = null, actionLine = false }: { turn: Turn; live: boolean; streaming: string; waiting: boolean; /** The prompt is generated (a room agent's turn is handed the room): folded to one line. */ foldPrompt?: boolean; /** Whose turn: its folded work is fetched from there. */ sessionId?: string | null; /** While live, the toggle names the latest action, without the working mark (the room: the agent's picture already shows it working). */ actionLine?: boolean }) {
   const [open, setOpen] = useState<boolean | null>(null);
   // A folded turn's work, fetched the first time it is opened.
   const [fetched, setFetched] = useState<Step[] | "loading" | "failed" | null>(null);
@@ -275,12 +287,16 @@ export function TurnView({ turn, live, streaming, waiting, foldPrompt = false, s
           </div>
         ))}
       {hasWork && (
-        <button type="button" className="work-toggle" onClick={toggle} aria-expanded={expanded}>
-          {live && <ThermalMark size={14} state={waiting ? "waiting" : "working"} />}
-          <span>
-            {live ? (waiting ? "Waiting for your approval" : "Working") : "Worked"}
-            {turn.startedAt ? ` for ${duration(turn.startedAt, turn.endedAt ?? now)}` : ""}
-          </span>
+        <button type="button" className={`work-toggle${live && actionLine ? " is-action" : ""}`} onClick={toggle} aria-expanded={expanded}>
+          {live && !actionLine && <ThermalMark size={14} state={waiting ? "waiting" : "working"} />}
+          {live && actionLine ? (
+            <span className="work-action">{waiting ? `Waiting for your approval${latestAction(turn) ? `: ${latestAction(turn)}` : ""}` : (latestAction(turn) ?? "Starting…")}</span>
+          ) : (
+            <span>
+              {live ? (waiting ? "Waiting for your approval" : "Working") : "Worked"}
+              {turn.startedAt ? ` for ${duration(turn.startedAt, turn.endedAt ?? now)}` : ""}
+            </span>
+          )}
           {needsYou && !expanded && <ShieldAlert size={12} className="work-flag" />}
           <ChevronRight size={13} className={`step-chevron ${expanded ? "is-open" : ""}`} />
         </button>

@@ -753,6 +753,3 @@ button.room-ref {
 .room-live .room-pin {
   opacity: 1;
 }
-.room-live .room-msg-body .turn {
-  margin: 0;
-}
