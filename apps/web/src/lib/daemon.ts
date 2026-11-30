@@ -253,7 +253,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /** What the composer offers: Claude models, effort levels, and the model a new chat runs with. */
 export interface ModelChoices {
-  models: { id: string; label: string }[];
+  /** earlier: an earlier generation, still served; efforts: the levels it takes, when not all (none: no effort). */
+  models: { id: string; label: string; earlier?: boolean; efforts?: Effort[] }[];
   efforts: Effort[];
   default: { model: string };
 }

@@ -15,7 +15,7 @@ const FALLBACK: ModelChoices = {
     { id: "claude-opus-5-5", label: "Opus 5.5" },
     { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
     { id: "claude-haiku-5-5", label: "Haiku 5.5" },
-    { id: "claude-fable-5-1", label: "Fable 5.1" },
+    { id: "claude-fable-5-2", label: "Fable 5.2" },
   ],
   efforts: ["low", "medium", "high", "xhigh", "max"],
   default: { model: "claude-opus-5-5" },
@@ -61,10 +61,15 @@ export function useModelChoice(session: Session | null) {
   const model = choice.model ?? list.default.model;
   const modelLabel = list.models.find((m) => m.id === model)?.label ?? model.replace(/^claude-/, "");
 
-  const open = (e: React.MouseEvent<HTMLButtonElement>, items: { label: string; on: boolean; run: () => void }[]) => {
+  const open = (e: React.MouseEvent<HTMLButtonElement>, items: ({ label: string; on: boolean; run: () => void } | { divider: true })[]) => {
     const r = e.currentTarget.getBoundingClientRect();
-    openContextMenu({ clientX: r.left, clientY: r.top - 4, preventDefault: () => e.preventDefault() }, items.map((i) => ({ label: i.label, icon: i.on ? Check : undefined, run: i.run })), { above: true });
+    openContextMenu({ clientX: r.left, clientY: r.top - 4, preventDefault: () => e.preventDefault() }, items.map((i) => ("divider" in i ? i : { label: i.label, icon: i.on ? Check : undefined, run: i.run })), { above: true });
   };
+  const modelItem = (m: ModelChoices["models"][number]) => ({ label: m.label, on: m.id === model, run: () => pick({ model: m.id }) });
+  const current = list.models.filter((m) => !m.earlier);
+  const earlier = list.models.filter((m) => m.earlier);
+  // The levels this model takes (all, unless it says otherwise).
+  const efforts = list.models.find((m) => m.id === model)?.efforts ?? list.efforts;
 
   const buttons = (
     <div className="model-picker">
@@ -72,7 +77,7 @@ export function useModelChoice(session: Session | null) {
         type="button"
         className="model-button"
         aria-label={`Model: ${modelLabel}`}
-        onClick={(e) => open(e, list.models.map((m) => ({ label: m.label, on: m.id === model, run: () => pick({ model: m.id }) })))}
+        onClick={(e) => open(e, [...current.map(modelItem), ...(earlier.length ? [{ divider: true as const }, ...earlier.map(modelItem)] : [])])}
       >
         {modelLabel}
         <ChevronDown size={12} />
@@ -84,7 +89,7 @@ export function useModelChoice(session: Session | null) {
         onClick={(e) =>
           open(e, [
             { label: "Default", on: !choice.effort, run: () => pick({ effort: undefined }) },
-            ...list.efforts.map((x) => ({ label: EFFORT_LABEL[x], on: x === choice.effort, run: () => pick({ effort: x }) })),
+            ...efforts.map((x) => ({ label: EFFORT_LABEL[x], on: x === choice.effort, run: () => pick({ effort: x }) })),
           ])
         }
       >

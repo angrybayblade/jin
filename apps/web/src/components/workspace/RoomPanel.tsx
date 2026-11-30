@@ -1027,11 +1027,24 @@ function ProfileForm({ taskId, agent, onDone }: { taskId: string; agent: RoomAge
           <span>Model</span>
           <select value={p.model} onChange={(e) => set("model", e.target.value)}>
             <option value="">jin's default</option>
-            {choices?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
+            {choices?.models
+              .filter((m) => !m.earlier)
+              .map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            {!!choices?.models.some((m) => m.earlier) && (
+              <optgroup label="Earlier models">
+                {choices.models
+                  .filter((m) => m.earlier)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label className="field">

@@ -19,7 +19,7 @@ const MODES = [
   { id: "dontAsk", label: "Don't ask" },
   { id: "bypassPermissions", label: "Bypass permissions" },
 ];
-const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "opus", "sonnet", "haiku"];
+const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-4-5", "opus", "sonnet", "haiku"];
 const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Notification", "Stop", "SubagentStop", "SessionStart", "SessionEnd", "PreCompact"];
 /** Events whose hooks take a matcher (a tool name or pattern). */
 const MATCHED = new Set(["PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Notification"]);
