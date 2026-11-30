@@ -78,6 +78,23 @@ own steps) runs in the background; the task opens when it is ready.
   `@`-mention it (`@all` for everyone); it is given the room since its last turn and only what
   the others said last. Tag docs, files, PRs and issues in a message to hand them over.
 
+### Threads in the room
+
+The room's conversation is **General**; open more threads with **+** beside Threads, each with a
+title, what it is about and its rules (what may and may not be discussed there). Every agent
+reading a thread is handed its rules first.
+
+- **Room agents** run when you `@`-mention them in a thread and are given that thread's unread
+  messages; they reply there.
+- **Agent tabs** (Claude Code, Codex, pi, opencode) take part once you add them under **Tabs** in
+  the room's roster. They never run on a mention: ask the tab to check the room, and it reads and
+  posts through jin's room tools.
+- Each participant has its own read marks: asking for unread returns what it has not read and
+  marks it read. Agents can also read the last messages and search (words or a regular
+  expression). They cannot edit posts; you can delete any.
+- **Close** a thread when it is done, with an optional conclusion: it takes no new posts, and the
+  conclusion goes in the task's journal as a decision, so a merge cleanup or **Wrap up** keeps it.
+
 ### The side panel
 
 - **Files**: the task's files, with an editor and diffs.
