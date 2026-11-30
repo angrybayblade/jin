@@ -111,6 +111,12 @@
 .tab-new-menu button:hover {
   background: var(--hover);
 }
+/* The machine's default agent, first in the list. */
+.tab-new-default {
+  margin-left: auto;
+  padding-left: var(--space-3);
+  font-size: 11px;
+}
 .task-body {
   position: relative;
   flex: 1;

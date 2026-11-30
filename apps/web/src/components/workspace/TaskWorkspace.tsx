@@ -11,7 +11,7 @@ import type { DocFull, Session, SessionEvent } from "@/lib/daemon";
 import { useArmedConfirm } from "@/lib/confirm";
 import { AGENT_LABEL, fromTerminal } from "@/lib/agent-state";
 import { act } from "@/lib/notices";
-import type { MachineAgents, TaskPR, TerminalInfo } from "@/lib/daemon";
+import type { AgentId, MachineAgents, TaskPR, TerminalInfo } from "@/lib/daemon";
 import { setActiveTerminal } from "@/lib/presence";
 import { useTabShortcuts } from "@/lib/shortcuts";
 import { registerTabs, touchTab, unregisterTabs } from "@/lib/tabs";
@@ -337,8 +337,8 @@ export function TaskWorkspace({
   const agentLabel = agents?.agents.find((a) => a.id === agents.default)?.label ?? "agent";
   const labelOf = (t: TerminalInfo) => agents?.agents.find((a) => a.id === t.agent)?.label ?? (t.agent === "codex" ? "Codex" : t.agent === "pi" ? "pi" : t.agent === "opencode" ? "opencode" : "Claude Code");
   const create = useCallback(
-    (kind: "agent" | "shell") =>
-      once(`${scope}:${kind}:new:${terms.filter((t) => t.kind === kind).length}`, () => openTerminal({ taskId, kind }))
+    (kind: "agent" | "shell", agent?: AgentId) =>
+      once(`${scope}:${kind}:${agent ?? ""}:new:${terms.filter((t) => t.kind === kind).length}`, () => openTerminal({ taskId, kind, ...(agent ? { agent } : {}) }))
         .then((t) => {
           remember(t);
           setActive(termKey(t.id));
@@ -678,7 +678,15 @@ export function TaskWorkspace({
             </div>
           )}
         </div>
-        <NewTab agentLabel={agentLabel} onAgent={() => (void create("agent"), toBody())} onShell={() => (void create("shell"), toBody())} onDoc={() => (void newDoc(), toBody())} onRoom={() => (openRoom(), toBody())} onRestore={(e) => void restoreMenu(e)} />
+        <NewTab
+          agentLabel={agentLabel}
+          agents={(agents?.agents ?? []).filter((a) => a.installed && !a.problem).sort((a, b) => Number(b.id === agents?.default) - Number(a.id === agents?.default))}
+          onAgent={(agent) => (void create("agent", agent), toBody())}
+          onShell={() => (void create("shell"), toBody())}
+          onDoc={() => (void newDoc(), toBody())}
+          onRoom={() => (openRoom(), toBody())}
+          onRestore={(e) => void restoreMenu(e)}
+        />
         <TaskPRBadges taskId={taskId} prs={prs} />
         <TaskLabel taskId={taskId} subtitle={subtitle} />
         <div className="pane-actions">
@@ -823,8 +831,11 @@ export function TaskWorkspace({
   );
 }
 
-/** "+": an agent session (this machine's agent) on click; hover to choose a terminal or a document instead; right-click for archived sessions. */
-function NewTab({ agentLabel, onAgent, onShell, onDoc, onRoom, onRestore }: { agentLabel: string; onAgent: () => void; onShell: () => void; onDoc: () => void; onRoom: () => void; onRestore: (e: React.MouseEvent) => void }) {
+/**
+ * "+": a session of this machine's default agent on click; hover to choose another installed agent
+ * (Claude Code, Codex, pi, opencode), a terminal or a document instead; right-click for archived sessions.
+ */
+function NewTab({ agentLabel, agents, onAgent, onShell, onDoc, onRoom, onRestore }: { agentLabel: string; agents: { id: AgentId; label: string }[]; onAgent: (agent?: AgentId) => void; onShell: () => void; onDoc: () => void; onRoom: () => void; onRestore: (e: React.MouseEvent) => void }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const show = () => {
@@ -841,14 +852,23 @@ function NewTab({ agentLabel, onAgent, onShell, onDoc, onRoom, onRestore }: { ag
   };
   return (
     <div className="tab-new" onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
-      <button type="button" className="term-tab-new" onClick={pick(onAgent)} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for a terminal or a document; right-click for archived sessions)`}>
+      <button type="button" className="term-tab-new" onClick={pick(() => onAgent())} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for another agent, a terminal or a document; right-click for archived sessions)`}>
         <Plus size={14} />
       </button>
       {open && (
         <div className="tab-new-menu" role="menu">
-          <button type="button" role="menuitem" onClick={pick(onAgent)}>
-            <ThermalMark size={13} animated={false} variant="blob" /> {agentLabel} session
-          </button>
+          {agents.length ? (
+            agents.map((a, i) => (
+              <button key={a.id} type="button" role="menuitem" onClick={pick(() => onAgent(a.id))}>
+                <ThermalMark size={13} animated={false} variant="blob" /> {a.label} session
+                {i === 0 && <span className="meta tab-new-default">default</span>}
+              </button>
+            ))
+          ) : (
+            <button type="button" role="menuitem" onClick={pick(() => onAgent())}>
+              <ThermalMark size={13} animated={false} variant="blob" /> {agentLabel} session
+            </button>
+          )}
           <button type="button" role="menuitem" onClick={pick(onShell)}>
             <SquareTerminal size={13} /> Terminal
           </button>
