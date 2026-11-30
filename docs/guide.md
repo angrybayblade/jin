@@ -1,0 +1,174 @@
+# Guide
+
+What each part of jin is for and how to use it. The design behind it is in
+[design.md](design.md); what it does not do yet is in [limitations.md](limitations.md).
+
+- [The window](#the-window)
+- [jin's chat](#jins-chat)
+- [The desk](#the-desk)
+- [Tasks](#tasks)
+- [Approvals and policy](#approvals-and-policy)
+- [Docs](#docs)
+- [Memory](#memory)
+- [Machines and the home](#machines-and-the-home)
+- [Settings](#settings)
+- [Reaching jin from another device](#reaching-jin-from-another-device)
+
+## The window
+
+The sidebar lists jin's chats, your docs, and the tasks on every machine, grouped by machine. Its
+footer opens Machines, settings, notifications and the desk.
+
+| Keys | What they do |
+| --- | --- |
+| ⌘K | Command palette (`>` for commands, `#` to search in files) |
+| ⌘P | Find a file in the open task |
+| ⌘⇧F | Search in the open task's files |
+| ⌘E, or Ctrl+Tab in the app | Switch between recent tabs (keep ⌘ held, press E again to move) |
+| ⌘⇧N | New task |
+| ⌘T, ⌘W, ⌘1–9 | New, close and pick a task's or chat's tabs |
+
+The Dock badge counts the agents and approvals waiting on you.
+
+## jin's chat
+
+A chat with jin itself (Claude, through the Agent SDK), for anything across your work: what
+happened, what to do next, drafting a reply, setting up a hook. It has jin's tools (your tasks,
+the feed, docs, memory, machines) and your connectors; anything outward waits for your approval.
+Each chat is listed in the sidebar; mention a PR, an issue or a task with `@`, and a skill with
+`/`.
+
+## The desk
+
+Everything that came in from GitHub, Slack, Linear, Notion and Gmail, kept to what involves you
+(your PRs and reviews asked of you, DMs and threads you are in, pages and issues that are yours or
+mention you). A small model triages each new item: how soon it needs you, how bad it is to miss,
+what it asks of you, work or personal.
+
+- **Needs you now** comes first, then a group per task (anything a task follows lands in it),
+  then **Work** and **Personal**. Each group folds low-priority and probably-done items away.
+- **Done**, **Later** and **Dismiss** on a row move it at once. jin marks items it thinks were
+  handled since (you replied, it was merged) as probably done, and you can reopen them.
+- A row jin thinks belongs to a task offers to link it.
+- The desk agent on the right catches you up, prioritises and drafts replies. It is one
+  conversation that carries on, so it remembers what you have seen.
+
+GitHub comes from your `gh`; the rest needs [live events](#live-events).
+
+## Tasks
+
+A task is one piece of work in a workspace, with its own checkout: git worktrees beside your
+clones, so agents never touch the copy you work in. **New task** (⌘⇧N) asks for the machine,
+the workspace and the kind:
+
+- **Change**: work on an issue (its id, like `ENG-123`, names the task and links the issue).
+- **Review**: review one or more pull requests.
+- **Scratch**: an experiment, thrown away whole when you are done.
+
+and whether to start in agent tabs or in the room. Setup (worktrees, installs, the workspace's
+own steps) runs in the background; the task opens when it is ready.
+
+### Agent tabs and the room
+
+- **Agent tabs** run the machine's coding agent (Claude Code by default; Codex, pi or opencode,
+  per machine) in its own terminal UI, in persistent terminals: close the window, come back later,
+  and they are still there. Shell tabs sit beside them. Each agent starts with the task's
+  pre-context: what jin's long-term memory knows that bears on it.
+- **The room** is you and several agents, each with a role. An agent takes a turn only when you
+  `@`-mention it (`@all` for everyone); it is given the room since its last turn and only what
+  the others said last. Tag docs, files, PRs and issues in a message to hand them over.
+
+### The side panel
+
+- **Files**: the task's files, with an editor and diffs.
+- **Journal**: what the task's agents decided, did and found, grouped by concern.
+- **Activity**: what the task follows: its PRs and issue (linked by themselves) and Slack threads,
+  channels, Notion pages and docs you link. Open a PR or an issue to read its threads: review
+  threads with their file and line, conversation comments and reviews' verdicts; a Linear
+  ticket's comment threads. **Resolve**, **Unresolve** and **Reply** act on GitHub or Linear as
+  you. Bots' and resolved threads are hidden until you ask. Slack and Notion show their events.
+
+A task's PRs show as badges in its bar (state, checks, review), attached when an agent opens
+one. Each PR badge also opens the PR in [Bobby](security.md#8a-companion-apps-bobby), if you use
+it.
+
+### Finishing a task
+
+When all of a task's PRs are merged, jin's cleanup hook keeps what the task learned in memory,
+archives the task and, when it can, closes its issue (each outward step waits for you).
+**Wrap up** in a task's menu does the memory part for any task.
+
+## Approvals and policy
+
+Every tool call an agent makes passes jin's policy first, whichever agent runs. Dangerous calls
+are refused; anything outward (pushing, messaging, commenting, closing an issue) asks you. Claude
+Code asks in its own prompt, Codex through its sandbox, pi and opencode in their prompts in tabs;
+chats ask in jin. Waiting approvals show in the chat they came from and in the sidebar, and
+notify. The details, agent by agent, are in [security.md](security.md).
+
+## Docs
+
+jin's docs are specs, RFCs and notes you write with jin, on the home. Comment on a passage,
+suggest a change, ask jin about a doc in a chat beside it, and restore an earlier version. Agents
+create docs, read them, comment on them and suggest edits through jin's tools. **Notion** on a
+doc's page syncs it to a Notion page you pick, only when you press it; nothing comes back from
+Notion.
+
+## Memory
+
+When a task is merged or wrapped up, jin keeps what no record holds: decisions with the reasons
+behind them, and facts nobody wrote down. What commits, PRs, issues and threads already say stays
+there; a task's summary points to them. Agents never add to memory themselves. Every new agent
+starts with the memories that bear on its task, and agents search memory as they go.
+**Settings → Memory** lists what was kept, to search, reword or forget.
+
+## Machines and the home
+
+**Machines** lists this Mac and every machine you added. A machine's page gives its setup, its
+sign-ins, workspaces, forwarded ports, coding agent and the home, each in a line; pick one for
+its detail in the side panel.
+
+- **Update jin** copies this Mac's jin to the machine and restarts it (agent sessions resume).
+- **Ports** forwards a port of the machine to this Mac's loopback, reopened whenever it drops.
+- **Coding agent** picks what new tabs, task chats and rooms run there, and holds each agent's
+  settings.
+- **Home** makes the machine the home for your chats, desk, docs and memory (see
+  [Getting started](getting-started.md#5-make-a-machine-your-home-optional)).
+
+## Settings
+
+Each settings page lists its parts in the middle; pick one for its detail beside it.
+
+### Live events
+
+Composio, signed in on the home, brings Slack, Linear, Notion and Gmail events: its sign-in, the
+project, the apps you connected, which events come in (and which Linear teams), and the listener
+with what arrived lately. GitHub is read with `gh` every 2 minutes.
+
+### Hooks
+
+When something happens (a task's PRs all merged, a live event that matches a filter), an agent
+follows your instructions in a new jin chat, once per event. The agent has jin's tools and your
+connectors; outward steps wait for you. Each hook has a switch, its event, an optional filter
+(`field=value` per line), instructions and its recent runs.
+
+### Skills
+
+Your `SKILL.md` files, tagged. A task's coding agent gets the skills tagged for its kind, as
+`/jin:<name>`, from its next tab.
+
+### Notifications
+
+Which live events notify, per app. Finished turns, approvals and finished setups always notify,
+unless notifications are off (the bell in the sidebar: with sound, silent or off).
+
+### Problems
+
+What jin did in the background that failed (syncing PRs, tunnels, lookups), per machine, to read
+and clear.
+
+## Reaching jin from another device
+
+jin listens on loopback only. To use it from your phone or another computer, put it behind
+Tailscale; the steps and what it changes are in
+[security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale).
