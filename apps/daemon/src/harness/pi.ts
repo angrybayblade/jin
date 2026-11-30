@@ -50,22 +50,25 @@ export class PiHarness implements Harness {
         // it stopped; reading reports that
       }
     };
-    const waiting = new Map<string, (r: Record_) => void>();
+    // Requests waiting for pi's answer; pi exiting fails them (rather than leaving the turn waiting).
+    const waiting = new Map<string, { resolve: (r: Record_) => void; reject: (e: Error) => void }>();
     let next = 0;
     const ask = (r: Record_) =>
-      new Promise<Record_>((resolve) => {
+      new Promise<Record_>((resolve, reject) => {
         const id = `jin-${++next}`;
-        waiting.set(id, resolve);
+        waiting.set(id, { resolve, reject });
         write({ ...r, id });
       });
 
     let failure: string | null = null;
     let settle!: { resolve: (aborted: boolean) => void; reject: (e: Error) => void };
     const settled = new Promise<boolean>((resolve, reject) => (settle = { resolve, reject }));
+    // pi exits after every turn: unawaited (a prompt pi handled itself), its rejection must not take the daemon down.
+    settled.catch(() => {});
     const tools = new Map<string, string>();
     const onRecord = (r: Record_) => {
       if (r.type === "response" && r.id && waiting.has(r.id)) {
-        waiting.get(r.id)!(r);
+        waiting.get(r.id)!.resolve(r);
         waiting.delete(r.id);
         return;
       }
@@ -122,7 +125,12 @@ export class PiHarness implements Harness {
     void (async () => {
       for await (const chunk of proc.stderr) stderr = (stderr + new TextDecoder().decode(chunk)).slice(-2000);
     })();
-    void proc.exited.then((code) => settle.reject(new Error(`pi exited${code ? ` with ${code}` : ""}${stderr.trim() ? `: ${stderr.trim().split("\n").slice(-2).join(" ")}` : ""}`)));
+    void proc.exited.then((code) => {
+      const gone = new Error(`pi exited${code ? ` with ${code}` : ""}${stderr.trim() ? `: ${stderr.trim().split("\n").slice(-2).join(" ")}` : ""}`);
+      settle.reject(gone);
+      for (const w of waiting.values()) w.reject(gone);
+      waiting.clear();
+    });
 
     const abort = () => {
       write({ type: "abort" });
@@ -133,7 +141,8 @@ export class PiHarness implements Harness {
       const accepted = await ask({ type: "prompt", message: run.prompt });
       if (!accepted.success) throw new Error(`pi refused the prompt: ${accepted.error ?? "unknown error"}`);
       const aborted = accepted.data?.disposition === "handled" ? false : await settled;
-      const state = await Promise.race([ask({ type: "get_state" }), Bun.sleep(5000).then(() => null)]);
+      // Its session id, if pi still answers (it may already be on its way out).
+      const state = await Promise.race([ask({ type: "get_state" }).catch(() => null), Bun.sleep(5000).then(() => null)]);
       const sessionId = String(state?.data?.sessionId ?? run.resume ?? "");
       run.emit("result", { subtype: aborted ? "interrupted" : failure ? "error" : "success", turns: 1 });
       if (aborted) throw new Error("pi stopped: interrupted");

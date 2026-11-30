@@ -58,6 +58,8 @@ writeFileSync(
 const fs = require("node:fs");
 fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), mcp: process.env.JIN_PI_MCP ?? null, session: process.env.JIN_SESSION_ID ?? null }));
 const send = (r) => process.stdout.write(JSON.stringify(r) + "\\n");
+// PI_FAKE=die: exits before answering anything; PI_FAKE=handled: handles the prompt itself (no turn).
+if (process.env.PI_FAKE === "die") process.exit(3);
 let buf = "";
 process.stdin.on("data", (c) => {
   buf += c;
@@ -67,6 +69,7 @@ process.stdin.on("data", (c) => {
     buf = buf.slice(i + 1);
     if (r.type === "get_state") { send({ id: r.id, type: "response", command: "get_state", success: true, data: { sessionId: "pi-sess-1" } }); continue; }
     if (r.type !== "prompt") continue;
+    if (process.env.PI_FAKE === "handled") { send({ id: r.id, type: "response", command: "prompt", success: true, data: { disposition: "handled" } }); continue; }
     send({ id: r.id, type: "response", command: "prompt", success: true, data: { disposition: "started" } });
     send({ type: "agent_start" });
     send({ type: "tool_execution_start", toolCallId: "t1", toolName: "edit", args: { path: "a.ts" } });
@@ -104,4 +107,33 @@ test("a pi run over RPC: jin's extension and tools are passed, events recorded, 
   expect(out.session).toBe("s-9");
   expect(JSON.parse(out.mcp)).toMatchObject({ args: [expect.stringContaining("agent-tools-mcp.ts")], exposure: "direct" });
   expect(events.map(([k, p]) => `${k}:${p.tool ?? p.text ?? p.subtype ?? ""}`)).toEqual(["tool.started:Edit", "tool.result:", "message:done", "result:success"]);
+});
+
+const runWith = (fake: string) =>
+  new PiHarness({ home: dir, tools: new AgentTools() }).run({
+    jinSessionId: "s-10",
+    prompt: "/compact",
+    cwd: dir,
+    env: { PI_FAKE: fake },
+    gate: async () => ({ allow: true }),
+    emit: () => {},
+    signal: new AbortController().signal,
+  });
+
+test("pi exiting after a prompt it handled itself does not take the daemon down", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    expect((await runWith("handled")).sessionId).toBe("pi-sess-1");
+    // pi is told its input ended and exits; give it the time to.
+    await Bun.sleep(400);
+    expect(unhandled).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("pi exiting before it answers fails the turn instead of leaving it waiting", async () => {
+  await expect(runWith("die")).rejects.toThrow("pi exited with 3");
 });
