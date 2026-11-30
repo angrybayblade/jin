@@ -361,6 +361,50 @@ export const MIGRATIONS: string[] = [
   // 26: a doc synced to Notion, by hand: the page it went to, through which connection, and at
   // which version of the doc.
   `create table doc_notion (doc_id text primary key references docs (id) on delete cascade, account text not null, page_id text not null, url text, parent_id text, synced_at text not null, synced_version integer not null);`,
+  // 27: a room holds threads (numbered per task; #1, General, is the room as it was): each with
+  // what may and may not be discussed in it, and a conclusion once closed. Terminal tabs you add
+  // take part beside the room's agents. Every participant has its own read marks; what agents
+  // had seen, and everything before for you, counts as read. Posts are searched by their words.
+  `
+  create table room_threads (
+    task_id text not null,
+    no integer not null,
+    title text not null,
+    description text not null default '',
+    rules text not null default '',
+    closed_at text,
+    conclusion text,
+    created_at text not null,
+    primary key (task_id, no)
+  );
+  insert into room_threads (task_id, no, title, created_at) select task_id, 1, 'General', created_at from rooms;
+  alter table room_messages add column thread integer not null default 1;
+  create index room_messages_thread on room_messages (task_id, thread, seq);
+  create table room_members (
+    task_id text not null,
+    terminal_id text not null,
+    handle text not null,
+    name text not null,
+    agent text,
+    added_at text not null,
+    primary key (task_id, terminal_id)
+  );
+  create table room_reads (reader text not null, seq integer not null, primary key (reader, seq));
+  insert or ignore into room_reads (reader, seq) select a.id, m.seq from room_agents a join room_messages m on m.task_id = a.task_id and m.seq <= a.last_seen where m.kind = 'message';
+  insert or ignore into room_reads (reader, seq) select 'you', seq from room_messages where kind = 'message';
+  create virtual table room_fts using fts5(text, content = 'room_messages', content_rowid = 'seq');
+  insert into room_fts (room_fts) values ('rebuild');
+  create trigger room_fts_insert after insert on room_messages begin
+    insert into room_fts (rowid, text) values (new.seq, new.text);
+  end;
+  create trigger room_fts_delete after delete on room_messages begin
+    insert into room_fts (room_fts, rowid, text) values ('delete', old.seq, old.text);
+  end;
+  create trigger room_fts_update after update of text on room_messages begin
+    insert into room_fts (room_fts, rowid, text) values ('delete', old.seq, old.text);
+    insert into room_fts (rowid, text) values (new.seq, new.text);
+  end;
+  `,
 ];
 
 export function openDb(home: string): Database {
