@@ -104,7 +104,25 @@ test("A20 Claude Code journals its work through jin's MCP tool; the hooks add wh
   };
   expect((await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result.serverInfo.name).toBe("jin");
   mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-  expect((await rpc(2, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["journal", "task_context", "read_doc", "memory_search"]);
+  expect((await rpc(2, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["journal", "task_context", "read_doc", "memory_search", "room_threads", "room_unread", "room_recent", "room_search", "room_post"]);
+  expect(args).toContain("mcp__jin__room_unread");
+  // The room's tools: refused until the user adds this tab to the room; then it reads and posts.
+  const out = await rpc(10, "tools/call", { name: "room_threads", arguments: {} });
+  expect(out.result.isError).toBe(true);
+  expect(out.result.content[0].text).toContain("not in the task's room");
+  const member = await d.json<any>("/api/tasks/PR-1/room/members", { method: "POST", json: { terminalId } });
+  const thread = await d.json<any>("/api/tasks/PR-1/room/threads", { method: "POST", json: { title: "Review", rules: "the limiter only" } });
+  await d.json("/api/tasks/PR-1/room/messages", { method: "POST", json: { text: `@${member.handle} review the limiter`, thread: thread.no } });
+  const threads = await rpc(11, "tools/call", { name: "room_threads", arguments: {} });
+  expect(threads.result.content[0].text).toContain(`#${thread.no} Review`);
+  expect(threads.result.content[0].text).toContain("the limiter only");
+  const unread = await rpc(12, "tools/call", { name: "room_unread", arguments: { thread: thread.no } });
+  expect(unread.result.content[0].text).toContain("review the limiter");
+  expect((await rpc(13, "tools/call", { name: "room_unread", arguments: { thread: thread.no } })).result.content[0].text).toContain("Nothing unread");
+  expect((await rpc(14, "tools/call", { name: "room_post", arguments: { thread: thread.no, text: "1. retries ignore Retry-After" } })).result.content[0].text).toContain(`posted in #${thread.no}`);
+  expect((await rpc(15, "tools/call", { name: "room_search", arguments: { query: "Retry-After" } })).result.content[0].text).toContain("retries ignore Retry-After");
+  const room = await d.json<any>(`/api/tasks/PR-1/room?thread=${thread.no}`);
+  expect(room.messages.at(-1)).toMatchObject({ author: `tab:${terminalId}`, authorHandle: member.handle, text: "1. retries ignore Retry-After" });
   // The task's context over the same server: its PRs (attached above) and how to read them.
   const ctx = await rpc(5, "tools/call", { name: "task_context", arguments: {} });
   expect(ctx.result.content[0].text).toContain("Task PR-1");

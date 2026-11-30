@@ -161,7 +161,7 @@ export function claudeLaunch(config: Config, settingsFile: string, binDir?: stri
             "--mcp-config",
             JSON.stringify({ mcpServers: { jin: { type: "stdio", command: join(binDir, "jin-task"), args: ["mcp"], env: { JIN_TERMINAL_ID: ctx.terminalId, JIN_HOME: config.home } } } }),
             "--allowedTools",
-            "mcp__jin__journal,mcp__jin__task_context",
+            "mcp__jin__journal,mcp__jin__task_context,mcp__jin__room_threads,mcp__jin__room_unread,mcp__jin__room_recent,mcp__jin__room_search,mcp__jin__room_post",
           ]
         : []),
       "--settings",

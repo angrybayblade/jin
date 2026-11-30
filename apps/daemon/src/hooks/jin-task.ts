@@ -72,6 +72,33 @@ const readDoc = async (id: string): Promise<{ ok: string } | { error: string }> 
   }
 };
 
+/** The task's room, for this tab (once the user added it): its threads, what is unread, recent, search, and posting. */
+const room = async (method: "GET" | "POST", path: string, payload?: unknown): Promise<{ ok: string } | { error: string }> => {
+  try {
+    const res = await fetch(`http://${daemon.host}:${daemon.port}/api/terminals/${terminal}/room/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${daemon.token}`, ...(payload ? { "content-type": "application/json" } : {}) },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const text = await res.text();
+    if (!res.ok) return { error: (JSON.parse(text || "{}") as { error?: string }).error ?? `jin answered ${res.status}` };
+    return { ok: text };
+  } catch (e) {
+    return { error: `could not reach jin: ${(e as Error).message}` };
+  }
+};
+const q = (o: Record<string, string | number | boolean | undefined>) =>
+  new URLSearchParams(Object.entries(o).filter(([, v]) => v !== undefined && v !== "" && v !== false).map(([k, v]) => [k, v === true ? "1" : String(v)])).toString();
+const roomCall = (name: string, a: Record<string, unknown>) => {
+  const thread = a.thread === undefined ? undefined : Number(a.thread);
+  if (name === "room_threads") return room("GET", "threads");
+  if (name === "room_unread") return room("GET", `unread?${q({ thread })}`);
+  if (name === "room_recent") return room("GET", `recent?${q({ thread, n: a.n === undefined ? undefined : Number(a.n) })}`);
+  if (name === "room_search") return room("GET", `search?${q({ q: String(a.query ?? ""), regex: Boolean(a.regex), thread })}`);
+  if (name === "room_post") return room("POST", "posts", { thread, text: String(a.text ?? "") });
+  return null;
+};
+
 type PR = { url: string; title: string | null; state: string | null; draft: boolean };
 const line = (p: PR) => `${p.url}  ${p.draft ? "draft" : (p.state ?? "").toLowerCase()}  ${p.title ?? ""}`.trim();
 
@@ -79,6 +106,19 @@ if (cmd === "mcp") {
   await serveMcp();
 } else if (cmd === "context") {
   const r = await context();
+  if ("error" in r) fail(r.error);
+  else console.log(r.ok);
+} else if (cmd === "room") {
+  // jin-task room threads | unread [thread] | recent <thread> [n] | search <words> [--regex] [--thread n] | post <thread> <text>
+  const [sub, a1, ...rest] = argv.slice(1);
+  const job = sub === "threads" ? roomCall("room_threads", {})
+    : sub === "unread" ? roomCall("room_unread", { thread: a1 })
+    : sub === "recent" && a1 ? roomCall("room_recent", { thread: a1, n: rest[0] })
+    : sub === "search" && a1 ? roomCall("room_search", { query: [a1, ...rest.filter((r) => !r.startsWith("--") && r !== flag("thread"))].join(" "), regex: argv.includes("--regex"), thread: flag("thread") })
+    : sub === "post" && a1 && rest.length ? roomCall("room_post", { thread: a1, text: rest.join(" ") })
+    : null;
+  if (!job) fail("usage: jin-task room threads | unread [thread] | recent <thread> [n] | search <words> [--regex] [--thread n] | post <thread> <text>");
+  const r = await job!;
   if ("error" in r) fail(r.error);
   else console.log(r.ok);
 } else if (cmd === "doc") {
@@ -110,7 +150,7 @@ if (cmd === "mcp") {
   }
 } else {
   console.log(
-    'usage:\n  jin-task context           the task\'s PRs, what it follows, and the latest on each\n  jin-task attach-pr <url>   attach a pull request to this task\n  jin-task prs               list the task\'s pull requests\n  jin-task spawn <ID> --repos a,b --slug "..." [--prompt "..."] [--type bug] [--no-setup]\n                             split part of the work into a sub-task\n  jin-task subtasks          the sub-tasks spawned from this task\n  jin-task doc <id>          a jin doc the task links, as markdown',
+    'usage:\n  jin-task context           the task\'s PRs, what it follows, and the latest on each\n  jin-task attach-pr <url>   attach a pull request to this task\n  jin-task prs               list the task\'s pull requests\n  jin-task spawn <ID> --repos a,b --slug "..." [--prompt "..."] [--type bug] [--no-setup]\n                             split part of the work into a sub-task\n  jin-task subtasks          the sub-tasks spawned from this task\n  jin-task doc <id>          a jin doc the task links, as markdown\n  jin-task room threads|unread|recent|search|post   the task\'s room (once the user added this tab)',
   );
   process.exit(cmd ? 1 : 0);
 }
@@ -152,6 +192,15 @@ async function serveMcp() {
     description: "Search long-term memory: what earlier tasks in this workspace decided and learned, kept by jin when they finished (decisions with reasons, facts with platform ids, task summaries). Search before a decision that may have been made before.",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "words to find" } }, required: ["query"] },
   };
+  // The task's room: the same five tools its agents have, for this tab once the user added it.
+  const thread = { type: "integer", minimum: 1, description: "the thread's number (#1 is General)" };
+  const ROOM_TOOLS = [
+    { name: "room_threads", description: "List the task's room threads: each with its number, title, description and rules (what may and may not be discussed in it), whether it is closed, and how many messages are unread for you. Works once the user added this tab to the room.", inputSchema: { type: "object", properties: {} } },
+    { name: "room_unread", description: "Read the room messages you have not read, in one thread or every thread; each thread's rules come first. Handing them to you marks them read, so the next call returns only what is new. At most 30 at a time; it says when there are more.", inputSchema: { type: "object", properties: { thread } } },
+    { name: "room_recent", description: "Read the last n messages of a room thread (20 unless given), yours included, with its rules first. Does not change what is unread for you.", inputSchema: { type: "object", properties: { thread, n: { type: "integer", minimum: 1, maximum: 100 } }, required: ["thread"] } },
+    { name: "room_search", description: "Search the room's messages, in one thread or all: by words (every word, any order), or with regex: true by a regular expression (case-insensitive). Newest matches, grouped by thread.", inputSchema: { type: "object", properties: { query: { type: "string" }, regex: { type: "boolean" }, thread }, required: ["query"] } },
+    { name: "room_post", description: "Post a message in a room thread, as you, within its rules (a reply, a review, an answer to a finding). Naming someone (@handle) only marks it for them; it runs nobody. A closed thread takes no posts.", inputSchema: { type: "object", properties: { thread, text: { type: "string" } }, required: ["thread", "text"] } },
+  ];
   const memorySearch = async (q: string): Promise<{ ok: string } | { error: string }> => {
     try {
       const res = await fetch(`http://${daemon.host}:${daemon.port}/api/terminals/${terminal}/memory-search?q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${daemon.token}` } });
@@ -167,12 +216,14 @@ async function serveMcp() {
     if (m.id === undefined) return; // a notification
     if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "jin", version: "1" } } });
     if (m.method === "ping") return send({ jsonrpc: "2.0", id: m.id, result: {} });
-    if (m.method === "tools/list") return send({ jsonrpc: "2.0", id: m.id, result: { tools: [TOOL, CONTEXT_TOOL, DOC_TOOL, MEMORY_TOOL] } });
+    if (m.method === "tools/list") return send({ jsonrpc: "2.0", id: m.id, result: { tools: [TOOL, CONTEXT_TOOL, DOC_TOOL, MEMORY_TOOL, ...ROOM_TOOLS] } });
     if (m.method === "tools/call") {
       const text = await (async () => {
         if (m.params?.name === "task_context") return context();
         if (m.params?.name === "read_doc") return readDoc(String(m.params?.arguments?.docId ?? ""));
         if (m.params?.name === "memory_search") return memorySearch(String(m.params?.arguments?.query ?? ""));
+        const inRoom = roomCall(String(m.params?.name ?? ""), m.params?.arguments ?? {});
+        if (inRoom) return inRoom;
         if (m.params?.name !== "journal") return { error: `unknown tool ${m.params?.name}` };
         try {
           const res = await fetch(`http://${daemon.host}:${daemon.port}/api/terminals/${terminal}/journal`, {
