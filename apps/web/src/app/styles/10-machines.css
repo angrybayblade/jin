@@ -705,7 +705,8 @@ p.machine-auth-body {
 }
 .machine-page {
   display: grid;
-  grid-template-columns: minmax(0, 808px) minmax(380px, 680px);
+  /* The two share the window's width (the page fills it): the machine wider, the side panel never narrower than its forms. */
+  grid-template-columns: minmax(0, 3fr) minmax(380px, 2fr);
   min-height: 0;
 }
 .machine-page > .machine-detail,
@@ -756,7 +757,7 @@ p.machine-auth-body {
 }
 @container (max-width: 1180px) {
   .machine-page {
-    grid-template-columns: minmax(0, 808px);
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     overflow-y: auto;
     scrollbar-gutter: stable;
