@@ -1,8 +1,8 @@
 "use client";
-import { ArrowUp, AtSign, Check, Copy, Eye, FileCode, FileText, GitCompare, GitPullRequest, ListChecks, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Square, SquareKanban, Trash2, X } from "lucide-react";
+import { ArrowUp, AtSign, Check, Copy, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { decideRoomApproval, getRoom, modelChoices, pinRoomMessage, postRoomMessage, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, type RoomTag } from "@/lib/actions";
-import type { ModelChoices, RoomAgent, RoomApproval, RoomMessage, RoomProfile, SessionEvent } from "@/lib/daemon";
+import { addRoomTab, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, modelChoices, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, type RoomTag } from "@/lib/actions";
+import type { ModelChoices, RoomAgent, RoomApproval, RoomMember, RoomMessage, RoomProfile, RoomThread, SessionEvent } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
 import { ActionMark } from "../ThermalMark";
@@ -25,15 +25,75 @@ function named(text: string, agents: RoomAgent[]): RoomAgent[] {
 
 const STATE = (s: RoomAgent["state"]) => AGENT_LABEL[fromRoom(s)];
 
-type Side = { view: "roster" } | { view: "edit"; id: string | null } | { view: "activity"; id: string };
+type Side = { view: "roster" } | { view: "edit"; id: string | null } | { view: "activity"; id: string } | { view: "thread"; no: number | null } | { view: "close"; no: number };
+
+/** An agent tab of the task that can be added to the room. */
+export type RoomTab = { id: string; title: string; agent: string | null };
+const threadKey = (taskId: string) => `jin.room.thread:${taskId}`;
+/** The thread rail's width, dragged by its edge; the same in every room. */
+const RAIL_KEY = "jin.room.threadsWidth";
+const RAIL = { min: 150, max: 380, initial: 200 };
+const clampRail = (w: number) => Math.round(Math.min(RAIL.max, Math.max(RAIL.min, w)));
 
 /**
- * A task's agent room: you and several agents, each with a role. An agent takes a turn only when
- * you @-mention it; it is given the room since its last turn, and of the others only what they
- * said last (their steps stay in their own sessions: the eye shows you them).
+ * A task's agent room: you, several agents (each with a role), and the terminal tabs you add, in
+ * threads you open (each with what may and may not be discussed in it). An agent takes a turn
+ * only when you @-mention it, in a thread; it is given what it has not read there, and of the
+ * others only what they said last (their steps stay in their own sessions: the eye shows you
+ * them). A tab reads and posts through jin's tools when you ask it: a mention only marks it.
  */
-export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile, onSeen }: { /** Open a file of the task (as a tab). */ onOpenFile?: (path: string) => void; /** Show the task's diff (what a writer's turn changed). */ onOpenChanges?: () => void; taskId: string; /** Asked from the Room tab's menu: open the new-agent form (n changes each time). */ intent?: { n: number; action: "add-agent" } | null; /** Open a jin doc (as a tab of the task). */ onOpenDoc?: (id: string) => void; /** The last message shown (the tab's unread mark follows it). */ onSeen?: (seq: number) => void }) {
+export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile, onSeen, tabs = [] }: { /** Open a file of the task (as a tab). */ onOpenFile?: (path: string) => void; /** Show the task's diff (what a writer's turn changed). */ onOpenChanges?: () => void; taskId: string; /** Asked from the Room tab's menu: open the new-agent form (n changes each time). */ intent?: { n: number; action: "add-agent" } | null; /** Open a jin doc (as a tab of the task). */ onOpenDoc?: (id: string) => void; /** The last message shown (the tab's unread mark follows it). */ onSeen?: (seq: number) => void; /** The task's agent tabs, to add to the room. */ tabs?: RoomTab[] }) {
   const [agents, setAgents] = useState<RoomAgent[]>([]);
+  const [members, setMembers] = useState<RoomMember[]>([]);
+  const [threads, setThreads] = useState<RoomThread[]>([]);
+  // The thread you are in (remembered per task; General when it is gone).
+  const [thread, setThreadState] = useState(1);
+  const threadNow = useRef(1);
+  const [railW, setRailW] = useState(() => {
+    try {
+      const w = Number(localStorage.getItem(RAIL_KEY));
+      return w ? clampRail(w) : RAIL.initial;
+    } catch {
+      return RAIL.initial;
+    }
+  });
+  const [briefOpen, setBriefOpen] = useState(false);
+  const dragRail = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const startX = e.clientX;
+    const startW = railW;
+    let w = startW;
+    handle.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      w = clampRail(startW + ev.clientX - startX);
+      setRailW(w);
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      try {
+        localStorage.setItem(RAIL_KEY, String(w));
+      } catch {}
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  };
+  useEffect(() => {
+    try {
+      const n = Number(localStorage.getItem(threadKey(taskId)));
+      if (n > 1) (threadNow.current = n), setThreadState(n);
+    } catch {}
+  }, [taskId]);
+  const setThread = (n: number) => {
+    threadNow.current = n;
+    setThreadState(n);
+    try {
+      localStorage.setItem(threadKey(taskId), String(n));
+    } catch {}
+  };
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [pinned, setPinned] = useState<RoomMessage[]>([]);
   const [approvals, setApprovals] = useState<RoomApproval[]>([]);
@@ -45,11 +105,20 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   const stick = useRef(true);
 
   const refresh = useCallback(async () => {
-    const r = await getRoom(taskId, last.current);
-    if ("error" in r) return setError(r.error);
+    const asked = threadNow.current;
+    const r = await getRoom(taskId, last.current, asked);
+    if ("error" in r) {
+      // The thread you were in is gone (the room was started over): back to General.
+      if (asked !== 1 && /no thread/.test(r.error)) return setThread(1);
+      return setError(r.error);
+    }
+    // You moved to another thread while this was on its way.
+    if (asked !== threadNow.current) return;
     setError(null);
     setLoaded(true);
     setAgents(r.agents);
+    setMembers(r.members ?? []);
+    setThreads(r.threads ?? []);
     setPinned(r.pinned);
     setApprovals(r.approvals);
     if (r.messages.length) {
@@ -65,9 +134,22 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     last.current = 0;
     setMessages([]);
     setLoaded(false);
+    stick.current = true;
     void refresh();
     return undefined;
-  }, [refresh]);
+  }, [refresh, thread]);
+  // What you see in a thread is read for you (its unread count follows).
+  const readUpTo = useRef(0);
+  useEffect(() => {
+    const top = messages.filter((m) => m.kind === "message" && m.author !== "you").at(-1)?.seq ?? 0;
+    if (top <= readUpTo.current || document.visibilityState !== "visible") return;
+    readUpTo.current = top;
+    void readRoomThread(taskId, thread, top);
+    setThreads((ts) => ts.map((t) => (t.no === thread ? { ...t, unread: 0 } : t)));
+  }, [messages, taskId, thread]);
+  useEffect(() => {
+    readUpTo.current = 0;
+  }, [thread]);
   // Read again every second and a half while it is on screen; faster while an agent works (its reply forms as you watch).
   const anyWorking = agents.some((a) => a.state === "running");
   useEffect(() => {
@@ -118,6 +200,37 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     void refresh();
   };
 
+  const current = threads.find((t) => t.no === thread) ?? null;
+  useEffect(() => setBriefOpen(false), [thread]);
+  const memberOf = useMemo(() => new Map(members.map((m) => [`tab:${m.terminalId}`, m])), [members]);
+  const addable = tabs.filter((t) => t.agent && !members.some((m) => m.terminalId === t.id));
+  const removeMessage = async (m: RoomMessage) => {
+    setMessages((ms) => ms.filter((x) => x.seq !== m.seq));
+    const r = await deleteRoomMessage(taskId, m.seq);
+    if ("error" in r) setError(r.error);
+  };
+  const messageMenu = (m: RoomMessage): MenuItem[] => [
+    { label: "Copy", icon: Copy, run: () => copyText(m) },
+    { label: pinnedSeqs.has(m.seq) ? "Unpin" : "Pin as a decision", icon: pinnedSeqs.has(m.seq) ? PinOff : Pin, run: () => void togglePin(m) },
+    { divider: true },
+    { label: "Delete", icon: Trash2, danger: true, confirm: "Delete this message? Who already read it keeps what they read.", run: () => void removeMessage(m) },
+  ];
+  const addTab = async (t: RoomTab) => {
+    const r = await addRoomTab(taskId, t.id);
+    if ("error" in r) setError(r.error);
+    void refresh();
+  };
+  const removeTab = async (m: RoomMember) => {
+    const r = await removeRoomTab(taskId, m.terminalId);
+    if ("error" in r) setError(r.error);
+    void refresh();
+  };
+  const reopen = async (no: number) => {
+    const r = await reopenRoomThread(taskId, no);
+    if ("error" in r) setError(r.error);
+    void refresh();
+  };
+
   const composer = useRef<{ insert: (handle: string) => void }>(null);
   const agentMenu = (a: RoomAgent): MenuItem[] => [
     { label: `Mention @${a.handle}`, icon: AtSign, run: () => composer.current?.insert(a.handle) },
@@ -130,8 +243,95 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   ];
 
   return (
-    <div className={`room ${side.view === "activity" ? "is-wide-side" : ""}`}>
+    <div className={`room has-threads ${side.view === "activity" ? "is-wide-side" : ""}`} style={{ "--threads-w": `${railW}px` } as React.CSSProperties}>
+      <div
+        className="room-threads-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the threads"
+        aria-valuemin={RAIL.min}
+        aria-valuemax={RAIL.max}
+        aria-valuenow={railW}
+        tabIndex={0}
+        onPointerDown={dragRail}
+        onDoubleClick={() => {
+            setRailW(RAIL.initial);
+            try {
+              localStorage.removeItem(RAIL_KEY);
+            } catch {}
+          }}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const w = clampRail(railW + (e.key === "ArrowRight" ? 16 : -16));
+          setRailW(w);
+          try {
+            localStorage.setItem(RAIL_KEY, String(w));
+          } catch {}
+        }}
+        title="Drag to resize; double-click to reset"
+      />
+      <nav className="room-threads" aria-label="Threads">
+
+        <div className="room-side-head">
+          <span>Threads</span>
+          <button type="button" className="nav-section-action" onClick={() => setSide({ view: "thread", no: null })} title="Open a thread" aria-label="Open a thread">
+            <Plus size={14} />
+          </button>
+        </div>
+        <ul className="room-thread-list">
+          {threads.map((t) => (
+            <li key={t.no}>
+              <button type="button" className={`room-thread${t.no === thread ? " is-current" : ""}${t.closedAt ? " is-closed" : ""}`} onClick={() => t.no !== thread && (setThread(t.no), setSide({ view: "roster" }))} title={[t.title, t.description, t.rules && `Rules: ${t.rules}`].filter(Boolean).join("\n\n")}>
+                {t.closedAt ? <Lock size={12} className="room-thread-mark" /> : <Hash size={12} className="room-thread-mark" />}
+                <span className="room-thread-title">{t.title}</span>
+                {t.unread > 0 && t.no !== thread && <span className="room-thread-unread">{t.unread}</span>}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
       <div className="room-main">
+        {current && (
+          <>
+          <header className="room-thread-head">
+            <span className="room-thread-name">
+              <Hash size={13} /> <span className="room-thread-title">{current.title}</span>
+              {current.closedAt && <span className="room-thread-tag">closed</span>}
+            </span>
+            <div className="room-thread-actions">
+              <button type="button" className="button quiet small" onClick={() => setSide({ view: "thread", no: current.no })} title="Change its title, what it is about, or its rules">
+                <Pencil size={12} /> Edit
+              </button>
+              {current.no !== 1 &&
+                (current.closedAt ? (
+                  <button type="button" className="button quiet small" onClick={() => void reopen(current.no)}>
+                    <LockOpen size={12} /> Reopen
+                  </button>
+                ) : (
+                  <button type="button" className="button quiet small" onClick={() => setSide({ view: "close", no: current.no })} title="Close it: no new posts; say what it concluded">
+                    <Lock size={12} /> Close
+                  </button>
+                ))}
+            </div>
+          </header>
+          {(current.description || current.rules || (current.closedAt && current.conclusion)) && (
+            <div className={`room-thread-brief${briefOpen ? " is-open" : ""}`} onClick={() => setBriefOpen((o) => !o)} title={briefOpen ? "Show less" : "Show all"}>
+              {current.description && <span className="room-thread-about">{current.description}</span>}
+              {current.rules && (
+                <span className="room-thread-rules">
+                  <strong>Rules</strong> {current.rules}
+                </span>
+              )}
+              {current.closedAt && current.conclusion && (
+                <span className="room-thread-rules">
+                  <strong>Conclusion</strong> {current.conclusion}
+                </span>
+              )}
+            </div>
+          )}
+          </>
+        )}
         <div
           className="room-log"
           data-scroll="y"
@@ -141,7 +341,13 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           }}
         >
-          {loaded && !messages.length && (
+          {loaded && !messages.length && thread !== 1 && (
+            <div className="room-empty">
+              <p className="room-empty-title">Nothing here yet</p>
+              <p>@ an agent to give it a turn in this thread, or ask a tab you added to read the room and post here.</p>
+            </div>
+          )}
+          {loaded && !messages.length && thread === 1 && (
             <div className="room-empty">
               <p className="room-empty-title">The agent room</p>
               <p>
@@ -163,21 +369,29 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
                 <Refs refs={m.refs} onOpenDoc={onOpenDoc} onOpenChanges={onOpenChanges} onOpenFile={onOpenFile} />
               </p>
             ) : (
-              <article key={m.seq} id={`room-msg-${m.seq}`} className={`room-msg ${m.author === "you" ? "is-you" : ""}`} data-color={byId.get(m.author)?.color ?? (m.author === "you" ? undefined : "gone")}>
+              <article key={m.seq} id={`room-msg-${m.seq}`} className={`room-msg ${m.author === "you" ? "is-you" : ""} ${m.author.startsWith("tab:") ? "is-tab" : ""}`} data-color={byId.get(m.author)?.color ?? (m.author === "you" || m.author.startsWith("tab:") ? undefined : "gone")} onContextMenu={(e) => openContextMenu(e, messageMenu(m))}>
                 <header className="room-msg-head">
                   {m.author === "you" ? (
                     <AgentGlob id="you" color="you" size={22} animated={false} />
+                  ) : m.author.startsWith("tab:") ? (
+                    <span className="room-tab-mark" title="A terminal tab you added to the room">
+                      <SquareTerminal size={13} />
+                    </span>
                   ) : (
                     <AgentGlob id={m.author} color={byId.get(m.author)?.color ?? "gone"} size={22} state={byId.get(m.author) ? globState(fromRoom(byId.get(m.author)!.state)) : "idle"} animated={byId.has(m.author)} />
                   )}
                   <span className="room-msg-name">{m.author === "you" ? "You" : m.authorName}</span>
                   {m.authorHandle && <span className="meta">@{m.authorHandle}</span>}
+                  {m.author.startsWith("tab:") && <span className="meta">{memberOf.get(m.author)?.agent ?? "tab"}</span>}
                   <span className="meta">{clock(m.at)}</span>
                   <button type="button" className="room-pin" onClick={() => copyText(m)} title="Copy" aria-label="Copy the message">
                     {copied === m.seq ? <Check size={12} /> : <Copy size={12} />}
                   </button>
                   <button type="button" className={`room-pin ${pinnedSeqs.has(m.seq) ? "is-on" : ""}`} onClick={() => void togglePin(m)} title={pinnedSeqs.has(m.seq) ? "Unpin" : "Pin as a decision"} aria-label={pinnedSeqs.has(m.seq) ? "Unpin" : "Pin"}>
                     {pinnedSeqs.has(m.seq) ? <PinOff size={12} /> : <Pin size={12} />}
+                  </button>
+                  <button type="button" className="room-pin" onClick={(e) => openContextMenu(e, messageMenu(m))} title="More" aria-label="More">
+                    <MoreHorizontal size={12} />
                   </button>
                 </header>
                 <div className="room-msg-body">
@@ -220,30 +434,62 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
               </ul>
             </section>
           )}
+          {current?.closedAt ? (
+            <p className="room-closed">
+              <Lock size={12} /> This thread is closed: it takes no new posts.{" "}
+              <button type="button" className="button quiet small" onClick={() => void reopen(current.no)}>
+                Reopen
+              </button>
+            </p>
+          ) : (
           <Composer
             ref={composer}
             taskId={taskId}
             agents={agents}
+            members={members}
+            threadTitle={current?.title ?? "General"}
             onSend={async (text) => {
-              const r = await postRoomMessage(taskId, text);
+              const r = await postRoomMessage(taskId, text, thread);
               if ("error" in r) return setError(r.error), false;
               stick.current = true;
               await refresh();
               return true;
             }}
           />
+          )}
         </div>
       </div>
 
       <aside className="room-side" aria-label="Agents">
-        {side.view === "edit" ? (
+        {side.view === "thread" ? (
+          <ThreadForm
+            taskId={taskId}
+            thread={side.no ? (threads.find((t) => t.no === side.no) ?? null) : null}
+            onDone={(no) => {
+              setSide({ view: "roster" });
+              if (no) setThread(no);
+              void refresh();
+            }}
+          />
+        ) : side.view === "close" ? (
+          <CloseForm
+            taskId={taskId}
+            thread={threads.find((t) => t.no === side.no) ?? null}
+            onDone={() => {
+              setSide({ view: "roster" });
+              void refresh();
+            }}
+          />
+        ) : side.view === "edit" ? (
           <ProfileForm taskId={taskId} agent={side.id ? (byId.get(side.id) ?? null) : null} onDone={() => (setSide({ view: "roster" }), void refresh())} />
         ) : side.view === "activity" && byId.get(side.id) ? (
           <AgentActivity taskId={taskId} agent={byId.get(side.id)!} onClose={() => setSide({ view: "roster" })} />
         ) : (
           <>
             <div className="room-side-head">
-              <span>Agents</span>
+              <span>
+                Agents <span className="room-runs">run when you @ them</span>
+              </span>
               <button type="button" className="nav-section-action" onClick={() => setSide({ view: "edit", id: null })} title="Add an agent" aria-label="Add an agent">
                 <Plus size={14} />
               </button>
@@ -269,6 +515,46 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
                 </li>
               ))}
             </ul>
+            <div className="room-side-head">
+              <span>
+                Tabs <span className="room-runs">read when you ask them</span>
+              </span>
+              {addable.length > 0 && (
+                <button
+                  type="button"
+                  className="nav-section-action"
+                  onClick={(e) => openContextMenu(e, addable.map((t) => ({ label: t.title, icon: SquareTerminal, hint: t.agent ?? undefined, run: () => void addTab(t) })))}
+                  title="Add a tab: it can read and post in the room's threads when you ask it"
+                  aria-label="Add a tab"
+                >
+                  <Plus size={14} />
+                </button>
+              )}
+            </div>
+            {members.length ? (
+              <ul className="room-roster">
+                {members.map((m) => (
+                  <li key={m.terminalId} className="room-agent is-tab">
+                    <button type="button" className="room-agent-main" onClick={() => composer.current?.insert(m.handle)} title={`Mention @${m.handle}: marks the message for it. It reads the room when you ask it in its tab ("check the room").`}>
+                      <span className="room-tab-mark is-big">
+                        <SquareTerminal size={15} />
+                      </span>
+                      <span className="room-agent-text">
+                        <span className="room-agent-name">
+                          {m.name} <span className="meta">@{m.handle}</span>
+                        </span>
+                        <span className="meta room-agent-state">{m.agent ?? "agent"} · reads when asked</span>
+                      </span>
+                    </button>
+                    <button type="button" className="button quiet icon-only room-agent-more" onClick={() => void removeTab(m)} aria-label={`Take ${m.name} out of the room`} title="Take it out of the room">
+                      <X size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="meta room-tabs-empty">{addable.length ? "Add an agent tab with +: it reads and posts in threads through jin's room tools, when you ask it." : "Open an agent tab to add it here."}</p>
+            )}
             {pinned.length > 0 && (
               <>
                 <div className="room-side-head">
@@ -433,7 +719,7 @@ function ApprovalRow({ approval, agent, onDecide }: { approval: RoomApproval; ag
 /** The room's composer: @ offers the agents; under it, who will take a turn and how. */
 type Pick = { key: string; insert: string; kind: "agent" | RoomTag["kind"]; label: string; hint: string | null; id?: string | null; color?: string };
 
-function Composer({ taskId, agents, onSend, ref }: { taskId: string; agents: RoomAgent[]; onSend: (text: string) => Promise<boolean>; ref: React.Ref<{ insert: (handle: string) => void }> }) {
+function Composer({ taskId, agents, members = [], threadTitle = "General", onSend, ref }: { taskId: string; agents: RoomAgent[]; members?: RoomMember[]; threadTitle?: string; onSend: (text: string) => Promise<boolean>; ref: React.Ref<{ insert: (handle: string) => void }> }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [pick, setPick] = useState<{ start: number; q: string; at: number } | null>(null);
@@ -478,11 +764,15 @@ function Composer({ taskId, agents, onSend, ref }: { taskId: string; agents: Roo
 
   const options = useMemo((): Pick[] => {
     if (!pick) return [];
-    const who: Pick[] = [...agents.map((a) => ({ key: `a:${a.id}`, insert: a.handle, kind: "agent" as const, id: a.id as string | null, label: a.name, hint: a.access === "writer" ? "writes code" : "read-only", color: a.color as string | undefined })), { key: "a:all", insert: "all", kind: "agent", id: null, label: "Everyone", hint: "every agent" }];
+    const who: Pick[] = [
+      ...agents.map((a) => ({ key: `a:${a.id}`, insert: a.handle, kind: "agent" as const, id: a.id as string | null, label: a.name, hint: `${a.access === "writer" ? "writes code" : "read-only"} · runs`, color: a.color as string | undefined })),
+      ...members.map((m) => ({ key: `t:${m.terminalId}`, insert: m.handle, kind: "agent" as const, id: null, label: m.name, hint: `${m.agent ?? "tab"} · reads when asked` })),
+      { key: "a:all", insert: "all", kind: "agent", id: null, label: "Everyone", hint: "every agent" },
+    ];
     const agentsNow = who.filter((o) => o.insert.startsWith(pick.q.toLowerCase()));
     const tagsNow = tags.q === pick.q ? tags.list.map((t): Pick => ({ key: `${t.kind}:${t.insert}`, insert: t.insert, kind: t.kind, label: t.label, hint: t.hint })) : [];
     return [...agentsNow, ...tagsNow].slice(0, 14);
-  }, [pick, agents, tags]);
+  }, [pick, agents, members, tags]);
 
   const update = (value: string, caret: number) => {
     setDraft(value);
@@ -507,16 +797,18 @@ function Composer({ taskId, agents, onSend, ref }: { taskId: string; agents: Roo
   };
 
   const going = named(draft, agents);
+  const marked = members.filter((m) => new RegExp(`(^|[^\\w@/.])@${m.handle}\\b`, "i").test(draft));
   const inOrder = going.some((a) => a.access === "writer") && going.length > 1;
+  const tabsNote = marked.length ? ` · marked for ${marked.map((m) => `@${m.handle}`).join(", ")} (reads when you ask it)` : "";
   const plan = !draft.trim()
-    ? "@ an agent to give it a turn · @ a PR, issue, doc or file to hand it over"
+    ? `In #${threadTitle}: @ an agent to give it a turn, @ a tab to mark it · @ a PR, issue, doc or file to hand it over`
     : !going.length
-      ? "Nobody is mentioned: it is said to the room, and no agent runs"
+      ? `No agent runs: it is said in #${threadTitle}${tabsNote}`
       : going.length === 1
-        ? `${going[0]!.name} takes a turn${busy(going[0]!) ? " (after the one it is on)" : ""}`
+        ? `${going[0]!.name} takes a turn${busy(going[0]!) ? " (after the one it is on)" : ""}${tabsNote}`
         : inOrder
-          ? `In order: ${going.map((a) => a.name).join(" → ")}`
-          : `At the same time: ${going.map((a) => a.name).join(", ")}`;
+          ? `In order: ${going.map((a) => a.name).join(" → ")}${tabsNote}`
+          : `At the same time: ${going.map((a) => a.name).join(", ")}${tabsNote}`;
 
   return (
     <form
@@ -547,7 +839,7 @@ function Composer({ taskId, agents, onSend, ref }: { taskId: string; agents: Roo
         value={draft}
         rows={1}
         aria-label="Message the room"
-        placeholder="Message the room… @ an agent; @ a PR, doc or file to tag it"
+        placeholder={`Message #${threadTitle}… @ an agent or a tab; @ a PR, doc or file to tag it`}
         onChange={(e) => update(e.target.value, e.target.selectionStart ?? e.target.value.length)}
         onBlur={() => setTimeout(() => setPick(null), 120)}
         onKeyDown={(e) => {
@@ -573,6 +865,105 @@ function Composer({ taskId, agents, onSend, ref }: { taskId: string; agents: Roo
         <span className="composer-engine">{plan}</span>
         <button type="submit" className="send-button" aria-label="Send" disabled={!draft.trim() || sending}>
           <ArrowUp size={16} />
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Open a thread, or change one: its title, what it is about, and what may and may not be discussed in it. */
+function ThreadForm({ taskId, thread, onDone }: { taskId: string; thread: RoomThread | null; onDone: (no: number | null) => void }) {
+  const [t, setT] = useState({ title: thread?.title ?? "", description: thread?.description ?? "", rules: thread?.rules ?? "" });
+  const [busyNow, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    const r = thread ? await editRoomThread(taskId, thread.no, t) : await openRoomThread(taskId, t);
+    setBusy(false);
+    if ("error" in r) return setError(r.error);
+    onDone(thread ? null : r.no);
+  };
+  return (
+    <form
+      className="room-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="room-side-head">
+        <span>{thread ? `#${thread.title}` : "Open a thread"}</span>
+        <button type="button" className="nav-section-action" onClick={() => onDone(null)} aria-label="Close">
+          <X size={14} />
+        </button>
+      </div>
+      <label className="field">
+        <span>Title</span>
+        <input value={t.title} onChange={(e) => setT({ ...t, title: e.target.value })} placeholder="Review: token refresh" autoFocus required />
+      </label>
+      <label className="field">
+        <span>What it is about</span>
+        <textarea rows={3} value={t.description} onChange={(e) => setT({ ...t, description: e.target.value })} placeholder="What the participants should do here" />
+      </label>
+      <label className="field">
+        <span>Rules: what may and may not be discussed</span>
+        <textarea rows={4} value={t.rules} onChange={(e) => setT({ ...t, rules: e.target.value })} placeholder={"In scope: the refresh flow in auth/, how to test it.\nOut of scope: renames, other modules."} />
+      </label>
+      <p className="meta">Every agent and tab reading this thread is handed its rules first.{thread ? " Changing them is noted in the thread." : ""}</p>
+      {error && <p className="machine-error">{error}</p>}
+      <div className="room-form-actions">
+        <button type="button" className="button quiet small" onClick={() => onDone(null)}>
+          Cancel
+        </button>
+        <button type="submit" className="button small primary" disabled={busyNow || !t.title.trim()}>
+          {thread ? "Save" : "Open it"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Close a thread: no new posts; what it concluded, when there is something to say (a task's wrap-up keeps it). */
+function CloseForm({ taskId, thread, onDone }: { taskId: string; thread: RoomThread | null; onDone: () => void }) {
+  const [conclusion, setConclusion] = useState("");
+  const [busyNow, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!thread) return null;
+  const close = async () => {
+    setBusy(true);
+    setError(null);
+    const r = await closeRoomThread(taskId, thread.no, conclusion.trim() || null);
+    setBusy(false);
+    if ("error" in r) return setError(r.error);
+    onDone();
+  };
+  return (
+    <form
+      className="room-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void close();
+      }}
+    >
+      <div className="room-side-head">
+        <span>Close #{thread.title}</span>
+        <button type="button" className="nav-section-action" onClick={onDone} aria-label="Cancel">
+          <X size={14} />
+        </button>
+      </div>
+      <label className="field">
+        <span>Conclusion (optional)</span>
+        <textarea rows={5} value={conclusion} onChange={(e) => setConclusion(e.target.value)} placeholder="What was decided, and why" autoFocus />
+      </label>
+      <p className="meta">A closed thread takes no new posts and stays searchable. When the task is wrapped up or merged, jin keeps its conclusion with what the task learned.</p>
+      {error && <p className="machine-error">{error}</p>}
+      <div className="room-form-actions">
+        <button type="button" className="button quiet small" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" className="button small primary" disabled={busyNow}>
+          Close it
         </button>
       </div>
     </form>

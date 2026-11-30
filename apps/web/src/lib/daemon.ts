@@ -840,7 +840,9 @@ export interface RoomAgent {
 
 export interface RoomMessage {
   seq: number;
-  /** "you", an agent's id, or "room" (a note). */
+  /** The thread it is in (#1 is General). */
+  thread: number;
+  /** "you", an agent's id, a tab's "tab:<terminal id>", or "room" (a note). */
   author: string;
   authorName: string;
   authorHandle: string | null;
@@ -867,9 +869,37 @@ export interface RoomApproval {
   createdAt: string;
 }
 
+/** A room thread: #1 General, or one you opened, with what may and may not be discussed in it. */
+export interface RoomThread {
+  no: number;
+  title: string;
+  description: string;
+  rules: string;
+  closedAt: string | null;
+  conclusion: string | null;
+  createdAt: string;
+  posts: number;
+  /** Unread for you. */
+  unread: number;
+  lastAt: string | null;
+}
+
+/** A terminal tab you added to the room: it reads and posts when you ask it, never on a mention. */
+export interface RoomMember {
+  terminalId: string;
+  handle: string;
+  name: string;
+  agent: string | null;
+  addedAt: string;
+}
+
 export interface RoomState {
   taskId: string;
   agents: RoomAgent[];
+  members: RoomMember[];
+  threads: RoomThread[];
+  /** The thread these messages are from. */
+  thread: number;
   /** Messages after the one asked from. */
   messages: RoomMessage[];
   pinned: RoomMessage[];

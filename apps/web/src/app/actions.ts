@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -1299,19 +1299,84 @@ export async function taskTargets(): Promise<{ id: string; title: string; machin
 
 const roomPath = (taskId: string, rest = "") => `/api/tasks/${encodeURIComponent(taskId)}/room${rest}`;
 
-/** The room: its agents and what they do now, messages after `after`, what waits on you. */
-export async function getRoom(taskId: string, after = 0): Promise<RoomState | { error: string }> {
+/** The room: its agents, tabs and threads, one thread's messages after `after`, what waits on you. */
+export async function getRoom(taskId: string, after = 0, thread = 1): Promise<RoomState | { error: string }> {
   try {
-    return await daemon<RoomState>(roomPath(taskId, `?after=${after}`));
+    return await daemon<RoomState>(roomPath(taskId, `?after=${after}&thread=${thread}`));
   } catch (err) {
     return fail(err);
   }
 }
 
-/** Say something in the room: the agents you @-mention take a turn. */
-export async function postRoomMessage(taskId: string, text: string): Promise<RoomMessage | { error: string }> {
+/** Say something in a thread: the agents you @-mention take a turn there (tabs are only marked). */
+export async function postRoomMessage(taskId: string, text: string, thread = 1): Promise<RoomMessage | { error: string }> {
   try {
-    return await daemon<RoomMessage>(roomPath(taskId, "/messages"), { method: "POST", json: { text } });
+    return await daemon<RoomMessage>(roomPath(taskId, "/messages"), { method: "POST", json: { text, thread } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Take a message out of the room (yours or anyone's). */
+export async function deleteRoomMessage(taskId: string, seq: number): Promise<{ removed: true } | { error: string }> {
+  try {
+    return await daemon<{ removed: true }>(roomPath(taskId, `/messages/${seq}`), { method: "DELETE" });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Open a thread: its title, what it is about, and what may and may not be discussed in it. */
+export async function openRoomThread(taskId: string, t: { title: string; description: string; rules: string }): Promise<RoomThread | { error: string }> {
+  try {
+    return await daemon<RoomThread>(roomPath(taskId, "/threads"), { method: "POST", json: t });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function editRoomThread(taskId: string, no: number, t: { title?: string; description?: string; rules?: string }): Promise<RoomThread | { error: string }> {
+  try {
+    return await daemon<RoomThread>(roomPath(taskId, `/threads/${no}`), { method: "PATCH", json: t });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Close a thread (no new posts), with what it concluded when there is something; or open it again. */
+export async function closeRoomThread(taskId: string, no: number, conclusion: string | null): Promise<RoomThread | { error: string }> {
+  try {
+    return await daemon<RoomThread>(roomPath(taskId, `/threads/${no}/close`), { method: "POST", json: { conclusion } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function reopenRoomThread(taskId: string, no: number): Promise<RoomThread | { error: string }> {
+  try {
+    return await daemon<RoomThread>(roomPath(taskId, `/threads/${no}/reopen`), { method: "POST" });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** You read a thread up to a message. */
+export async function readRoomThread(taskId: string, no: number, upto: number): Promise<void> {
+  await daemon(roomPath(taskId, `/threads/${no}/read`), { method: "POST", json: { upto } }).catch(() => {});
+}
+
+/** Add an agent tab to the room (it reads and posts through jin's tools when you ask it), or take it out. */
+export async function addRoomTab(taskId: string, terminalId: string, handle?: string): Promise<RoomMember | { error: string }> {
+  try {
+    return await daemon<RoomMember>(roomPath(taskId, "/members"), { method: "POST", json: { terminalId, handle } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function removeRoomTab(taskId: string, terminalId: string): Promise<{ removed: true } | { error: string }> {
+  try {
+    return await daemon<{ removed: true }>(roomPath(taskId, `/members/${encodeURIComponent(terminalId)}`), { method: "DELETE" });
   } catch (err) {
     return fail(err);
   }

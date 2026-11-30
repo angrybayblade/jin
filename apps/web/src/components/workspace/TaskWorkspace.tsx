@@ -816,7 +816,7 @@ export function TaskWorkspace({
         ) : current === "room" ? (
           <div className="room-box">
             <Boundary label="The room" resetKey={scope}>
-            <RoomPanel key={`${scope}:${roomEpoch}`} taskId={taskId} intent={roomIntent} onOpenDoc={openDocTab} onOpenChanges={showChanges} onOpenFile={openFile} onSeen={seeRoom} />
+            <RoomPanel key={`${scope}:${roomEpoch}`} taskId={taskId} intent={roomIntent} onOpenDoc={openDocTab} onOpenChanges={showChanges} onOpenFile={openFile} onSeen={seeRoom} tabs={terms.filter((t) => t.kind === "agent" && !t.archived).map((t) => ({ id: t.id, title: t.title, agent: t.agent ?? "claude" }))} />
             </Boundary>
           </div>
         ) : current === "changes" ? (
