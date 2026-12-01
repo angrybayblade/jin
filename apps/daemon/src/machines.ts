@@ -40,6 +40,24 @@ export interface MachineRecord {
   reversePort?: number | null;
   /** On the hub: a machine that connected to us (a laptop behind NAT), reached over its reverse tunnel. */
   attached?: boolean;
+  /**
+   * On this jin's record of its home: the hub setting. The home reaches this jin's other machines
+   * over SSH itself, with its own key (hub_key), so they stay in reach while this machine sleeps.
+   */
+  hub?: boolean;
+}
+
+/** One machine as the hub setting sees it: whether the home reaches it, or why not. */
+export interface HubMachine {
+  id: string;
+  label: string;
+  reached: boolean;
+  error: string | null;
+}
+export interface HubView {
+  on: boolean;
+  home: string;
+  machines: HubMachine[];
 }
 
 /** Whether the home being moved has Composio events on (its desk needs the composio CLI signed in). */
@@ -137,6 +155,21 @@ export function reversePortFor(id: string, n = 0): number {
 }
 
 export const SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"];
+
+/** The home's own key for reaching your machines (the hub setting), in its jin's folder. */
+export const hubKeyFile = (home = process.env.JIN_HOME ?? join(process.env.HOME ?? "", ".jin")) => join(home, "hub_key");
+
+/**
+ * The options every ssh from jin starts with. On a home with the hub setting on, its own key comes
+ * first; naming a key stops ssh trying its defaults, so the usual ones follow it.
+ */
+export function sshOpts(): string[] {
+  const hub = hubKeyFile();
+  if (!existsSync(hub)) return SSH_OPTS;
+  const dir = join(process.env.HOME ?? "", ".ssh");
+  const defaults = ["id_ed25519", "id_ecdsa", "id_rsa"].map((n) => join(dir, n)).filter((f) => existsSync(f));
+  return [...SSH_OPTS, ...[hub, ...defaults].flatMap((f) => ["-i", f])];
+}
 
 /** A short id from what you typed: `me@dev-box.example.com` → `dev-box`. */
 export function machineId(host: string, taken: Set<string> = new Set()): string {
@@ -578,7 +611,7 @@ export class Machines {
 
   /** Run a script on the machine (bash, from stdin); each output line goes to `say`. */
   private async ssh(host: string, script: string, say: (l: string) => void, opts: { quiet?: RegExp } = {}): Promise<{ code: number; out: string }> {
-    const proc = this.spawn(["ssh", ...SSH_OPTS, host, "bash -s"], { stdin: new Blob([script]) });
+    const proc = this.spawn(["ssh", ...sshOpts(), host, "bash -s"], { stdin: new Blob([script]) });
     let out = "";
     const keep = (l: string) => {
       out += `${l}\n`;
@@ -631,6 +664,9 @@ export class Machines {
       }
       void this.checkAuth(id).catch(problems.catch(`checking sign-ins on ${id}`));
       void this.detectWorkspaces(id).catch(problems.catch(`finding workspaces on ${id}`));
+      // The hub setting: a machine set up from here is in the home's reach too, at once.
+      const hub = this.hubHome();
+      if (hub && hub.id !== id) void this.hubAdd(hub.id, id).catch(problems.catch(`giving ${hub.label} ${id}`));
     } finally {
       this.busy.delete(id);
     }
@@ -669,7 +705,7 @@ export class Machines {
       // A working tree's copy says so in its version, so a machine never passes it off as a commit.
       const stamp = this.stampFor(version) ?? "";
       say(`copying jin ${stamp} (${Math.round(archive.stdout.length / 1024)} KB)${worktree ? " from the working tree" : ""}`);
-      const proc = this.spawn(["ssh", ...SSH_OPTS, m.host, `set -e; ${PATH_LINE}; H="$HOME/${this.config.machines.home}"; mkdir -p "$H"; rm -rf "$H/app.new"; mkdir -p "$H/app.new"; tar -x -C "$H/app.new" 2>/dev/null; echo '${stamp}' > "$H/app.new/VERSION"; cd "$H/app.new" && bun install --production 2>&1 | tail -2; rm -rf "$H/app"; mv "$H/app.new" "$H/app"`], { stdin: new Blob([new Uint8Array(archive.stdout)]) });
+      const proc = this.spawn(["ssh", ...sshOpts(), m.host, `set -e; ${PATH_LINE}; H="$HOME/${this.config.machines.home}"; mkdir -p "$H"; rm -rf "$H/app.new"; mkdir -p "$H/app.new"; tar -x -C "$H/app.new" 2>/dev/null; echo '${stamp}' > "$H/app.new/VERSION"; cd "$H/app.new" && bun install --production 2>&1 | tail -2; rm -rf "$H/app"; mv "$H/app.new" "$H/app"`], { stdin: new Blob([new Uint8Array(archive.stdout)]) });
       await Promise.all([lines(proc.stdout, say), lines(proc.stderr, say)]);
       if ((await proc.exited) !== 0) throw new Error("copying jin failed; see the log");
       this.update(id, { version: stamp });
@@ -733,7 +769,7 @@ export class Machines {
     if (t.stopped || this.tunnels.get(id) !== t) return;
     if (port !== m.localPort) this.update(id, { localPort: port });
     t.state = "connecting";
-    const proc = this.spawn(["ssh", ...SSH_OPTS, "-N", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:127.0.0.1:${m.remotePort}`, m.host]);
+    const proc = this.spawn(["ssh", ...sshOpts(), "-N", "-o", "ExitOnForwardFailure=yes", "-L", `127.0.0.1:${port}:127.0.0.1:${m.remotePort}`, m.host]);
     // To the home (hub), a second connection lets the hub reach this jin back (-R): a laptop
     // behind NAT cannot be dialled, so it keeps the line open itself.
     if (m.reversePort && this.identity) this.openReverse(id, t);
@@ -767,7 +803,7 @@ export class Machines {
     const rev = (t.rev ??= { proc: null, backoff: 1000, timer: null, tries: 0 });
     if (rev.proc) return;
     const port = m.reversePort;
-    const proc = this.spawn(["ssh", ...SSH_OPTS, "-N", "-o", "ExitOnForwardFailure=yes", "-R", `127.0.0.1:${port}:127.0.0.1:${this.identity.port}`, m.host]);
+    const proc = this.spawn(["ssh", ...sshOpts(), "-N", "-o", "ExitOnForwardFailure=yes", "-R", `127.0.0.1:${port}:127.0.0.1:${this.identity.port}`, m.host]);
     rev.proc = proc;
     const err = new Response(proc.stderr).text().catch(() => "");
     // Up for a few seconds: the forward took. Tell the home where to reach this jin.
@@ -1078,6 +1114,9 @@ export class Machines {
   /** Forget a machine; with `stop`, also stop jin's daemon there (its files stay in ~/.jin on the machine). */
   async remove(id: string, opts: { stop?: boolean } = {}) {
     const m = this.record(id);
+    // The hub setting: a machine forgotten here leaves the home's reach too (its key line, the home's record).
+    const hub = this.hubHome();
+    if (hub && hub.id !== id && !m.attached) await this.hubDrop(hub.id, m).catch(problems.catch(`taking ${id} from ${hub.label}`));
     this.closeTunnel(id);
     // An attached machine reached this jin itself (no ssh from here): forgetting it never stops it.
     if (opts.stop && m.token && !m.attached) {
@@ -1090,6 +1129,142 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     this.forwards?.forget(id);
     this.steps.delete(id);
     this.auth.delete(id);
+  }
+
+  // ---------------------------------------------------------------- hub (the home reaching every machine)
+
+  /** This jin's home, while the hub setting is on. */
+  private hubHome(): MachineRecord | null {
+    return this.records().find((r) => r.home && r.hub && r.token) ?? null;
+  }
+
+  /** The machines the home should reach: every one set up from here, but the home and attached ones. */
+  private hubMachines(homeId: string): MachineRecord[] {
+    return this.records().filter((r) => r.id !== homeId && !r.attached && r.token);
+  }
+
+  /** On the home: its key for reaching your machines, made once (ed25519, labelled jin-hub@<home>); the private half never leaves. */
+  hubKey(): { publicKey: string } {
+    const file = hubKeyFile(this.config.home);
+    if (!existsSync(`${file}.pub`)) {
+      const label = `jin-hub@${(this.identity?.label ?? "home").toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}`;
+      const p = Bun.spawnSync(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", label, "-f", file], { stdout: "ignore", stderr: "pipe" });
+      if (p.exitCode !== 0) throw new HttpError(500, `ssh-keygen failed: ${p.stderr.toString().trim()}`);
+    }
+    return { publicKey: readFileSync(`${file}.pub`, "utf8").trim() };
+  }
+
+  /** On the home: the hub setting is off; its key goes (the machines' lines for it were removed first). */
+  forgetHubKey() {
+    const file = hubKeyFile(this.config.home);
+    rmSync(file, { force: true });
+    rmSync(`${file}.pub`, { force: true });
+  }
+
+  /**
+   * On the home: take a machine another jin set up, with the token it holds. Setup does not run
+   * again: its daemon keeps running, and this jin only opens its own tunnel to it.
+   */
+  adopt(a: { id: string; host: string; label: string; remotePort: number; token: string; version?: string | null; workspace?: string | null; system?: string | null }): MachineView {
+    if (!/^[a-z0-9-]+$/.test(a.id)) throw new HttpError(400, "machine id must be lowercase letters, digits and dashes");
+    if (!validHost(a.host)) throw new HttpError(400, "host is not one ssh takes");
+    if (!(Number.isInteger(a.remotePort) && a.remotePort > 1024 && a.remotePort < 65536)) throw new HttpError(400, "remotePort must be a port above 1024");
+    if (!a.token) throw new HttpError(400, "token is required");
+    const existing = existsSync(this.file(a.id)) ? this.record(a.id) : null;
+    if (existing?.attached) throw new HttpError(409, `${a.id} connects to this jin by itself`);
+    this.closeTunnel(a.id);
+    this.save({
+      id: a.id,
+      host: a.host,
+      label: a.label || a.id,
+      remotePort: a.remotePort,
+      localPort: existing?.localPort ?? null,
+      token: a.token,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+      version: a.version ?? null,
+      workspace: a.workspace ?? null,
+      system: a.system ?? null,
+    });
+    void this.openTunnel(a.id).catch(problems.catch(`tunnel to ${a.label || a.id}`));
+    return this.view(a.id);
+  }
+
+  /** The key's type and body ("ssh-ed25519 AAAA…"), what a line in authorized_keys is found by. */
+  private static keyBody(publicKey: string): string {
+    const [type, body] = publicKey.trim().split(/\s+/);
+    if (!type || !body || !/^[A-Za-z0-9+/=]+$/.test(body) || !/^[a-z0-9@.-]+$/.test(type)) throw new HttpError(502, "the home's key does not look like an ssh public key");
+    return `${type} ${body}`;
+  }
+
+  /** Put the home's key on a machine (from here, with this jin's own access), then hand the machine to the home. */
+  private async hubAdd(homeId: string, id: string, publicKey?: string) {
+    const home = this.record(homeId);
+    const m = this.record(id);
+    const key = publicKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key")).publicKey;
+    const body = Machines.keyBody(key);
+    const tag = `jin-hub@${home.id}`;
+    // Only the key: no agent or X11 forwarding through the machine. Added once, found again by its body.
+    const { code, out } = await this.ssh(m.host, `set -e
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+f=~/.ssh/authorized_keys; touch "$f"; chmod 600 "$f"
+grep -qF '${body}' "$f" || printf '%s\n' 'no-agent-forwarding,no-X11-forwarding ${body} ${tag}' >> "$f"
+echo JIN-HUB-OK`, () => {});
+    if (code !== 0 || !out.includes("JIN-HUB-OK")) throw new HttpError(502, `could not put ${home.label}'s key on ${m.label}: ${out.trim().split("\n").slice(-2).join(" ")}`);
+    await this.call(homeId, "POST", "/api/machines/adopt", { id: m.id, host: m.host, label: m.label, remotePort: m.remotePort, token: m.token, version: m.version, workspace: m.workspace, system: m.system });
+  }
+
+  /** Take a machine out of the home's reach: its line for the home's key, and the home's record (its daemon keeps running). */
+  private async hubDrop(homeId: string, m: MachineRecord, publicKey?: string) {
+    const key = publicKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key").catch(() => null))?.publicKey;
+    if (key) {
+      const body = Machines.keyBody(key);
+      await this.ssh(m.host, `f=~/.ssh/authorized_keys; [ -f "$f" ] || exit 0
+grep -vF '${body}' "$f" > "$f.jin" || true
+cat "$f.jin" > "$f"; rm -f "$f.jin"`, () => {});
+    }
+    await this.call(homeId, "DELETE", `/api/machines/${encodeURIComponent(m.id)}?stop=0`).catch(() => {});
+  }
+
+  /**
+   * Turn the hub setting on or off for this jin's home. On: the home's key goes on every machine
+   * set up from here, the home takes each (and drops machines this jin does not know). Off: the
+   * lines come off the machines, the home forgets them and its key.
+   */
+  async setHub(id: string, on: boolean): Promise<HubView> {
+    const home = this.record(id);
+    if (!home.home) throw new HttpError(400, `${home.label} is not this jin's home`);
+    if (!home.token || this.tunnels.get(id)?.state !== "up") throw new HttpError(409, `${home.label} is not connected`);
+    const errors = new Map<string, string>();
+    if (on) {
+      const { publicKey } = await this.call<{ publicKey: string }>(id, "POST", "/api/hub/key");
+      this.update(id, { hub: true });
+      const mine = this.hubMachines(id);
+      // Records on the home for machines this jin does not set up (copied over when it became the home) go.
+      const theirs = await this.call<{ id: string; attached?: boolean }[]>(id, "GET", "/api/machines").catch(() => []);
+      for (const r of theirs) if (!r.attached && !mine.some((m) => m.id === r.id)) await this.call(id, "DELETE", `/api/machines/${encodeURIComponent(r.id)}?stop=0`).catch(() => {});
+      for (const m of mine) await this.hubAdd(id, m.id, publicKey).catch((err) => errors.set(m.id, err instanceof Error ? err.message : String(err)));
+    } else {
+      const key = (await this.call<{ publicKey: string }>(id, "POST", "/api/hub/key").catch(() => null))?.publicKey;
+      for (const m of this.hubMachines(id)) await this.hubDrop(id, m, key).catch((err) => errors.set(m.id, err instanceof Error ? err.message : String(err)));
+      await this.call(id, "POST", "/api/hub/forget").catch(() => {});
+      this.update(id, { hub: false });
+    }
+    return this.hubView(id, errors);
+  }
+
+  /** The hub setting for this jin's home, and which machines the home reaches. */
+  async hubView(id: string, errors: Map<string, string> = new Map()): Promise<HubView> {
+    const home = this.record(id);
+    const on = Boolean(home.home && home.hub);
+    const theirs = on ? await this.call<{ id: string; connected?: boolean }[]>(id, "GET", "/api/machines").catch(() => null) : null;
+    return {
+      on,
+      home: home.label,
+      machines: this.hubMachines(id).map((m) => {
+        const t = theirs?.find((r) => r.id === m.id);
+        return { id: m.id, label: m.label, reached: Boolean(t?.connected), error: errors.get(m.id) ?? (on && theirs && !t ? `${home.label} does not have it yet` : null) };
+      }),
+    };
   }
 
   // ---------------------------------------------------------------- sign-ins
@@ -1149,7 +1324,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     this.signIns.get(key)?.proc.kill();
     this.setAuth(id, tool, { installed: false, installLog: undefined });
     // A terminal on the far end (-tt) so the tools print their prompts; BROWSER=false: there is none there.
-    const proc = this.spawn(["ssh", ...SSH_OPTS, "-tt", m.host, `${PATH_LINE}; BROWSER=false ${signInCommand(tool)}`], { stdin: "pipe" });
+    const proc = this.spawn(["ssh", ...sshOpts(), "-tt", m.host, `${PATH_LINE}; BROWSER=false ${signInCommand(tool)}`], { stdin: "pipe" });
     this.setAuth(id, tool, { state: "waiting", url: null, code: null, needsCode: false, error: null });
     const s = driveSignIn(proc, tool, (patch) => this.setAuth(id, tool, patch), async (ok) => {
       if (this.signIns.get(key) !== s) return;
@@ -1183,7 +1358,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     if (!spec) throw new HttpError(400, `${tool} takes no token`);
     if (!spec.pattern.test(token.trim())) throw new HttpError(400, `that does not look like a ${describeTool(tool).label} token (${spec.hint})`);
     const m = this.record(id);
-    const proc = this.spawn(["ssh", ...SSH_OPTS, m.host, `${PATH_LINE}; read -r t; ${spec.set} && echo ok`], { stdin: new Blob([`${token.trim()}\n`]) });
+    const proc = this.spawn(["ssh", ...sshOpts(), m.host, `${PATH_LINE}; read -r t; ${spec.set} && echo ok`], { stdin: new Blob([`${token.trim()}\n`]) });
     const out = await new Response(proc.stdout).text();
     if ((await proc.exited) !== 0 || !out.includes("ok")) throw new HttpError(502, `setting the ${describeTool(tool).label} token on the machine failed`);
     await this.checkAuth(id);
@@ -1326,6 +1501,19 @@ export function machineRoutes(router: Router, machines: Machines) {
       return json(machines.attach({ id: a.id ?? "", label: a.label ?? a.id ?? "", port: Number(a.port), token: a.token ?? "", version: a.version }), 201);
     })
     .on("POST", "/api/machines/key", async () => json(await machines.sshKey()))
+    // The hub setting. On the home: its key, forgetting it, and taking a machine another jin set up.
+    .on("POST", "/api/hub/key", () => json(machines.hubKey()))
+    .on("POST", "/api/hub/forget", () => (machines.forgetHubKey(), json({ ok: true })))
+    .on("POST", "/api/machines/adopt", async (req) => {
+      const a = await body<{ id?: string; host?: string; label?: string; remotePort?: number; token?: string; version?: string | null; workspace?: string | null; system?: string | null }>(req);
+      return json(machines.adopt({ id: a.id ?? "", host: a.host ?? "", label: a.label ?? a.id ?? "", remotePort: Number(a.remotePort), token: a.token ?? "", version: a.version, workspace: a.workspace, system: a.system }), 201);
+    })
+    // Here: the hub setting for this jin's home (turned on or off), and which machines it reaches.
+    .on("GET", "/api/machines/:id/hub", async (_req, p) => json(await machines.hubView(p.id!)))
+    .on("PUT", "/api/machines/:id/hub", async (req, p) => {
+      const { on } = await body<{ on?: boolean }>(req);
+      return json(await machines.setHub(p.id!, on === true));
+    })
     // The hub's own key, asked of the hub through its tunnel.
     .on("POST", "/api/machines/:id/hub-key", async (_req, p) => json(await machines.call(p.id!, "POST", "/api/machines/key")))
     .on("POST", "/api/machines/:id/move", async (_req, p) => json(await machines.connectHomeToMachines(p.id!)))

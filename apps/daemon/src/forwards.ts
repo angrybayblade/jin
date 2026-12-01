@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { body, HttpError, json, type Router } from "./http";
-import { defaultSpawn, PATH_LINE, type Proc, SSH_OPTS, type Spawn } from "./machines";
+import { defaultSpawn, PATH_LINE, type Proc, sshOpts, type Spawn } from "./machines";
 
 /**
  * Port forwards: a port on a remote machine, reached on this machine's loopback
@@ -194,7 +194,7 @@ export class Forwards {
   async listening(machine: string): Promise<Listening[]> {
     const line = this.line(machine);
     if (!line) throw new HttpError(409, "jin reaches this machine without ssh of its own");
-    const proc = this.spawn(["ssh", ...SSH_OPTS, line.host, "bash -s"], { stdin: new Blob([LISTENING_SCRIPT]) });
+    const proc = this.spawn(["ssh", ...sshOpts(), line.host, "bash -s"], { stdin: new Blob([LISTENING_SCRIPT]) });
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
     if (code !== 0 && !out.trim()) throw new HttpError(502, "could not ask the machine what listens on it");
     return readListening(out, line.reserved);
@@ -214,7 +214,7 @@ export class Forwards {
     l.state = "connecting";
     // `localhost` on both ends: loopback only (both 127.0.0.1 and ::1, as a browser may try either),
     // and a dev server there listening only on ::1 is reached as well as one on 127.0.0.1.
-    const proc = this.spawn(["ssh", ...SSH_OPTS, "-N", "-o", "ExitOnForwardFailure=yes", "-L", `localhost:${f.localPort}:localhost:${f.remotePort}`, line.host]);
+    const proc = this.spawn(["ssh", ...sshOpts(), "-N", "-o", "ExitOnForwardFailure=yes", "-L", `localhost:${f.localPort}:localhost:${f.remotePort}`, line.host]);
     l.proc = proc;
     const err = new Response(proc.stderr).text().catch(() => "");
     // Still running after a moment: the local end is bound and the line is up.
