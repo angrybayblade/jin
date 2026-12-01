@@ -187,6 +187,20 @@ test(
   60_000,
 );
 
+test("S03 behind a signing-in proxy (JIN_WEB_EMAILS), only the listed exe.dev accounts get in, whatever host a request names", async () => {
+  // The gate reads its settings when it loads: run it in a process of its own, with them set.
+  const probe = `
+    import { NextRequest } from "next/server";
+    import { proxy } from "./src/proxy";
+    const at = (host, email) => proxy(new NextRequest("http://x/desk", { headers: { host, ...(email ? { "x-exedev-email": email } : {}) } })).status;
+    console.log(JSON.stringify([at("jinoa.exe.xyz", "You@Example.com"), at("jinoa.exe.xyz"), at("jinoa.exe.xyz", "other@example.com"), at("127.0.0.1"), at("evil.example", "you@example.com")]));
+  `;
+  const run = Bun.spawnSync(["bun", "-e", probe], { cwd: WEB, env: { ...process.env, JIN_WEB_HOSTS: "jinoa.exe.xyz", JIN_WEB_EMAILS: "you@example.com" }, stdout: "pipe", stderr: "pipe" });
+  if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+  // Signed in as you: through. No sign-in, another account, even loopback: refused. Another host: refused first.
+  expect(JSON.parse(run.stdout.toString().trim().split("\n").at(-1)!)).toEqual([200, 403, 403, 403, 421]);
+});
+
 test(
   "S01 smoke in WebKit (the desktop window's engine): the pages load, the main flows work, nothing is wider than the window",
   async () => {
