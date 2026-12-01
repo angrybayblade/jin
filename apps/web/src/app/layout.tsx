@@ -10,6 +10,9 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "jin",
   description: "Catch up, decide what matters, and run agents on it.",
+  // Added to a phone's home screen: its icon, and on iOS full screen without Safari's bars.
+  icons: { apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "jin", statusBarStyle: "black-translucent" },
 };
 
 /** viewport-fit=cover: the page runs under the notch and home bar, and pads itself with env(safe-area-inset-*). */
@@ -17,6 +20,11 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  // The phone's status bar and task switcher take jin's background.
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#141316" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+  ],
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
