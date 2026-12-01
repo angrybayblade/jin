@@ -12,6 +12,8 @@ let env: TestEnv;
 let d: Daemon;
 let hubHome: string;
 let workerHome: string;
+let labHome: string;
+let exeHome: string;
 
 beforeAll(async () => {
   env = setupEnv();
@@ -20,17 +22,26 @@ beforeAll(async () => {
   // A second stand-in machine, for the hub setting (the home reaching it with its own key).
   workerHome = join(env.home, "..", "worker-home");
   mkdirSync(workerHome, { recursive: true });
+  // An exe.dev VM (its SSH front door takes only keys registered with exe.dev), and that front
+  // door's key command, which records what it is asked.
+  labHome = join(env.home, "..", "lab-home");
+  exeHome = join(env.home, "..", "exe-home");
+  mkdirSync(labHome, { recursive: true });
+  mkdirSync(join(exeHome, ".stand-in-bin"), { recursive: true });
+  writeFileSync(join(exeHome, ".stand-in-bin", "ssh-key"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${join(exeHome, "calls.log")}"\n`);
+  chmodSync(join(exeHome, ".stand-in-bin", "ssh-key"), 0o755);
   // The hub runs this working tree, as a development jin's machines do (the routes under test included).
   appendFileSync(join(env.home, "config.yaml"), "machines:\n  source: worktree\n");
   writeFileSync(join(env.home, "composio.json"), JSON.stringify({ userId: "u-test", events: {} }));
   writeFileSync(join(env.bin, "ssh"), FAKE_SSH);
   chmodSync(join(env.bin, "ssh"), 0o755);
-  d = await startDaemon(env, { FAKE_SSH_HOME: hubHome, FAKE_SSH_HOMES: `worker.example=${workerHome}`, REAL_BUN_CACHE: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache") });
+  d = await startDaemon(env, { FAKE_SSH_HOME: hubHome, FAKE_SSH_HOMES: `worker.example=${workerHome},lab.exe.xyz=${labHome},exe.dev=${exeHome}`, REAL_BUN_CACHE: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache") });
 });
 afterAll(async () => {
   await d.stop();
   Bun.spawnSync(["pkill", "-f", join(hubHome, ".jin/app/apps/daemon/src/main.ts")]);
   Bun.spawnSync(["pkill", "-f", join(workerHome, ".jin/app/apps/daemon/src/main.ts")]);
+  Bun.spawnSync(["pkill", "-f", join(labHome, ".jin/app/apps/daemon/src/main.ts")]);
   env.cleanup();
 });
 
@@ -112,45 +123,84 @@ test("A22 a machine becomes jin's home: what the home holds moves there, this ji
   expect(readFileSync(join(hubHome, ".ssh/id_ed25519.pub"), "utf8").trim()).toBe(key.publicKey);
 
   // The hub setting: the home reaches this jin's machines itself, with its own key.
-  const probe2 = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const workerPort = probe2.port;
-  probe2.stop(true);
-  const setUp = async () => {
-    await d.json("/api/machines", { method: "POST", json: { host: "worker.example", remotePort: workerPort } });
+  const freePort = () => {
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const port = probe.port as number;
+    probe.stop(true);
+    return port;
+  };
+  const workerPort = freePort();
+  const labPort = freePort();
+  const setUp = async (id: string, host: string, port: number) => {
+    await d.json("/api/machines", { method: "POST", json: { host, remotePort: port } });
     const w = await until(async () => {
-      const v = await d.json("/api/machines/worker");
+      const v = await d.json(`/api/machines/${id}`);
       return v.busy ? null : v;
-    }, 180_000, "onboarding the worker");
+    }, 180_000, `onboarding ${id}`);
     expect(w.steps.filter((s: { state: string }) => s.state !== "done")).toEqual([]);
   };
-  await setUp();
-  const keys = () => (existsSync(join(workerHome, ".ssh/authorized_keys")) ? readFileSync(join(workerHome, ".ssh/authorized_keys"), "utf8") : "");
+  await setUp("worker", "worker.example", workerPort);
+  await setUp("lab", "lab.exe.xyz", labPort);
+  const keysOf = (home: string) => (existsSync(join(home, ".ssh/authorized_keys")) ? readFileSync(join(home, ".ssh/authorized_keys"), "utf8") : "");
+  const keys = () => keysOf(workerHome);
+  const exeCalls = () => (existsSync(join(exeHome, "calls.log")) ? readFileSync(join(exeHome, "calls.log"), "utf8").trim().split("\n") : []);
   const hubMachines = async () => ((await hub("/api/machines")) as { id: string; connected: boolean; attached?: boolean }[]).filter((m) => !m.attached);
-  expect(await d.json("/api/machines/hub/hub")).toMatchObject({ on: false, machines: [{ id: "worker", reached: false }] });
-  // On: the hub's own key (not its ssh key) goes on the worker, limited and labelled, and the hub takes it, without setting it up again.
+  expect(await d.json("/api/machines/hub/hub")).toMatchObject({ on: false, machines: [{ id: "worker", reached: false }, { id: "lab", reached: false }] });
+  // On: the hub's own key (not its ssh key) goes on each machine the way its host lets it in, and the hub takes each without setting it up again:
+  // the ordinary one gets a limited, labelled line in authorized_keys; the exe.dev VM gets the key registered with exe.dev, scoped to it.
   const workerDaemon = () => readFileSync(join(workerHome, ".jin", "daemon.json"), "utf8");
   const before = workerDaemon();
   const on = await d.json("/api/machines/hub/hub", { method: "PUT", json: { on: true } });
-  expect(on).toMatchObject({ on: true, machines: [{ id: "worker", error: null }] });
-  const hubKey = readFileSync(join(hubHome, ".jin", "hub_key.pub"), "utf8").trim().split(/\s+/).slice(0, 2).join(" ");
+  expect(on).toMatchObject({ on: true, machines: [{ id: "worker", error: null, via: "authorized key" }, { id: "lab", error: null, via: "exe.dev key" }] });
+  const fullKey = readFileSync(join(hubHome, ".jin", "hub_key.pub"), "utf8").trim();
+  const hubKey = fullKey.split(/\s+/).slice(0, 2).join(" ");
   expect(keys()).toContain(`no-agent-forwarding,no-X11-forwarding ${hubKey} jin-hub@hub`);
+  expect(keysOf(labHome)).not.toContain(hubKey);
+  expect(exeCalls().at(-1)).toBe(`add --vm=lab ${fullKey}`);
   expect(workerDaemon()).toBe(before);
-  await until(async () => (await hubMachines()).find((m) => m.id === "worker" && m.connected), 30_000, "the hub reaching the worker");
-  expect((await d.json("/api/machines/hub/hub")).machines).toEqual([{ id: "worker", label: "worker", reached: true, error: null }]);
-  // Removing the worker here takes it from the hub too: its key line, the hub's record (its daemon keeps running).
+  await until(async () => (await hubMachines()).filter((m) => m.connected).length === 2, 30_000, "the hub reaching both machines");
+  expect((await d.json("/api/machines/hub/hub")).machines.map((m: { id: string; reached: boolean }) => [m.id, m.reached])).toEqual([["worker", true], ["lab", true]]);
+  // Removing a machine here takes it from the hub too (its daemon keeps running): the worker's line; the exe.dev key re-scoped without lab.
   await d.api("/api/machines/worker?stop=0", { method: "DELETE" });
   expect(keys()).not.toContain(hubKey);
+  await d.api("/api/machines/lab?stop=0", { method: "DELETE" });
+  expect(exeCalls().at(-1)).toBe(`remove ${fullKey}`);
   expect((await hubMachines()).map((m) => m.id)).toEqual([]);
   // A machine set up while it is on gets the key and goes to the hub at once.
-  await setUp();
-  await until(async () => keys().includes(hubKey) && (await hubMachines()).some((m) => m.id === "worker"), 30_000, "the new machine handed to the hub");
-  // Off: every line comes off, the hub forgets the machine and its key.
-  const off = await d.json("/api/machines/hub/hub", { method: "PUT", json: { on: false } });
-  expect(off.on).toBe(false);
+  await setUp("worker", "worker.example", workerPort);
+  await setUp("lab", "lab.exe.xyz", labPort);
+  await until(async () => keys().includes(hubKey) && exeCalls().at(-1) === `add --vm=lab ${fullKey}` && (await hubMachines()).length === 2, 30_000, "new machines handed to the hub");
+
+  // The kill switch, for a machine you think is compromised. Isolating the worker: its line comes
+  // off, the hub drops it, its tunnel closes and nothing is asked of it (setup refused) until cleared.
+  const isolated = await d.json("/api/machines/worker/isolate", { method: "POST" });
+  expect(isolated.isolated).toBeTruthy();
+  expect(isolated.revoke.length).toBeGreaterThan(0);
   expect(keys()).not.toContain(hubKey);
-  expect((await hubMachines()).map((m) => m.id)).toEqual([]);
-  expect(existsSync(join(hubHome, ".jin", "hub_key"))).toBe(false);
+  expect((await hubMachines()).map((m) => m.id)).toEqual(["lab"]);
+  expect((await d.api("/api/machines/worker/setup", { method: "POST" })).status).toBe(409);
+  expect((await d.json("/api/machines/hub/hub")).machines.map((m: { id: string }) => m.id)).toEqual(["lab"]);
+  // Cleared (once checked or rebuilt): connected again, and the hub has it back.
+  const cleared = await d.json("/api/machines/worker/clear-isolation", { method: "POST" });
+  expect(cleared.isolated).toBeNull();
+  await until(async () => keys().includes(hubKey) && (await hubMachines()).some((m) => m.id === "worker"), 30_000, "the worker handed back to the hub");
+
+  // Isolating the home: the hub is off and its key off every machine (with the key kept here, so it
+  // works with the home cut off), and this jin's line to it closes and stays closed.
+  const cutOff = await d.json("/api/machines/hub/isolate", { method: "POST" });
+  expect(cutOff).toMatchObject({ hub: false, connected: false });
+  expect(cutOff.isolated).toBeTruthy();
+  expect(keys()).not.toContain(hubKey);
+  expect(exeCalls().at(-1)).toBe(`remove ${fullKey}`);
+  // Nothing is asked of it any more (a call through to it is refused here), and the setting reads off.
+  expect((await d.api("/api/machines/hub/hub-key", { method: "POST" })).status).toBe(409);
+  expect((await d.json("/api/machines/hub/hub")).on).toBe(false);
+  // Cleared: this jin reaches it again (the hub setting stays off until you turn it on).
+  await d.json("/api/machines/hub/clear-isolation", { method: "POST" });
+  await until(async () => (await d.json("/api/machines/hub")).connected, 30_000, "the home connected again");
+  expect((await d.json("/api/machines/hub/hub")).on).toBe(false);
   await d.api("/api/machines/worker", { method: "DELETE" });
+  await d.api("/api/machines/lab", { method: "DELETE" });
 
   // Stopping: the home comes back here, with the chat started on the hub, and the hub gives it up.
   await d.json("/api/machines/hub/home", { method: "POST", json: { home: false } });

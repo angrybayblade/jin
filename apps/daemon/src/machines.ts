@@ -45,7 +45,40 @@ export interface MachineRecord {
    * over SSH itself, with its own key (hub_key), so they stay in reach while this machine sleeps.
    */
   hub?: boolean;
+  /** With the hub setting on: the home's public key, so it can be taken off every machine even when the home cannot be reached. */
+  hubKey?: string | null;
+  /**
+   * Isolated (the kill switch, for a machine you think is compromised): when, or null. Its tunnel
+   * stays closed, nothing is asked of it, and it is not set up, attached or handed to the home
+   * again until the isolation is cleared.
+   */
+  isolated?: string | null;
 }
+
+/** An exe.dev VM's name, from the host jin reaches it at (name.exe.xyz, user@name.exe.xyz, vm+name@vm.exe.xyz); null for any other host. */
+export function exeVm(host: string): string | null {
+  const plus = /^vm\+([a-z0-9-]+)@vm\.exe\.xyz$/i.exec(host);
+  if (plus) return plus[1]!.toLowerCase();
+  const named = /^(?:[a-z0-9_.-]+@)?([a-z0-9-]+)\.exe\.xyz$/i.exec(host);
+  return named && named[1]!.toLowerCase() !== "vm" ? named[1]!.toLowerCase() : null;
+}
+
+/** One sign-in a machine held, and where it is revoked (an isolated machine's are assumed copied). */
+export interface Revoke {
+  tool: string;
+  label: string;
+  account: string | null;
+  how: string;
+}
+
+const REVOKE: Record<string, string> = {
+  gh: "GitHub → Settings → Applications → Authorized OAuth Apps: revoke GitHub CLI (and any personal access token used there)",
+  claude: "claude.ai → Settings: sign out of other sessions; or rotate the API key it used at console.anthropic.com",
+  codex: "chatgpt.com → Settings → Security: log out of all devices",
+  opencode: "chatgpt.com → Settings → Security: log out of all devices",
+  doppler: "Doppler dashboard → Access: revoke the service or CLI token the machine used",
+  composio: "Composio dashboard: revoke the API key, and disconnect Slack, Linear, Notion and Gmail if the home is the one isolated",
+};
 
 /** One machine as the hub setting sees it: whether the home reaches it, or why not. */
 export interface HubMachine {
@@ -53,6 +86,8 @@ export interface HubMachine {
   label: string;
   reached: boolean;
   error: string | null;
+  /** How the home is let in: a key registered with exe.dev for this VM, or a line in its authorized_keys. */
+  via: "exe.dev key" | "authorized key";
 }
 export interface HubView {
   on: boolean;
@@ -97,7 +132,7 @@ export interface AuthState {
   installed?: boolean;
 }
 
-export interface MachineView extends Omit<MachineRecord, "token"> {
+export interface MachineView extends Omit<MachineRecord, "token" | "hubKey"> {
   connected: boolean;
   tunnel: "up" | "connecting" | "down" | "off";
   busy: boolean;
@@ -114,6 +149,8 @@ export interface MachineView extends Omit<MachineRecord, "token"> {
   forwards: ForwardView[];
   /** What moved over when it last became the home. */
   lastMove: { at: string; from: string; moved: Moved } | null;
+  /** Isolated: the sign-ins it held, each with where to revoke it (whoever has the machine may have copied them). */
+  revoke: Revoke[];
 }
 
 const STEPS: { id: StepId; label: string }[] = [
@@ -584,11 +621,13 @@ export class Machines {
   }
 
   view(id: string): MachineView {
-    const { token, ...m } = this.record(id);
+    const { token, hubKey: _hubKey, ...m } = this.record(id);
     const tunnel = this.tunnels.get(id);
     const steps = this.steps.get(id) ?? STEPS.map((s) => ({ ...s, state: token ? "done" : "pending", log: [], error: null }) as Step);
     return {
       ...m,
+      isolated: m.isolated ?? null,
+      revoke: m.isolated ? this.revokeList(id) : [],
       connected: Boolean(token) && tunnel?.state === "up",
       tunnel: tunnel ? tunnel.state : "off",
       busy: this.busy.has(id),
@@ -641,6 +680,7 @@ export class Machines {
   /** Run (or rerun: it also updates jin there) every onboarding step, in order. */
   async setup(id: string): Promise<void> {
     if (this.busy.has(id)) throw new HttpError(409, "this machine is already being set up");
+    if (this.record(id).isolated) throw new HttpError(409, `${this.record(id).label} is isolated: clear its isolation first (only once you have checked or rebuilt it)`);
     if (this.record(id).attached) throw new HttpError(400, "this machine connects to this jin by itself; set it up from that machine");
     this.busy.add(id);
     const steps: Step[] = STEPS.map((s) => ({ ...s, state: "pending", log: [], error: null }));
@@ -749,7 +789,7 @@ export class Machines {
   /** Keep an SSH tunnel to the machine's daemon, reopening it when it drops. */
   async openTunnel(id: string) {
     const m = this.record(id);
-    if (!m.token) return;
+    if (!m.token || m.isolated) return;
     if (m.attached) {
       // It forwarded its daemon to our loopback itself; we only watch that it answers.
       this.tunnels.set(id, this.tunnels.get(id) ?? { attached: true, proc: null, state: "connecting", stopped: false, backoff: 1000, timer: null });
@@ -991,6 +1031,7 @@ export class Machines {
     if (!(Number.isInteger(a.port) && a.port > 1024 && a.port < 65536)) throw new HttpError(400, "port must be above 1024");
     if (!a.token) throw new HttpError(400, "token is required");
     const existing = existsSync(this.file(a.id)) ? this.record(a.id) : null;
+    if (existing?.isolated) throw new HttpError(403, `${a.id} is isolated here`);
     if (existing && !existing.attached) throw new HttpError(409, `${a.id} is already a machine this jin reaches over ssh`);
     // The same machine attached before under another name (its hostname changed): same line back, so drop the old record.
     for (const other of this.records()) if (other.id !== a.id && other.attached && other.remotePort === a.port) void this.remove(other.id, { stop: false });
@@ -1080,6 +1121,7 @@ export class Machines {
   /** Call a connected machine's daemon through its tunnel (jin's chat acts on other machines this way). */
   async call<T>(id: string, method: string, path: string, payload?: unknown, timeoutMs = 30_000): Promise<T> {
     const m = this.record(id);
+    if (m.isolated) throw new HttpError(409, `${m.label} is isolated`);
     if (!m.token || !m.localPort || this.tunnels.get(id)?.state !== "up") throw new HttpError(409, `${m.label} is not connected`);
     const res = await fetch(`http://127.0.0.1:${m.localPort}${path}`, {
       method,
@@ -1096,7 +1138,7 @@ export class Machines {
   resume() {
     // A reverse line belongs only to the home (a switch that did not finish leaves none).
     for (const m of this.records()) if (!m.home && m.reversePort) this.update(m.id, { reversePort: null });
-    for (const m of this.records()) if (m.token) void this.openTunnel(m.id).catch(problems.catch(`tunnel to ${m.label}`));
+    for (const m of this.records()) if (m.token && !m.isolated) void this.openTunnel(m.id).catch(problems.catch(`tunnel to ${m.label}`));
   }
 
   stopAll() {
@@ -1135,12 +1177,12 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
 
   /** This jin's home, while the hub setting is on. */
   private hubHome(): MachineRecord | null {
-    return this.records().find((r) => r.home && r.hub && r.token) ?? null;
+    return this.records().find((r) => r.home && r.hub && r.token && !r.isolated) ?? null;
   }
 
   /** The machines the home should reach: every one set up from here, but the home and attached ones. */
   private hubMachines(homeId: string): MachineRecord[] {
-    return this.records().filter((r) => r.id !== homeId && !r.attached && r.token);
+    return this.records().filter((r) => r.id !== homeId && !r.attached && r.token && !r.isolated);
   }
 
   /** On the home: its key for reaching your machines, made once (ed25519, labelled jin-hub@<home>); the private half never leaves. */
@@ -1171,6 +1213,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     if (!(Number.isInteger(a.remotePort) && a.remotePort > 1024 && a.remotePort < 65536)) throw new HttpError(400, "remotePort must be a port above 1024");
     if (!a.token) throw new HttpError(400, "token is required");
     const existing = existsSync(this.file(a.id)) ? this.record(a.id) : null;
+    if (existing?.isolated) throw new HttpError(403, `${a.id} is isolated here`);
     if (existing?.attached) throw new HttpError(409, `${a.id} connects to this jin by itself`);
     this.closeTunnel(a.id);
     // Whatever this jin tried before on its own (a setup that failed) no longer says anything about it.
@@ -1198,11 +1241,64 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     return `${type} ${body}`;
   }
 
+  /** A key fit to hand to exe.dev's command line: type, body and a plain label, nothing else. */
+  private static exeKey(publicKey: string): string {
+    const [type, body, label = "jin-hub"] = publicKey.trim().split(/\s+/);
+    Machines.keyBody(`${type} ${body}`);
+    if (!/^[A-Za-z0-9@._-]+$/.test(label)) throw new HttpError(502, "the home's key has a label exe.dev would not take");
+    return `${type} ${body} ${label}`;
+  }
+
+  /**
+   * exe.dev lets a VM in only by keys registered on your exe.dev account (its SSH front door does
+   * not read the VM's authorized_keys), so there the home's key is registered with exe.dev, scoped
+   * to exactly the VMs it should reach. exe.dev does not list a key's VMs: the key is removed and
+   * added again with the whole set whenever it changes (none: removed). From here, with this
+   * jin's own exe.dev access; only these two commands, with values checked above.
+   */
+  private async exeScope(publicKey: string, vms: string[]) {
+    const key = Machines.exeKey(publicKey);
+    const run = async (args: string[]) => {
+      const proc = this.spawn(["ssh", ...sshOpts(), "exe.dev", ...args]);
+      let out = "";
+      await Promise.all([lines(proc.stdout, (l) => (out += `${l}\n`)), lines(proc.stderr, (l) => (out += `${l}\n`))]);
+      return { code: await proc.exited, out: out.trim() };
+    };
+    await run(["ssh-key", "remove", `'${key}'`]);
+    const named = [...new Set(vms)].filter((v) => /^[a-z0-9-]+$/.test(v));
+    if (!named.length) return;
+    const added = await run(["ssh-key", "add", ...named.map((v) => `--vm=${v}`), `'${key}'`]);
+    if (added.code !== 0) throw new HttpError(502, `exe.dev would not register the home's key: ${added.out.split("\n").slice(-2).join(" ")}`);
+  }
+
+  /** The exe.dev VMs the home should reach now (this jin's machines on exe.dev, but the home). */
+  private hubExeVms(homeId: string, without?: string): string[] {
+    return this.hubMachines(homeId)
+      .filter((m) => m.id !== without)
+      .map((m) => exeVm(m.host))
+      .filter((v): v is string => Boolean(v));
+  }
+
+  /** Take the home's key out of a machine's authorized_keys (from here, with this jin's own access). */
+  private async unauthorize(m: MachineRecord, publicKey: string) {
+    const body = Machines.keyBody(publicKey);
+    await this.ssh(m.host, `f=~/.ssh/authorized_keys; [ -f "$f" ] || exit 0
+grep -vF '${body}' "$f" > "$f.jin" || true
+cat "$f.jin" > "$f"; rm -f "$f.jin"`, () => {});
+  }
+
   /** Put the home's key on a machine (from here, with this jin's own access), then hand the machine to the home. */
-  private async hubAdd(homeId: string, id: string, publicKey?: string) {
+  private async hubAdd(homeId: string, id: string, publicKey?: string, scoped = false) {
     const home = this.record(homeId);
     const m = this.record(id);
-    const key = publicKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key")).publicKey;
+    const key = publicKey ?? home.hubKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key")).publicKey;
+    if (exeVm(m.host)) {
+      // exe.dev: registered with exe.dev for its VMs (once for all of them when turning it on); a line in authorized_keys does nothing there.
+      if (!scoped) await this.exeScope(key, this.hubExeVms(homeId));
+      await this.unauthorize(m, key).catch(() => {});
+      await this.call(homeId, "POST", "/api/machines/adopt", { id: m.id, host: m.host, label: m.label, remotePort: m.remotePort, token: m.token, version: m.version, workspace: m.workspace, system: m.system });
+      return;
+    }
     const body = Machines.keyBody(key);
     const tag = `jin-hub@${home.id}`;
     // Only the key: no agent or X11 forwarding through the machine. Added once, found again by its body.
@@ -1215,14 +1311,12 @@ echo JIN-HUB-OK`, () => {});
     await this.call(homeId, "POST", "/api/machines/adopt", { id: m.id, host: m.host, label: m.label, remotePort: m.remotePort, token: m.token, version: m.version, workspace: m.workspace, system: m.system });
   }
 
-  /** Take a machine out of the home's reach: its line for the home's key, and the home's record (its daemon keeps running). */
+  /** Take a machine out of the home's reach: its exe.dev registration or its key line, and the home's record (its daemon keeps running). */
   private async hubDrop(homeId: string, m: MachineRecord, publicKey?: string) {
-    const key = publicKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key").catch(() => null))?.publicKey;
+    const key = publicKey ?? this.record(homeId).hubKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key").catch(() => null))?.publicKey;
     if (key) {
-      const body = Machines.keyBody(key);
-      await this.ssh(m.host, `f=~/.ssh/authorized_keys; [ -f "$f" ] || exit 0
-grep -vF '${body}' "$f" > "$f.jin" || true
-cat "$f.jin" > "$f"; rm -f "$f.jin"`, () => {});
+      if (exeVm(m.host)) await this.exeScope(key, this.hubExeVms(homeId, m.id));
+      else await this.unauthorize(m, key);
     }
     await this.call(homeId, "DELETE", `/api/machines/${encodeURIComponent(m.id)}?stop=0`).catch(() => {});
   }
@@ -1239,17 +1333,19 @@ cat "$f.jin" > "$f"; rm -f "$f.jin"`, () => {});
     const errors = new Map<string, string>();
     if (on) {
       const { publicKey } = await this.call<{ publicKey: string }>(id, "POST", "/api/hub/key");
-      this.update(id, { hub: true });
+      this.update(id, { hub: true, hubKey: publicKey });
       const mine = this.hubMachines(id);
+      // exe.dev VMs: one registration for all of them.
+      const exe = this.hubExeVms(id);
+      if (exe.length) await this.exeScope(publicKey, exe).catch((err) => mine.filter((m) => exeVm(m.host)).forEach((m) => errors.set(m.id, err instanceof Error ? err.message : String(err))));
       // Records on the home for machines this jin does not set up (copied over when it became the home) go.
       const theirs = await this.call<{ id: string; attached?: boolean }[]>(id, "GET", "/api/machines").catch(() => []);
       for (const r of theirs) if (!r.attached && !mine.some((m) => m.id === r.id)) await this.call(id, "DELETE", `/api/machines/${encodeURIComponent(r.id)}?stop=0`).catch(() => {});
-      for (const m of mine) await this.hubAdd(id, m.id, publicKey).catch((err) => errors.set(m.id, err instanceof Error ? err.message : String(err)));
+      for (const m of mine) if (!errors.has(m.id)) await this.hubAdd(id, m.id, publicKey, true).catch((err) => errors.set(m.id, err instanceof Error ? err.message : String(err)));
     } else {
-      const key = (await this.call<{ publicKey: string }>(id, "POST", "/api/hub/key").catch(() => null))?.publicKey;
-      for (const m of this.hubMachines(id)) await this.hubDrop(id, m, key).catch((err) => errors.set(m.id, err instanceof Error ? err.message : String(err)));
+      await this.hubRevokeAll(id, errors);
       await this.call(id, "POST", "/api/hub/forget").catch(() => {});
-      this.update(id, { hub: false });
+      this.update(id, { hub: false, hubKey: null });
     }
     return this.hubView(id, errors);
   }
@@ -1264,9 +1360,83 @@ cat "$f.jin" > "$f"; rm -f "$f.jin"`, () => {});
       home: home.label,
       machines: this.hubMachines(id).map((m) => {
         const t = theirs?.find((r) => r.id === m.id);
-        return { id: m.id, label: m.label, reached: Boolean(t?.connected), error: errors.get(m.id) ?? (on && theirs && !t ? `${home.label} does not have it yet` : null) };
+        return { id: m.id, label: m.label, reached: Boolean(t?.connected), error: errors.get(m.id) ?? (on && theirs && !t ? `${home.label} does not have it yet` : null), via: exeVm(m.host) ? "exe.dev key" : "authorized key" };
       }),
     };
+  }
+
+  /** The home's key off every machine (its exe.dev registration, every key line) and the home's records of them; with the stored key, so it works with the home unreachable. */
+  private async hubRevokeAll(homeId: string, errors: Map<string, string> = new Map()) {
+    const home = this.record(homeId);
+    const key = home.hubKey ?? (await this.call<{ publicKey: string }>(homeId, "POST", "/api/hub/key").catch(() => null))?.publicKey ?? null;
+    if (!key) return;
+    const mine = this.records().filter((r) => r.id !== homeId && !r.attached && r.token);
+    if (mine.some((m) => exeVm(m.host))) await this.exeScope(key, []).catch((err) => mine.filter((m) => exeVm(m.host)).forEach((m) => errors.set(m.id, err instanceof Error ? err.message : String(err))));
+    for (const m of mine) {
+      // Lines left by an older jin on exe.dev VMs go too.
+      await this.unauthorize(m, key).catch((err) => exeVm(m.host) || errors.set(m.id, err instanceof Error ? err.message : String(err)));
+      await this.call(homeId, "DELETE", `/api/machines/${encodeURIComponent(m.id)}?stop=0`).catch(() => {});
+    }
+  }
+
+  // ---------------------------------------------------------------- isolation (the kill switch)
+
+  /** The sign-ins a machine held when last checked, each with where to revoke it. */
+  private revokeList(id: string): Revoke[] {
+    const m = this.record(id);
+    const held = authTools()
+      .map((t) => this.authOf(id, t))
+      .filter((a) => a.state === "signed-in")
+      .map((a) => ({ tool: a.tool, label: describeTool(a.tool).label, account: a.account, how: REVOKE[a.tool] ?? `${describeTool(a.tool).label}: sign it out where its tokens are managed` }));
+    // The home holds the Composio connections (the desk's Slack, Linear, Notion and Gmail).
+    if (m.home && !held.some((h) => h.tool === "composio")) held.push({ tool: "composio", label: "Composio", account: null, how: REVOKE.composio! });
+    // What jin could not see: anything else signed in there by hand.
+    if (!held.length) held.push({ tool: "other", label: "Other sign-ins", account: null, how: "Whatever was signed in there (gh, Claude Code, Codex, Doppler, cloud CLIs): revoke each where its tokens are managed" });
+    return held;
+  }
+
+  /**
+   * Isolate a machine you think is compromised. Its tunnel closes and stays closed (no calls, no
+   * setup, no attaching, no handing to the home) until the isolation is cleared. A machine this
+   * jin set up: the home's access to it is revoked and jin's daemon there stopped (best effort).
+   * The home: the hub is turned off (its key off every machine, with the key kept here, so it
+   * works with the home unreachable) and the line back is closed, so it has no path to this jin.
+   * A machine attached here: its token is forgotten. Its sign-ins are listed to revoke where
+   * they are managed: whoever has the machine may have copied them.
+   */
+  async isolate(id: string): Promise<MachineView> {
+    const m = this.record(id);
+    if (m.isolated) return this.view(id);
+    const hub = this.hubHome();
+    const notes: string[] = [];
+    if (m.home && m.hub) await this.hubRevokeAll(id).catch((err) => notes.push(String(err)));
+    else if (hub && hub.id !== id && !m.attached) await this.hubDrop(hub.id, m).catch((err) => notes.push(String(err)));
+    // jin's daemon there stops (it may not be jin's any more: best effort, and isolation does not wait on it).
+    if (m.token && !m.attached && !m.home) {
+      void this.ssh(m.host, `${PATH_LINE}
+if systemctl --user show-environment >/dev/null 2>&1; then systemctl --user disable --now ${this.config.machines.service} >/dev/null 2>&1 || true; fi
+pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev/null || true`, () => {}).catch(() => {});
+    }
+    this.closeTunnel(id);
+    this.update(id, { isolated: new Date().toISOString(), ...(m.home ? { hub: false, reversePort: null } : {}), ...(m.attached ? { token: null } : {}) });
+    if (notes.length) problems.add(`isolating ${m.label}`, new Error(notes.join("; ")));
+    return this.view(id);
+  }
+
+  /** Clear a machine's isolation (once it is checked or rebuilt): set it up again from here; an attached one connects again by itself. */
+  clearIsolation(id: string): MachineView | null {
+    const m = this.record(id);
+    // An attached machine whose token was forgotten: its record goes, and it attaches again by itself.
+    if (m.attached && !m.token) {
+      rmSync(this.file(id), { force: true });
+      return null;
+    }
+    this.update(id, { isolated: null });
+    if (m.token) void this.openTunnel(id).catch(problems.catch(`tunnel to ${m.label}`));
+    // The hub setting on: the home gets its access back.
+    const hub = this.hubHome();
+    if (hub && hub.id !== id && m.token && !m.attached) void this.hubAdd(hub.id, id).catch(problems.catch(`giving ${hub.label} ${m.label} again`));
+    return this.view(id);
   }
 
   // ---------------------------------------------------------------- sign-ins
@@ -1467,7 +1637,8 @@ export function machineRoutes(router: Router, machines: Machines) {
       return json({ removed: true });
     })
     .on("POST", "/api/machines/:id/setup", (_req, p) => {
-      machines.record(p.id!);
+      const m = machines.record(p.id!);
+      if (m.isolated) throw new HttpError(409, `${m.label} is isolated: clear its isolation first (only once you have checked or rebuilt it)`);
       // Its steps say what failed, on the machine's page; the log keeps it too.
       void machines.setup(p.id!).catch(problems.catch(`setting up ${p.id}`));
       return json(machines.view(p.id!), 202);
@@ -1510,6 +1681,9 @@ export function machineRoutes(router: Router, machines: Machines) {
       const a = await body<{ id?: string; host?: string; label?: string; remotePort?: number; token?: string; version?: string | null; workspace?: string | null; system?: string | null }>(req);
       return json(machines.adopt({ id: a.id ?? "", host: a.host ?? "", label: a.label ?? a.id ?? "", remotePort: Number(a.remotePort), token: a.token ?? "", version: a.version, workspace: a.workspace, system: a.system }), 201);
     })
+    // The kill switch: isolate a machine you think is compromised, and clear it once it is checked or rebuilt.
+    .on("POST", "/api/machines/:id/isolate", async (_req, p) => json(await machines.isolate(p.id!)))
+    .on("POST", "/api/machines/:id/clear-isolation", (_req, p) => json(machines.clearIsolation(p.id!)))
     // Here: the hub setting for this jin's home (turned on or off), and which machines it reaches.
     .on("GET", "/api/machines/:id/hub", async (_req, p) => json(await machines.hubView(p.id!)))
     .on("PUT", "/api/machines/:id/hub", async (req, p) => {
