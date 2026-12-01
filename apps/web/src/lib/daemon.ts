@@ -274,7 +274,7 @@ export type AgentId = "claude" | "codex" | "pi" | "opencode";
 export interface HubView {
   on: boolean;
   home: string;
-  machines: { id: string; label: string; reached: boolean; error: string | null }[];
+  machines: { id: string; label: string; reached: boolean; error: string | null; via?: "exe.dev key" | "authorized key" }[];
 }
 
 export interface MachineAgents {
@@ -579,6 +579,10 @@ export interface Machine {
   forwards?: PortForward[];
   /** What moved over when it last became the home. */
   lastMove?: { at: string; from: string; moved: HomeMoved } | null;
+  /** Isolated (the kill switch): when, or null. */
+  isolated?: string | null;
+  /** Isolated: the sign-ins it held, and where each is revoked. */
+  revoke?: { tool: string; label: string; account: string | null; how: string }[];
 }
 
 /** What moving jin's home brought over. */

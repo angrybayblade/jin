@@ -1,7 +1,7 @@
 "use client";
 import { AgentPanel, AgentSelector, SidePanel, useMachineAgents } from "@/components/MachineAgents";
 import { Empty } from "@/components/States";
-import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Plus, RefreshCw, Server, Trash2, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Plus, RefreshCw, Server, ShieldAlert, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -11,6 +11,8 @@ import {
   checkMachineAuth,
   getHub,
   setHub,
+  isolateMachine,
+  clearMachineIsolation,
   setMachineHome,
   detectMachineWorkspaces,
   getMachine,
@@ -39,6 +41,7 @@ import { useArmedConfirm } from "@/lib/confirm";
 
 /** Where a machine is, in a word. */
 export function machineState(m: Machine): { label: string; tone: "ok" | "busy" | "bad" | "idle" } {
+  if (m.isolated) return { label: "Isolated", tone: "bad" };
   if (m.busy && m.steps.some((s) => s.state === "running")) return { label: "Setting up", tone: "busy" };
   if (m.steps.some((s) => s.state === "failed")) return { label: "Setup failed", tone: "bad" };
   if (m.connected && m.outdated) return { label: "Update available", tone: "busy" };
@@ -546,7 +549,10 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
                   <li key={m.id} className="hub-machine">
                     <span className={`machine-dot ${m.reached ? "is-ok" : m.error ? "is-bad" : "is-busy"}`} />
                     <span className="hub-machine-name">{m.label}</span>
-                    <span className={m.error ? "machine-error hub-machine-state" : "meta hub-machine-state"}>{m.reached ? `reached by ${machine.label}` : (m.error ?? "connecting…")}</span>
+                    <span className={m.error ? "machine-error hub-machine-state" : "meta hub-machine-state"}>
+                      {m.reached ? `reached by ${machine.label}` : (m.error ?? "connecting…")}
+                      {m.via ? ` · ${m.via}` : ""}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -573,6 +579,28 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
   }, [m.id]);
   const confirm = useArmedConfirm();
   const remove = { armed: confirm.armed === "forget", onClick: () => confirm.ask("forget") && void removeMachine(m.id).then(onRemoved) };
+  const [isolating, setIsolating] = useState(false);
+  const [isolateError, setIsolateError] = useState<string | null>(null);
+  const isolate = {
+    armed: confirm.armed === "isolate",
+    onClick: () => {
+      if (!confirm.ask("isolate")) return;
+      setIsolating(true);
+      setIsolateError(null);
+      void isolateMachine(m.id).then((r) => {
+        setIsolating(false);
+        if ("error" in r) setIsolateError(r.error);
+        else setM(r);
+      });
+    },
+  };
+  const clear = {
+    armed: confirm.armed === "clear",
+    onClick: () => {
+      if (!confirm.ask("clear")) return;
+      void clearMachineIsolation(m.id).then((r) => (r === null ? onRemoved() : "error" in r ? setIsolateError(r.error) : setM(r)));
+    },
+  };
   const state = machineState(m);
   const ready = m.steps.every((s) => s.state === "done");
   const ag = useMachineAgents(m.id, ready && m.connected);
@@ -644,15 +672,59 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
           <span className="meta">ssh {m.host}</span>
         </div>
         <div className="md-actions">
-          <button type="button" className="button small" disabled={m.busy} onClick={() => void rerunMachineSetup(m.id).then(refresh)} title="Runs every step again; also updates jin there to this jin's commit">
-            <RefreshCw size={12} /> {ready ? "Update jin" : "Retry setup"}
-          </button>
+          {m.isolated ? (
+            <button type="button" className={`button small ${clear.armed ? "is-armed" : ""}`} onClick={clear.onClick} title="Only once you have checked or rebuilt it">
+              <ShieldCheck size={12} /> {clear.armed ? "Click again to clear" : "Clear isolation"}
+            </button>
+          ) : (
+            <>
+              <button type="button" className="button small" disabled={m.busy} onClick={() => void rerunMachineSetup(m.id).then(refresh)} title="Runs every step again; also updates jin there to this jin's commit">
+                <RefreshCw size={12} /> {ready ? "Update jin" : "Retry setup"}
+              </button>
+              <button type="button" className={`button small quiet ${isolate.armed ? "is-armed" : ""}`} disabled={isolating} onClick={isolate.onClick} title={`Think ${m.label} is compromised? Cut it off: its access revoked, nothing asked of it until you clear it`} aria-label={`Isolate ${m.label}`}>
+                {isolating ? <LoaderCircle size={12} className="spin" /> : <ShieldAlert size={12} />} {isolate.armed ? "Click again to isolate" : "Isolate"}
+              </button>
+            </>
+          )}
           <button type="button" className={`button small quiet icon-only ${remove.armed ? "is-armed" : ""}`} onClick={remove.onClick} title={remove.armed ? "Click again: stop jin there and forget this machine" : "Forget this machine"} aria-label="Forget this machine">
             <Trash2 size={13} />
           </button>
         </div>
       </header>
       {remove.armed && <p className="machine-notice is-danger">Click the bin again to stop jin on {m.label} and forget it. Its files stay in ~/.jin there.</p>}
+      {isolate.armed && (
+        <p className="machine-notice is-danger">
+          {m.home
+            ? `Isolate ${m.label}: the hub is turned off (its key comes off every machine), this machine stops connecting to it, and jin's chats, desk and docs there are out of reach until you clear it.`
+            : `Isolate ${m.label}: its tunnel closes and stays closed, the home's access to it is revoked, and jin's daemon there is stopped.`}{" "}
+          Click again to confirm.
+        </p>
+      )}
+      {isolateError && <p className="machine-error">{isolateError}</p>}
+      {m.isolated && (
+        <section className="md-card isolated-card">
+          <div className="md-card-head">
+            <h3>
+              <ShieldAlert size={13} /> Isolated
+            </h3>
+            <span className="meta">since {new Date(m.isolated).toLocaleString()}; nothing is asked of it until you clear it</span>
+          </div>
+          <div className="md-card-body">
+            <p className="meta">Whoever has {m.label} may have copied what it was signed in to. Revoke these where they are managed (signing out on {m.label} does not revoke them):</p>
+            <ul className="revoke-list">
+              {(m.revoke ?? []).map((r) => (
+                <li key={r.tool} className="revoke-row">
+                  <span className="revoke-name">
+                    {r.label}
+                    {r.account ? <span className="meta"> · {r.account}</span> : null}
+                  </span>
+                  <span className="meta revoke-how">{r.how}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {m.outdated && !m.busy && (
         <p className="machine-notice">
           {m.label} runs jin {m.version}; this machine runs a newer one. <strong>Update jin</strong> copies it over and restarts it (Claude Code sessions there resume).

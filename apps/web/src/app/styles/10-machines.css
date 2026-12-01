@@ -1192,3 +1192,28 @@ p.machine-auth-body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* An isolated machine (the kill switch): what to revoke, one line each. */
+.isolated-card {
+  border-color: var(--state-failed);
+}
+.isolated-card .md-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--state-failed);
+}
+.revoke-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.revoke-row {
+  display: grid;
+  gap: 2px;
+}
+.revoke-name {
+  font-weight: var(--weight-secondary);
+}

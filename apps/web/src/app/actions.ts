@@ -601,6 +601,28 @@ export async function removePortForward(id: string, remotePort: number): Promise
   }
 }
 
+/** The kill switch: isolate a machine you think is compromised (its access revoked, nothing asked of it until cleared). */
+export async function isolateMachine(id: string): Promise<Machine | { error: string }> {
+  try {
+    const m = await daemon<Machine>(machinePath(id, "/isolate"), { method: "POST", local: true, timeoutMs: 120_000 });
+    revalidatePath("/", "layout");
+    return m;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Clear a machine's isolation, once it is checked or rebuilt. */
+export async function clearMachineIsolation(id: string): Promise<Machine | null | { error: string }> {
+  try {
+    const m = await daemon<Machine | null>(machinePath(id, "/clear-isolation"), { method: "POST", local: true });
+    revalidatePath("/", "layout");
+    return m;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function removeMachine(id: string): Promise<void> {
   return failSafe(async () => {
     await daemon(machinePath(id), { method: "DELETE", local: true });
