@@ -433,10 +433,17 @@ details[open] > .fg-head .fg-chevron {
     grid-template-columns: minmax(0, 1fr);
   }
   .approval-row {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .approval-row .action-mark {
     display: none;
+  }
+  .approval-row .approval-actions {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .approval-row .approval-command {
+    grid-column: 1 / -1;
   }
 }
 @media (prefers-reduced-motion: reduce) {

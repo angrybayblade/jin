@@ -402,12 +402,46 @@ button.step-line:hover {
   border-radius: var(--radius-panel);
   background: var(--surface) var(--grain);
 }
+/* Compact by default: one line each (mark, title, decision, chevron); opened, the command shows
+   below that line, from the title's edge to the row's, and the line stays at the top. */
 .approval-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   gap: var(--space-2) var(--space-3);
   align-items: center;
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+.approval-row:not(.is-open) .approval-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.approval-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.approval-toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.approval-toggle:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.approval-toggle svg {
+  transition: transform 120ms ease;
+}
+.approval-row.is-open .approval-toggle svg {
+  transform: rotate(180deg);
 }
 .approval-row + .approval-row {
   border-top: 1px solid var(--line);
@@ -416,6 +450,7 @@ button.step-line:hover {
   font-weight: var(--weight-secondary);
 }
 .approval-command {
+  grid-column: 2 / -1;
   display: block;
   font-size: var(--type-meta);
   color: var(--secondary);

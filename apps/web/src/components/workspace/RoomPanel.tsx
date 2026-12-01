@@ -5,7 +5,7 @@ import { addRoomTab, closeRoomThread, decideRoomApproval, deleteRoomMessage, edi
 import type { ModelChoices, RoomAgent, RoomApproval, RoomMember, RoomMessage, RoomProfile, RoomThread, SessionEvent } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
-import { ActionMark } from "../ThermalMark";
+import { ApprovalRow, approvalCommand, approvalTitle } from "../Approvals";
 import { toItems, toTurns, Transcript, TurnView, type Turn } from "../Transcript";
 import { AGENT_LABEL, fromRoom } from "@/lib/agent-state";
 import { AgentGlob, globState } from "@/components/AgentGlob";
@@ -412,7 +412,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             <section className="approvals approval-drawer" aria-label="Approvals">
               <ul className="approval-list">
                 {approvals.map((p) => (
-                  <ApprovalRow key={p.id} approval={p} agent={byId.get(p.agentId)} onDecide={async (d) => (await decideRoomApproval(taskId, p.id, d), void refresh())} />
+                  <RoomApprovalRow key={p.id} approval={p} agent={byId.get(p.agentId)} onDecide={async (d) => (await decideRoomApproval(taskId, p.id, d), void refresh())} />
                 ))}
               </ul>
             </section>
@@ -669,33 +669,29 @@ function YourText({ text, agents, refs }: { text: string; agents: RoomAgent[]; r
   );
 }
 
-function ApprovalRow({ approval, agent, onDecide }: { approval: RoomApproval; agent?: RoomAgent; onDecide: (d: "approve" | "reject") => Promise<void> }) {
+/** A room agent's pending decision: the shared compact row, its title naming the agent. */
+function RoomApprovalRow({ approval, agent, onDecide }: { approval: RoomApproval; agent?: RoomAgent; onDecide: (d: "approve" | "reject") => Promise<void> }) {
   const [busyNow, setBusy] = useState(false);
-  const input = approval.action.input;
-  const what = typeof input.command === "string" ? input.command : `${approval.action.tool} ${JSON.stringify(input)}`;
   const decide = (d: "approve" | "reject") => {
     setBusy(true);
     void onDecide(d).finally(() => setBusy(false));
   };
   return (
-    <li className="approval-row">
-      <ActionMark tool={approval.action.tool} />
-      <div className="approval-body">
-        <div className="approval-title">
-          {agent ? `${agent.name}: ` : ""}
-          {approval.reason}
+    <ApprovalRow
+      tool={approval.action.tool}
+      title={`${agent ? `${agent.name}: ` : ""}${approvalTitle(approval)}`}
+      command={approvalCommand(approval)}
+      actions={
+        <div className="approval-actions">
+          <button type="button" className="button quiet" disabled={busyNow} onClick={() => decide("reject")}>
+            Decline
+          </button>
+          <button type="button" className="button primary" disabled={busyNow} onClick={() => decide("approve")}>
+            Approve
+          </button>
         </div>
-        <code className="approval-command">{what}</code>
-      </div>
-      <div className="approval-actions">
-        <button type="button" className="button quiet" disabled={busyNow} onClick={() => decide("reject")}>
-          Decline
-        </button>
-        <button type="button" className="button primary" disabled={busyNow} onClick={() => decide("approve")}>
-          Approve
-        </button>
-      </div>
-    </li>
+      }
+    />
   );
 }
 

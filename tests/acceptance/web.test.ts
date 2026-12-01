@@ -80,6 +80,10 @@ test(
       const page = await browser.newPage();
       await page.goto(WEB_ORIGIN, { waitUntil: "networkidle0" });
       const row = await page.waitForSelector(`[data-approval-id="${approval.id}"]`, { timeout: 15_000 });
+      // Folded to its title; opened, it shows the exact command.
+      expect(await row!.evaluate((el) => el.textContent)).toContain("Pushes to a remote");
+      await (await row!.waitForSelector(".approval-toggle"))!.click();
+      await row!.waitForSelector(".approval-command");
       expect(await row!.evaluate((el) => el.textContent)).toContain("git push origin HEAD");
       const button = await row!.waitForSelector('button[data-decision="approve"]');
       await button!.click();
@@ -193,6 +197,8 @@ test(
     await until(async () => (await d.json<{ messages: { authorHandle: string | null }[] }>("/api/tasks/PLEN-7/room")).messages.some((m) => m.authorHandle === "reviewer"), 15_000, "the reviewer's reply");
     // And an agent at work, for the room's live turn: a command, then a long pause (stopped when the suite ends).
     await d.json("/api/tasks/PLEN-7/room/messages", { method: "POST", json: { text: `@designer ${scripted([{ tool: "Read", input: { file_path: "README.md" } }, { sleep: 240_000 }])}` } });
+    // And one waiting for your approval (a push with a long command), for the room's approval row.
+    await d.json("/api/tasks/PLEN-7/room/messages", { method: "POST", json: { text: `@engineer ${scripted([{ tool: "Bash", input: { command: "git push --force-with-lease=fix/a-very-long-branch-name-for-the-smoke-check:96c2e178ca5ce2b486ffc1f5fcfa74fa1e8331e1 origin fix/a-very-long-branch-name-for-the-smoke-check 2>&1 | tail -5" } }])}` } });
 
     const run = Bun.spawn(["node", join(REPO, "tests/smoke/webkit.mjs")], { cwd: REPO, env: { ...process.env, ORIGIN: WEB_ORIGIN, TASK: "PLEN-7", DOC: doc.id }, stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);

@@ -14,7 +14,7 @@ const browser = await webkit.launch();
 
 /** One page in a fresh window: it loads without an error, fits its window, and passes its own check. */
 async function visit(name, path, { viewport = DESKTOP, layout, check, allowError = false } = {}) {
-  const context = await browser.newContext({ viewport });
+  const context = await browser.newContext({ viewport, deviceScaleFactor: process.env.SHOTS ? 3 : 1 });
   if (layout) await context.addInitScript((l) => localStorage.setItem("jin-layout", JSON.stringify(l)), layout);
   const page = await context.newPage();
   const errors = [];
@@ -64,14 +64,27 @@ await visit("task page: the agent room", `/t/${TASK}`, {
     if ((await count(page, ".room-agent")) !== 3) fail("the room does not start with three agents");
     if (!(await page.locator(".room-msg", { hasText: "smoke reply" }).count())) fail("the agent's reply is not in the room");
     // An agent at work: under its row, its latest action (no "Working", no second animation) folds its steps.
-    const live = page.locator(".room-live");
+    const live = page.locator(".room-live", { hasText: "@designer" });
     await live.locator(".work-toggle", { hasText: "README.md" }).waitFor({ timeout: 15_000 }).catch(() => fail("the live turn does not name the agent's latest action"));
     if (await live.locator(".work-toggle .thermal-mark").count()) fail("the live turn animates beside the agent's picture");
     if (!(await live.locator(".step-line").count())) fail("a working agent shows no live steps");
     await live.locator(".work-toggle").click();
     if (await live.locator(".step-line").count()) fail("the toggle does not fold the steps");
     await live.locator(".work-toggle").click();
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/room-live.png` });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/room-live.png`, clip: { x: 420, y: 285, width: 520, height: 90 }, scale: "device" });
+    // An approval is one compact line (title clamped, the decision and a chevron at the end); opened, the command shows, the rest at the top.
+    const row = page.locator(".approval-row").first();
+    await row.waitFor({ timeout: 15_000 }).catch(() => fail("the engineer's approval does not show"));
+    if ((await row.boundingBox())?.height > 48) fail(`a folded approval is ${Math.round((await row.boundingBox()).height)}px tall, not one line`);
+    if (await row.locator(".approval-command").count()) fail("a folded approval shows its command");
+    if (process.env.SHOTS) await row.screenshot({ path: `${process.env.SHOTS}/approval-folded.png` });
+    await row.locator(".approval-toggle").click();
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(200);
+    if (!(await row.locator(".approval-command").count())) fail("opening an approval does not show its command");
+    const tops = await row.evaluate((r) => ["approval-title", "approval-actions", "approval-toggle"].map((c) => Math.round(r.querySelector(`.${c}`).getBoundingClientRect().top - r.getBoundingClientRect().top)));
+    if (Math.max(...tops) > 16) fail(`an open approval's title, decision and chevron are not at the top: ${tops.join(", ")}px`);
+    if (process.env.SHOTS) await row.screenshot({ path: `${process.env.SHOTS}/approval-open.png` });
     await page.locator(".room-composer textarea").fill("@");
     await page.locator(".room-composer textarea").dispatchEvent("input");
     await page.locator(".room-pick button").first().waitFor({ timeout: 5_000 }).catch(() => fail("typing @ offers no agents"));
