@@ -155,7 +155,14 @@ its detail in the side panel.
   puts it on every machine set up from this one, and on each you add later, so the home (and jin
   on your phone) reaches them while this machine sleeps. The key carries no forwarding and is
   labelled `jin-hub`; the machines cannot reach each other. If the home were compromised, they
-  would be: turning it off takes the key off every machine.
+  would be: turning it off takes the key off every machine. On exe.dev, whose SSH front door
+  takes only keys registered with exe.dev, the key is registered there instead, scoped to exactly
+  those VMs (`ssh exe.dev ssh-key add --vm=…`, run by this machine).
+- **Isolate** on a machine (its header) is the kill switch for one you think is compromised: its
+  tunnel closes and stays closed, the home's access to it is revoked and jin's daemon there is
+  stopped; isolating the home turns the hub off everywhere and closes the line back to this
+  machine. Its page then lists what it was signed in to, and where to revoke each (signing out on
+  the machine revokes nothing). **Clear isolation** once it is checked or rebuilt.
 
 ## Settings
 

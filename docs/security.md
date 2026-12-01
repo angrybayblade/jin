@@ -250,6 +250,21 @@ streams go through the web server's relay over the same HTTPS connection, with
 the same checks; no SSH or daemon port is reached from the phone. Re-run the
 script after updating jin on the VM.
 
+**The home reaching your machines (the hub setting) and the kill switch.** With
+"Reach your machines" on, the home holds a key of its own into every machine set
+up from this one: a line in `authorized_keys` (no agent or X11 forwarding,
+labelled `jin-hub`), or on exe.dev, where only keys registered with exe.dev get
+in, the key registered there scoped to those VMs. The machines hold no key into
+each other or the home, so a compromised machine stays one machine; a
+compromised home reaches them all, which is why the setting is off until turned
+on and one switch takes every key back (with the key kept on this machine, so it
+works with the home unreachable). **Isolate** cuts off a machine you suspect:
+its tunnel stays closed, the home's access is revoked, jin's daemon there is
+stopped, and for the home, the hub goes off everywhere and the line back to this
+machine closes (this machine's daemon listens only on loopback, so the home then
+has no way to it). Sign-ins the machine held cannot be revoked from jin; the
+machine's page lists them with where each is revoked.
+
 In 1 and 2, the tailnet is the authentication: anyone who can reach the port
 can use jin as you. Keep the machine out of shared tailnet ACLs, and never use
 `tailscale funnel`, which puts it on the public internet. A name in
