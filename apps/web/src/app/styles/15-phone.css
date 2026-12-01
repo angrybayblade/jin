@@ -55,14 +55,14 @@
   .drawer-backdrop {
     display: none !important;
   }
-  /* Back and forward, then the three screens, then jin's chat / the desk. */
-  .sidebar-top > span:has(.history-buttons) {
+  /* jin's chat / the desk, then the three screens, then back and forward. */
+  .sidebar-top > span:has(.view-switch) {
     order: 1;
   }
   .sidebar-top > span:has(.screen-buttons) {
     order: 2;
   }
-  .sidebar-top > span:has(.view-switch) {
+  .sidebar-top > span:has(.history-buttons) {
     order: 3;
   }
   .sidebar-top .button.icon-only {
