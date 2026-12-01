@@ -1173,6 +1173,8 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     const existing = existsSync(this.file(a.id)) ? this.record(a.id) : null;
     if (existing?.attached) throw new HttpError(409, `${a.id} connects to this jin by itself`);
     this.closeTunnel(a.id);
+    // Whatever this jin tried before on its own (a setup that failed) no longer says anything about it.
+    this.steps.delete(a.id);
     this.save({
       id: a.id,
       host: a.host,
