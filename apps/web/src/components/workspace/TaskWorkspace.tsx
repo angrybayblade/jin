@@ -748,7 +748,7 @@ export function TaskWorkspace({
         ))}
       </div>
 
-      <Panes id="task" defaultSplit={80} minLeft={480} minRight={180} toggle={false} phone={phonePane} onPhone={setPhonePane} phoneSwitch={false} left={<div className="task-body">
+      <Panes id="task" defaultSplit={80} minLeft={480} minRight={180} toggle={false} labels={["The task", "Files, journal and activity"]} phone={phonePane} onPhone={setPhonePane} phoneSwitch={false} left={<div className="task-body">
         {currentTerm ? (
           running(currentTerm) ? (
             <Boundary label="The terminal" resetKey={currentTerm.id}>

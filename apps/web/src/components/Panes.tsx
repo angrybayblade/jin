@@ -2,6 +2,7 @@
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { readLayout, updateLayout } from "@/lib/layout";
+import { isPhone, screenNow, setScreen, usePhonePanel, useScreen } from "@/lib/phone";
 
 export type PhonePane = "left" | "right";
 
@@ -9,9 +10,9 @@ export type PhonePane = "left" | "right";
  * A page's two panes with a draggable divider (double-click resets it) and a button to hide
  * or show the right pane. The split and visibility are remembered per page (`id`).
  *
- * On a phone (globals.css, max-width 760px) only one pane shows, at full height, with a
- * switcher between the two (`labels`). A page with its own switcher passes `phone` and
- * `onPhone` and `phoneSwitch={false}`.
+ * On a phone (globals.css, max-width 760px) only one pane shows, at full height: the left one is
+ * the page screen, the right one the side panel screen (`labels[1]` names it), both picked from
+ * the bottom bar. A page that picks the pane itself passes `phone` and `onPhone`.
  */
 export function Panes({
   id,
@@ -48,6 +49,20 @@ export function Panes({
   const phone = phoneControlled ?? phoneOwn;
   const showPhone = (p: PhonePane) => (onPhone ? onPhone(p) : setPhoneOwn(p));
   const [dragging, setDragging] = useState(false);
+
+  // On a phone the bottom bar's page and side panel buttons pick the pane, and a page that picks
+  // one itself (a comment opened, a file picked) moves the bar with it.
+  usePhonePanel(labels[1]);
+  const screen = useScreen();
+  useEffect(() => {
+    if (!isPhone() || screen === "nav") return;
+    const want = screen === "panel" ? "right" : "left";
+    if (want !== phone) showPhone(want);
+  }, [screen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!isPhone() || screenNow() === "nav") return;
+    setScreen(phone === "right" ? "panel" : "page");
+  }, [phone]);
 
   useEffect(() => {
     const sync = () => setHidden(Boolean(readLayout().asideHidden?.[id]));

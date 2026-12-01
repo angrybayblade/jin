@@ -135,8 +135,35 @@ await visit("a task that is not there", "/t/NOPE-404", {
   },
 });
 
-await visit("phone: home", "/", { viewport: PHONE });
-await visit("phone: task", `/t/${TASK}`, { viewport: PHONE });
+// A phone: three screens (the sidebar, the page, its side panel), switched from a bar at the bottom.
+const screen = (page) => page.evaluate(() => document.documentElement.dataset.screen ?? "page");
+await visit("phone: home", "/", {
+  viewport: PHONE,
+  check: async (page, fail) => {
+    const bar = await page.locator(".sidebar-top").boundingBox();
+    if (!bar || bar.y + bar.height < PHONE.height - 2) fail("the bar is not at the bottom");
+    if ((await page.locator(".screen-buttons button").count()) !== 3) fail("the bar does not have its three screen buttons once");
+    await page.locator(".screen-buttons button").nth(0).click();
+    if (!(await page.locator(".sidebar-drawer .nav-item").first().isVisible())) fail("the sidebar screen shows no sidebar");
+    await page.locator(".screen-buttons button").nth(2).click();
+    if ((await screen(page)) !== "panel") fail("the side panel button does not show the side panel");
+    if (await page.locator(".sidebar-drawer").isVisible()) fail("the sidebar stays over the side panel");
+    await page.locator(".screen-buttons button").nth(1).click();
+    if ((await screen(page)) !== "page") fail("the page button does not go back to the page");
+  },
+});
+await visit("phone: task", `/t/${TASK}`, {
+  viewport: PHONE,
+  check: async (page, fail) => {
+    // Picking a task in the sidebar lands on its page.
+    await page.locator(".screen-buttons button").nth(0).click();
+    await page.locator(".sidebar-drawer .nav-item.task").first().click();
+    await page.waitForTimeout(1500);
+    if ((await screen(page)) !== "page") fail("picking a task does not go to its page");
+    await page.locator(".screen-buttons button").nth(2).click();
+    if (!(await page.locator(".task-phone-switch", { hasText: "Files" }).isVisible())) fail("the task's side panel has no Files / Journal / Activity tabs");
+  },
+});
 
 await browser.close();
 if (failures.length) {

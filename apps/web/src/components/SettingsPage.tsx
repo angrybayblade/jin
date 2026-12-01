@@ -1,6 +1,7 @@
 "use client";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { usePhonePanel } from "@/lib/phone";
 
 /**
  * A settings-style page (Machines' look): a header with its name, a line on what it is and its
@@ -36,6 +37,8 @@ export function SettingsPage({ title, meta, actions, wide = false, side, childre
 
 /** The side panel of a two-column page: the detail of what is picked in the main column. */
 export function SidePanel({ title, badge, meta, actions, children }: { title: string; badge?: ReactNode; meta?: string; actions?: ReactNode; children: ReactNode }) {
+  // On a phone, the bottom bar's side panel screen.
+  usePhonePanel(title);
   return (
     <div className="machine-side-col">
       <aside className="machine-side" aria-label={title}>

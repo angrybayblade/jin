@@ -16,79 +16,101 @@
 
 @media (max-width: 760px) {
   :root {
-    --m-bar-h: 52px;
-    --m-target: 44px;
+    --m-bar-h: 56px;
+    /* Compact rows and controls; the bottom bar keeps full-size touch targets. */
+    --m-target: 36px;
+    --m-tap: 44px;
   }
-  /* The shell: a top bar (the sidebar's own top row) over the page; the rest of the sidebar is a drawer. */
+  /* The shell: three screens (the sidebar, the page, its side panel), one at a time, switched from
+     a bar at the bottom (the sidebar's top row, moved there), its icons centred. */
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
   .sidebar {
-    padding: env(safe-area-inset-top) var(--space-2) 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+    display: contents;
+  }
+  .sidebar-top > span {
+    margin: 0 !important;
   }
   .sidebar-top {
-    height: var(--m-bar-h);
-    min-height: var(--m-bar-h);
+    position: fixed;
+    z-index: 50;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(var(--m-bar-h) + env(safe-area-inset-bottom));
+    min-height: 0;
+    justify-content: center;
+    gap: var(--space-3);
+    padding: 0 calc(var(--space-2) + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(var(--space-2) + env(safe-area-inset-left));
+    border-top: 1px solid var(--line);
+    background: var(--canvas);
   }
   .sidebar-top::after,
-  .sidebar-resizer {
-    display: none;
+  .sidebar-resizer,
+  .sidebar-top > .only-collapsed,
+  .drawer-backdrop {
+    display: none !important;
+  }
+  /* Back and forward, then the three screens, then jin's chat / the desk. */
+  .sidebar-top > span:has(.history-buttons) {
+    order: 1;
+  }
+  .sidebar-top > span:has(.screen-buttons) {
+    order: 2;
+  }
+  .sidebar-top > span:has(.view-switch) {
+    order: 3;
   }
   .sidebar-top .button.icon-only {
-    width: var(--m-target);
-    height: var(--m-target);
-    min-height: var(--m-target);
+    width: var(--m-tap);
+    height: var(--m-tap);
+    min-height: var(--m-tap);
   }
+  .screen-buttons {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+  }
+  .screen-button.is-current {
+    background: var(--accent-tint);
+    color: var(--ink);
+  }
+  .screen-button:disabled {
+    opacity: 0.35;
+  }
+  /* The sidebar, as a screen of its own. */
   .sidebar-drawer {
+    display: none;
+  }
+  html[data-screen="nav"] .sidebar-drawer {
     display: flex;
     flex-direction: column;
     position: fixed;
     z-index: 45;
-    top: calc(var(--m-bar-h) + env(safe-area-inset-top) + 1px);
-    bottom: 0;
-    left: 0;
-    width: min(320px, 86vw);
-    padding: var(--space-1) var(--space-2) calc(var(--space-2) + env(safe-area-inset-bottom)) calc(var(--space-2) + env(safe-area-inset-left));
-    border-right: 1px solid var(--line);
+    inset: 0 0 calc(var(--m-bar-h) + env(safe-area-inset-bottom)) 0;
+    padding: calc(env(safe-area-inset-top) + var(--space-2)) calc(var(--space-2) + env(safe-area-inset-right)) var(--space-2) calc(var(--space-2) + env(safe-area-inset-left));
     background: var(--canvas);
-    transform: translateX(-100%);
-    visibility: hidden;
-    transition: transform 200ms ease, visibility 0s 200ms;
-  }
-  html[data-drawer="open"] .sidebar-drawer {
-    transform: none;
-    visibility: visible;
-    transition: transform 200ms ease;
-  }
-  .drawer-backdrop {
-    display: block;
-    position: fixed;
-    z-index: 44;
-    inset: calc(var(--m-bar-h) + env(safe-area-inset-top) + 1px) 0 0 0;
-    background: rgb(0 0 0 / 0.4);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 200ms ease;
-  }
-  html[data-drawer="open"] .drawer-backdrop {
-    opacity: 1;
-    pointer-events: auto;
+    overflow-y: auto;
   }
   .phone-only {
     display: contents;
   }
-  .sidebar-drawer .nav-item,
-  .sidebar-drawer .nav-archived-toggle {
-    min-height: var(--m-target);
+  .sidebar-drawer :is(.nav-item, .nav-archived-toggle) {
+    min-height: 32px;
+  }
+  /* Compact sections: a small gap above each heading, its + a 28px target. */
+  .sidebar-drawer .nav-section {
+    margin: var(--space-3) 8px 2px;
   }
   .sidebar-drawer .nav-section :is(button, a) {
-    min-width: var(--m-target);
-    min-height: var(--m-target);
+    min-width: 28px;
+    min-height: 28px;
   }
   .sidebar-bottom :is(button, a) {
     min-height: var(--m-target);
@@ -97,9 +119,10 @@
     width: var(--m-target);
   }
 
-  /* The page: room for the home bar under it. */
+  /* The page: under the notch, above the bar. */
   .work-area {
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: calc(var(--m-bar-h) + env(safe-area-inset-bottom));
   }
 
   /* One pane at a time, at full height, with a switcher above. */
@@ -127,6 +150,12 @@
     flex: none;
     border-bottom: 1px solid var(--line);
     background: var(--canvas);
+  }
+  /* The bottom bar picks the pane; a task's side panel keeps its Files / Journal / Activity tabs. */
+  .panes > .phone-switch,
+  html:not([data-screen="panel"]) .task-phone-switch,
+  .task-phone-switch > button:first-child {
+    display: none;
   }
   .phone-switch > button {
     flex: 1;
@@ -239,5 +268,47 @@
   textarea,
   select {
     font-size: 16px !important;
+  }
+
+  /* Settings pages: the page screen is the overview, the side panel screen the picked detail. */
+  html:not([data-screen="panel"]) .machine-side-col,
+  html[data-screen="panel"] .machine-page > .machine-detail,
+  html[data-screen="panel"] .machines-body > .machines-list {
+    display: none;
+  }
+  .machine-side-col {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+    border-top: 0 !important;
+  }
+  /* A header stays one line: the name gives way (…), its status and actions keep their room,
+     the actions as icons. */
+  .md-head {
+    gap: var(--space-2);
+  }
+  .md-name {
+    min-width: 0;
+  }
+  .md-name h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .md-name > :not(h2),
+  .md-title > .meta {
+    flex: none;
+    white-space: nowrap;
+  }
+  .md-title > .meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .md-actions .button:not(.icon-only):has(svg) {
+    width: var(--m-target);
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+    justify-content: center;
   }
 }

@@ -1,9 +1,9 @@
 "use client";
-import { ChevronLeft, ChevronRight, Menu, PanelLeftClose, PanelLeftOpen, Rows2, Rows3, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Menu, PanelLeftClose, PanelLeftOpen, PanelRight, Rows2, Rows3, Square } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { applyLayout, PHONE_QUERY, readLayout, setDensity, updateLayout, type Density } from "@/lib/layout";
-import { isPhone, setDrawer, useDrawer, usePhone } from "@/lib/phone";
+import { isPhone, setDrawer, setScreen, usePanelName, usePhone, useScreen, type Screen } from "@/lib/phone";
 
 const inEditorOrTerminal = (t: EventTarget | null) => t instanceof Element && Boolean(t.closest(".xterm, .monaco-editor, textarea, input"));
 
@@ -14,7 +14,6 @@ const inEditorOrTerminal = (t: EventTarget | null) => t instanceof Element && Bo
 export function SidebarToggle({ shortcut = true }: { shortcut?: boolean }) {
   const [collapsed, setCollapsed] = useState(false);
   const phone = usePhone();
-  const drawer = useDrawer();
   useEffect(() => {
     const sync = () => setCollapsed(Boolean(readLayout().sidebarCollapsed));
     sync();
@@ -22,7 +21,7 @@ export function SidebarToggle({ shortcut = true }: { shortcut?: boolean }) {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !inEditorOrTerminal(e.target)) {
         e.preventDefault();
-        if (isPhone()) setDrawer(!document.documentElement.dataset.drawer);
+        if (isPhone()) setDrawer(document.documentElement.dataset.screen !== "nav");
         else updateLayout((l) => ({ ...l, sidebarCollapsed: !l.sidebarCollapsed }));
       }
     };
@@ -43,12 +42,8 @@ export function SidebarToggle({ shortcut = true }: { shortcut?: boolean }) {
       mq.removeEventListener("change", crossed);
     };
   }, [shortcut]);
-  if (phone)
-    return (
-      <button type="button" className="button quiet icon-only drawer-toggle" onClick={() => setDrawer(!drawer)} title={drawer ? "Close the menu" : "Open the menu"} aria-label={drawer ? "Close the menu" : "Open the menu"} aria-expanded={drawer}>
-        {drawer ? <X size={18} /> : <Menu size={18} />}
-      </button>
-    );
+  // On a phone the bar's screen buttons, once (the collapsed sidebar's second toggle draws none).
+  if (phone) return shortcut ? <ScreenButtons /> : null;
   return (
     <button
       type="button"
@@ -114,6 +109,27 @@ export function HistoryButtons() {
       <button type="button" className="button quiet icon-only" onClick={() => router.forward()} title="Forward (⌘])" aria-label="Forward">
         <ChevronRight size={15} />
       </button>
+    </span>
+  );
+}
+
+/**
+ * A phone's three screens, from the bottom bar: the sidebar, the page, and the page's side panel
+ * (off when the page has none). The one shown is tinted.
+ */
+function ScreenButtons() {
+  const screen = useScreen();
+  const panel = usePanelName();
+  const button = (s: Screen, label: string, icon: React.ReactNode, disabled = false) => (
+    <button type="button" className={`button quiet icon-only screen-button${screen === s ? " is-current" : ""}`} onClick={() => setScreen(s)} aria-label={label} title={label} aria-pressed={screen === s} disabled={disabled}>
+      {icon}
+    </button>
+  );
+  return (
+    <span className="screen-buttons" role="group" aria-label="Screens">
+      {button("nav", "Chats, docs and tasks", <Menu size={18} />)}
+      {button("page", "The page", <Square size={16} />)}
+      {button("panel", panel ?? "Nothing beside this page", <PanelRight size={18} />, !panel)}
     </span>
   );
 }
