@@ -33,9 +33,12 @@ step "web app (self-contained build)"
 (cd "$web" && rm -rf "$dist" && JIN_WEB_STANDALONE=1 JIN_WEB_DIST="$dist" bunx next build >/dev/null)
 out="$web/$dist/standalone"
 app="$out/apps/web"
-# The standalone server leaves the static files and public/ to whoever deploys it.
+# The standalone server leaves the static files and public/ to whoever deploys it; jin's own
+# server (server.ts: Next plus the relay for live connections) and its gate go beside it.
 cp -R "$web/$dist/static" "$app/$dist/static"
 cp -R "$web/public" "$app/public"
+cp "$web/server.ts" "$app/server.ts"
+mkdir -p "$app/src" && cp "$web/src/gate.ts" "$app/src/gate.ts"
 
 step "copying it to $ssh_host"
 ssh "$ssh_host" 'mkdir -p ~/.jin/web'
@@ -52,7 +55,7 @@ Description=jin web app (behind a signing-in proxy)
 After=jin-daemon.service
 
 [Service]
-ExecStart=$HOME/.bun/bin/bun $HOME/.jin/web/apps/web/server.js
+ExecStart=$HOME/.bun/bin/bun $HOME/.jin/web/apps/web/server.ts
 WorkingDirectory=$HOME/.jin/web/apps/web
 Environment=NODE_ENV=production
 Environment=PORT=$PORT
@@ -65,7 +68,7 @@ Restart=on-failure
 [Install]
 WantedBy=default.target
 UNIT
-# The daemon accepts the page's origin too (its live connections, once the web server relays them).
+# The daemon accepts the page's origin too (the relay sends none; this keeps older pages working).
 config="$HOME/.jin/config.yaml"
 if ! grep -q "https://$NAME" "$config"; then
   sed -i "s#^webOrigins: \[\(.*\)\]#webOrigins: [\1, https://$NAME]#" "$config"
