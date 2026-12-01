@@ -38,6 +38,10 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <head>
         {/* Sidebar width, pane splits and hidden panes, from this browser, before first paint. */}
         <script dangerouslySetInnerHTML={{ __html: LAYOUT_BOOT }} />
+        {/* The web app manifest (with it, Chrome on Android offers "Install app"). Fetched with the
+            page's cookies: behind a signing-in proxy (exe.dev's), a manifest fetched without them
+            gets the proxy's 401 and the app cannot be installed. */}
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
       </head>
       <body>
         <AnimatedFavicon />
