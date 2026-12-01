@@ -257,14 +257,15 @@ export function readLog(path: string): string[] {
  * computer), and the command runs with FAKE_SSH_HOME as HOME and none of jin's own variables.
  */
 export const FAKE_SSH = `#!/usr/bin/env bun
-// Stand-in ssh: options are skipped, -L is forwarded here, the command runs with the "remote" HOME.
+// Stand-in ssh: options are skipped, -L is forwarded here, the command runs with the "remote" HOME
+// (FAKE_SSH_HOME, or per host in FAKE_SSH_HOMES="host=dir,host=dir": more than one stand-in machine).
 const args = process.argv.slice(2);
 let forward = null;
 let reverse = null;
 const rest = [];
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
-  if (a === "-o") { i++; continue; }
+  if (a === "-o" || a === "-i") { i++; continue; }
   if (a === "-L") { forward = args[++i]; continue; }
   if (a === "-R") { reverse = args[++i]; continue; }
   if (a === "-tt" || a === "-N") continue;
@@ -274,10 +275,12 @@ const [host, ...command] = rest;
 // A real ssh starts a fresh login: none of this jin's own variables reach the far side.
 // (except the test harness switches, so a daemon started there is scripted like this one)
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("JIN_") || k === "JIN_HARNESS" || k.startsWith("JIN_SCRIPTED")));
-Object.assign(env, { HOME: process.env.FAKE_SSH_HOME, BUN_INSTALL_CACHE_DIR: process.env.REAL_BUN_CACHE });
+const homes = Object.fromEntries((process.env.FAKE_SSH_HOMES ?? "").split(",").filter(Boolean).map((p) => p.split("=")));
+const remoteHome = homes[host] ?? process.env.FAKE_SSH_HOME;
+Object.assign(env, { HOME: remoteHome, BUN_INSTALL_CACHE_DIR: process.env.REAL_BUN_CACHE });
 // The stand-in machine has no systemd: a test must not install a service on the computer running it
 // (on Linux the real one would answer). jin then starts its daemon there as a plain process.
-const bin = process.env.FAKE_SSH_HOME + "/.stand-in-bin";
+const bin = remoteHome + "/.stand-in-bin";
 require("node:fs").mkdirSync(bin, { recursive: true });
 require("node:fs").writeFileSync(bin + "/systemctl", ["#!/bin/sh", "exit 1", ""].join(String.fromCharCode(10)), { mode: 0o755 });
 env.PATH = bin + ":" + env.PATH;
