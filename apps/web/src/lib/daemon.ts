@@ -417,9 +417,15 @@ function machineFor(path: string, init: { json?: unknown }): string | null {
   return null;
 }
 
-/** The daemon's websocket base, for the browser (which connects with one-time tickets, never the token); `home` for chats. */
+/**
+ * Where the browser opens a daemon's live connections (with one-time tickets, never the token):
+ * this web server's relay for that machine (server.ts), a path on the page's own host, so it works
+ * wherever the page does (a phone included). `home` for chats.
+ */
 export async function daemonWsBase(opts: { home?: boolean } = {}): Promise<string> {
-  return connection(opts.home ? homeMachine() : await currentMachine()).url.replace(/^http/, "ws");
+  const machine = opts.home ? homeMachine() : await currentMachine();
+  connection(machine); // not set up yet: say so now, as the page's other calls do
+  return `/relay/${machine}`;
 }
 
 /**

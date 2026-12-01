@@ -54,8 +54,11 @@ test(
       writeFileSync(join(env.home, "machines", "standin.json"), JSON.stringify({ id: "standin", host: "standin.invalid", label: "standin", remotePort: 7317, localPort: relay.port, token: d.token, createdAt: new Date().toISOString() }));
       const there = await (await fetch(`${WEB_ORIGIN}/m/standin/t/PLEN-7`)).text();
       const here = await (await fetch(`${WEB_ORIGIN}/t/PLEN-7`)).text();
-      expect(there).toContain(`ws://127.0.0.1:${relay.port}`);
-      expect(here).not.toContain(`ws://127.0.0.1:${relay.port}`);
+      // Its live connections go through this web server's relay, to that machine (never to a daemon port).
+      expect(there).toContain("/relay/standin");
+      expect(here).toContain("/relay/local");
+      expect(here).not.toContain("/relay/standin");
+      expect(there + here).not.toContain(`ws://127.0.0.1:`);
     } finally {
       relay.stop(true);
     }
@@ -183,6 +186,33 @@ test(
     expect(await status("evil.example")).toBe(421);
     expect(await status(`127.0.0.1.evil.example:${WEB_PORT}`)).toBe(421);
     expect(await status("evil.example", "/favicon.ico")).toBe(421);
+  },
+  60_000,
+);
+
+test(
+  "S04 live connections go through the web server's relay: from jin's own pages, with a ticket, never to a daemon directly",
+  async () => {
+    expect(built).toBe(true);
+    const chat = await d.json<{ id: string }>("/api/chats", { method: "POST", json: { kind: "jin", prompt: scripted([{ text: "through the relay" }]) } });
+    await until(async () => (await d.json<{ state: string }>(`/api/sessions/${chat.id}`)).state === "idle", 15_000, "chat turn");
+    const ticket = async () => (await d.json<{ ticket: string }>("/api/tickets", { method: "POST", json: { path: `/api/sessions/${chat.id}/stream` } })).ticket;
+    const open = (t: string, headers: Record<string, string>) =>
+      new Promise<string[]>((done) => {
+        const texts: string[] = [];
+        const ws = new WebSocket(`${WEB_ORIGIN.replace("http", "ws")}/relay/local/api/sessions/${chat.id}/stream?after=0&ticket=${t}`, { headers } as never);
+        ws.onmessage = (m) => texts.push(String(m.data));
+        ws.onerror = () => done(texts);
+        ws.onclose = () => done(texts);
+        setTimeout(() => (ws.close(), done(texts)), 2_000);
+      });
+    const own = { host: new URL(WEB_ORIGIN).host, origin: WEB_ORIGIN };
+    // From jin's own page, with a fresh ticket: the chat's events, the same as from the daemon.
+    expect((await open(await ticket(), own)).join("\n")).toContain("through the relay");
+    // A page on another site, a name jin does not answer, a ticket already used or made up: nothing.
+    expect(await open(await ticket(), { ...own, origin: "https://evil.example" })).toEqual([]);
+    expect(await open(await ticket(), { host: "evil.example", origin: "http://evil.example" })).toEqual([]);
+    expect(await open("made-up", own)).toEqual([]);
   },
   60_000,
 );

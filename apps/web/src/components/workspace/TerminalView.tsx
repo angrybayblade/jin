@@ -5,6 +5,7 @@ import { attachTicket } from "@/lib/actions";
 import { writeClipboard } from "@/lib/clipboard";
 import { isPhone } from "@/lib/phone";
 import { useResolvedTheme } from "@/lib/theme";
+import { wsUrl } from "@/lib/ws";
 
 const THEMES = {
   dark: {
@@ -175,7 +176,7 @@ export function TerminalView({
           return;
         }
         if (disposed) return;
-        ws = new WebSocket(`${wsBase}/api/terminals/${terminalId}/attach?ticket=${ticket}`);
+        ws = new WebSocket(wsUrl(wsBase, `/api/terminals/${terminalId}/attach?ticket=${ticket}`));
         ws.binaryType = "arraybuffer";
         let first = true;
         ws.onopen = () => {

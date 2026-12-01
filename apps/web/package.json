@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 3917",
+    "dev": "bun server.ts --dev -H 127.0.0.1 -p 3917",
     "build": "next build",
-    "start": "next start -H 127.0.0.1",
+    "start": "bun server.ts -H 127.0.0.1",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

@@ -14,6 +14,7 @@ import { COMPOSE_EVENT } from "@/lib/desk-events";
 import { ChatTabs } from "./ChatTabs";
 import { StatusMark } from "./ThermalMark";
 import { stateFrom, toItems, toTurns, TurnView } from "./Transcript";
+import { wsUrl } from "@/lib/ws";
 
 export interface ChatProps {
   kind: SessionKind;
@@ -64,7 +65,7 @@ export function Chat(props: ChatProps) {
       try {
         const ticket = await streamTicket(sessionId);
         if (closed) return;
-        ws = new WebSocket(`${props.wsBase}/api/sessions/${sessionId}/stream?after=${lastSeq.current}&ticket=${ticket}`);
+        ws = new WebSocket(wsUrl(props.wsBase, `/api/sessions/${sessionId}/stream?after=${lastSeq.current}&ticket=${ticket}`));
         ws.onmessage = (m) => {
           const data = JSON.parse(String(m.data)) as SessionEvent | { ephemeral: true; kind: string; payload: { text?: string } };
           if ("ephemeral" in data) {

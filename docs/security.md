@@ -28,8 +28,13 @@ that persist (logs, workspace files, model context, workflow history).
   (`next start -H 127.0.0.1`: without it Next listens on every interface).
   The daemon requires a token from `~/.jin/daemon.json` (mode 0600) and refuses
   browser origins other than the web app's. The web app talks to the daemon
-  from its server; the browser never holds the token and opens websockets with
-  one-time tickets (one connection, one path, within a minute); the daemon
+  from its server; the browser never holds the token and never connects to a
+  daemon itself: its live connections (terminals, chat streams) go to the web
+  server's relay (`apps/web/server.ts`), which answers them as it answers pages
+  (host, sign-in), only from jin's own pages (the socket's origin must be the
+  host it was sent to), and pipes them to the daemon's loopback port, here or
+  through that machine's SSH tunnel. The daemon still wants each socket's
+  one-time ticket (one connection, one path, within a minute); the daemon
   takes its token only from the Authorization header, never from a URL (where
   it would reach logs). Access to a VM is an SSH tunnel or Tailscale. Being on
   the machine is the authentication.
@@ -223,13 +228,10 @@ server yourself
 (`cd ~/.jin/release/app/apps/web && JIN_WEB_HOSTS=… bun run start -p 3917`)
 before opening the app, and the app uses that one.
 
-Even then, **live views do not work this way yet.** Terminals and live chat
-streams open a websocket from the browser straight to the daemon at
-`ws://127.0.0.1:7317`, which from another device is that device's own
-loopback, and the daemon accepts only the origins in its `webOrigins`. Pages,
-lists and actions work (they go through the web server); terminals, chat
-streams and room drafts do not. Use the SSH tunnel until the web server
-proxies those websockets itself.
+Terminals and live chat streams work this way too: the browser opens them on
+the web server's own host (`/relay/<machine>/…`), and the web server relays
+them to the daemon, so nothing but the web server's port is reached from the
+device.
 
 **3. On an exe.dev VM, behind exe.dev's private HTTP proxy** (for a phone).
 `scripts/web-on-machine.sh <vm>.exe.xyz --host <vm>.exe.xyz --email <you>`
@@ -243,9 +245,10 @@ the addresses in `JIN_WEB_EMAILS`, so the sign-in is jin's. It listens on the
 VM's network interface, where the proxy reaches it: the header is trustworthy
 only from the proxy, so keep the proxy private (never `share set-public`), and
 share the VM with nobody you would not give jin to. With a manifest and icons,
-Chrome on Android offers to install it on the home screen. Live views have the
-same limit as in 2 until the web server relays them; re-run the script after
-updating jin on the VM.
+Chrome on Android offers to install it on the home screen. Terminals and chat
+streams go through the web server's relay over the same HTTPS connection, with
+the same checks; no SSH or daemon port is reached from the phone. Re-run the
+script after updating jin on the VM.
 
 In 1 and 2, the tailnet is the authentication: anyone who can reach the port
 can use jin as you. Keep the machine out of shared tailnet ACLs, and never use
