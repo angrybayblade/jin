@@ -706,7 +706,7 @@ p.machine-auth-body {
 .machine-page {
   display: grid;
   /* The two share the window's width (the page fills it): the machine wider, the side panel never narrower than its forms. */
-  grid-template-columns: minmax(0, 3fr) minmax(380px, 2fr);
+  grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
   min-height: 0;
 }
 .machine-page > .machine-detail,
@@ -755,7 +755,8 @@ p.machine-auth-body {
   border: 3px solid transparent;
   border-radius: 999px;
 }
-@container (max-width: 1180px) {
+/* Only a narrow page (a phone, a slim window) stacks them: the side panel stays beside the page otherwise. */
+@container (max-width: 760px) {
   .machine-page {
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
