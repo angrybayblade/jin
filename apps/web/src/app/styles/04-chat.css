@@ -113,7 +113,15 @@
 .work-toggle:hover {
   color: var(--ink);
 }
-/* The room's live turn: the latest action in the toggle's place, one line. */
+/* The room's live turn: the latest action in the toggle's place, one line, no rule under it. */
+.work-toggle.is-action {
+  padding: 2px 0;
+  border-bottom: 0;
+  line-height: 18px;
+}
+.work-toggle.is-action .step-chevron {
+  display: block;
+}
 .work-action {
   flex: 0 1 auto;
   min-width: 0;
