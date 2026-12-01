@@ -197,7 +197,7 @@ that persist (logs, workspace files, model context, workflow history).
 ### 8c. Reaching jin from another device (Tailscale)
 
 jin's web app (3917) and daemon (7317) listen on loopback, so another device
-(a phone, a second laptop) cannot reach them directly. There are two ways in,
+(a phone, a second laptop) cannot reach them directly. There are three ways in,
 and only the first works fully today.
 
 **1. An SSH tunnel over the tailnet (recommended).** Forward both ports and
@@ -231,7 +231,23 @@ lists and actions work (they go through the web server); terminals, chat
 streams and room drafts do not. Use the SSH tunnel until the web server
 proxies those websockets itself.
 
-Either way, the tailnet is the authentication: anyone who can reach the port
+**3. On an exe.dev VM, behind exe.dev's private HTTP proxy** (for a phone).
+`scripts/web-on-machine.sh <vm>.exe.xyz --host <vm>.exe.xyz --email <you>`
+builds jin's web app, copies it to the VM and runs it there as the user service
+`jin-web` on port 8000 (`--port`), next to the VM's daemon. exe.dev's proxy
+(`https://<vm>.exe.xyz`, after `ssh exe.dev share port <vm> 8000`) is private by
+default: only people with access to the VM get through, after signing in to
+exe.dev, and the proxy adds their address as `X-ExeDev-Email`. The web server
+answers only `<vm>.exe.xyz` (`JIN_WEB_HOSTS`) and only requests carrying one of
+the addresses in `JIN_WEB_EMAILS`, so the sign-in is jin's. It listens on the
+VM's network interface, where the proxy reaches it: the header is trustworthy
+only from the proxy, so keep the proxy private (never `share set-public`), and
+share the VM with nobody you would not give jin to. With a manifest and icons,
+Chrome on Android offers to install it on the home screen. Live views have the
+same limit as in 2 until the web server relays them; re-run the script after
+updating jin on the VM.
+
+In 1 and 2, the tailnet is the authentication: anyone who can reach the port
 can use jin as you. Keep the machine out of shared tailnet ACLs, and never use
 `tailscale funnel`, which puts it on the public internet. A name in
 `JIN_WEB_HOSTS` is trusted as fully as 127.0.0.1, so list only names that
