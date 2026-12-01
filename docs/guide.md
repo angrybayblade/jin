@@ -151,6 +151,11 @@ its detail in the side panel.
   settings.
 - **Home** makes the machine the home for your chats, desk, docs and memory (see
   [Getting started](getting-started.md#5-make-a-machine-your-home-optional)).
+  **Reach your machines** (on the home's panel, off by default) gives the home a key of its own and
+  puts it on every machine set up from this one, and on each you add later, so the home (and jin
+  on your phone) reaches them while this machine sleeps. The key carries no forwarding and is
+  labelled `jin-hub`; the machines cannot reach each other. If the home were compromised, they
+  would be: turning it off takes the key off every machine.
 
 ## Settings
 

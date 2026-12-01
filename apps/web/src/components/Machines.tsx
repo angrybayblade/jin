@@ -9,8 +9,8 @@ import {
   addMachine,
   cancelMachineSignIn,
   checkMachineAuth,
-  hubKey,
-  connectHomeToMachines,
+  getHub,
+  setHub,
   setMachineHome,
   detectMachineWorkspaces,
   getMachine,
@@ -33,7 +33,7 @@ import {
 } from "@/lib/actions";
 import { AddPortPanel, PortList, PortPanel } from "@/components/MachinePorts";
 import { AddWorkspacePanel, useWorkspaceList, WorkspaceList, WorkspacePanel, type WorkspaceCtl, type WorkspaceRow } from "@/components/MachineWorkspaces";
-import type { HomeMoved, Machine, MachineAuth, MachineStep, SetupState, WorkspaceProviderView } from "@/lib/daemon";
+import type { HomeMoved, HubView, Machine, MachineAuth, MachineStep, SetupState, WorkspaceProviderView } from "@/lib/daemon";
 import { useArmedConfirm } from "@/lib/confirm";
 
 
@@ -415,10 +415,9 @@ function HomeRow({ machine, picked, onPick }: { machine: Machine; picked: boolea
 /** The home in the side panel: making this machine the home, or, once it is, its key and connections, and bringing the home back. */
 function HomePanel({ machine, current, refresh }: { machine: Machine; current: string; refresh: () => void }) {
   const router = useRouter();
-  const [key, setKey] = useState<string | null>(null);
-  const [connected, setConnected] = useState<{ id: string; ok: boolean; error?: string }[] | null>(null);
+  const [hub, setHubView] = useState<HubView | null>(null);
   const [moved, setMoved] = useState<HomeMoved | null>(null);
-  const [busy, setBusy] = useState<"switch" | "stop" | "key" | "connect" | null>(null);
+  const [busy, setBusy] = useState<"switch" | "stop" | "hub" | null>(null);
   const [armed, setArmed] = useState<"switch" | "stop" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const run = async <T,>(what: NonNullable<typeof busy>, p: Promise<T | { error: string }>, done: (v: T) => void) => {
@@ -432,6 +431,18 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
     router.refresh();
   };
   const last = moved ?? machine.lastMove?.moved ?? null;
+  // The hub setting, and which machines the home reaches (asked again while the panel is open).
+  useEffect(() => {
+    if (!machine.home) return;
+    let live = true;
+    const load = () => void getHub(machine.id).then((r) => live && !("error" in r) && setHubView(r));
+    load();
+    const t = setInterval(load, 10_000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [machine.id, machine.home]);
   if (!machine.home) {
     return (
       <SidePanel
@@ -507,44 +518,40 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
           )}
         </li>
         <li className="home-step">
-          <span className="home-step-icon">{key ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
+          <span className="home-step-icon">{hub?.on ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
           <div className="home-step-text">
-            <span>Give {machine.label} its own key</span>
-            <span className="meta">so it can reach your other machines while this one sleeps</span>
+            <span>Reach your machines</span>
+            <span className="meta">
+              {hub?.on ? `${hub.machines.filter((m) => m.reached).length} of ${hub.machines.length} reached from ${machine.label}` : `from ${machine.label}, while this machine sleeps`}
+            </span>
           </div>
-          {!key && (
-            <button type="button" className="button small" disabled={busy !== null} onClick={() => void run("key", hubKey(machine.id), (r) => setKey(r.publicKey))}>
-              Show key
-            </button>
-          )}
-          {key && (
-            <div className="home-step-detail">
-              <div className="home-key">
-                <code className="home-key-text">{key}</code>
-                <CopyButton text={key} />
-              </div>
-              <p className="meta">Add it to your exe.dev account's SSH keys (or each machine's ~/.ssh/authorized_keys). It was made on {machine.label} and never leaves it.</p>
-            </div>
-          )}
-        </li>
-        <li className="home-step">
-          <span className="home-step-icon">{connected ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
-          <div className="home-step-text">
-            <span>Connect {machine.label} to your other machines</span>
-            <span className="meta">with its own key, once that is on them</span>
-          </div>
-          <button type="button" className="button small" disabled={busy !== null} onClick={() => void run("connect", connectHomeToMachines(machine.id), (r) => setConnected(r.machines))}>
-            {busy === "connect" ? <LoaderCircle size={12} className="spin" /> : null} {connected ? "Again" : "Connect"}
+          <button
+            type="button"
+            className={`button small${hub?.on ? " quiet" : ""}`}
+            disabled={busy !== null || !hub}
+            onClick={() => void run("hub", setHub(machine.id, !hub?.on), (r) => setHubView(r))}
+            title={hub?.on ? `Take ${machine.label}'s key off your machines` : `Put ${machine.label}'s own key on your machines`}
+          >
+            {busy === "hub" ? <LoaderCircle size={12} className="spin" /> : null} {hub?.on ? "Turn off" : "Turn on"}
           </button>
-          {connected && (
-            <div className="home-step-detail">
-              {connected.map((r) => (
-                <p key={r.id} className={r.ok ? "meta" : "machine-error"}>
-                  {r.id}: {r.ok ? `${machine.label} is connecting to it` : r.error}
-                </p>
-              ))}
-            </div>
-          )}
+          <div className="home-step-detail">
+            <p className="meta">
+              {hub?.on
+                ? `New machines get ${machine.label}'s key too; removing one takes it off. If ${machine.label} were compromised, they would be: turning this off takes the key off every machine.`
+                : `${machine.label} gets its own key, put on each machine (no forwarding, labelled jin-hub) and on every one you add. The machines cannot reach each other; if ${machine.label} were compromised, they would be.`}
+            </p>
+            {hub?.on && (
+              <ul className="hub-machines">
+                {hub.machines.map((m) => (
+                  <li key={m.id} className="hub-machine">
+                    <span className={`machine-dot ${m.reached ? "is-ok" : m.error ? "is-bad" : "is-busy"}`} />
+                    <span className="hub-machine-name">{m.label}</span>
+                    <span className={m.error ? "machine-error hub-machine-state" : "meta hub-machine-state"}>{m.reached ? `reached by ${machine.label}` : (m.error ?? "connecting…")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </li>
       </ul>
       </section>

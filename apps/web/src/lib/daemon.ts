@@ -270,6 +270,13 @@ export interface RunChoice {
 export type AgentId = "claude" | "codex" | "pi" | "opencode";
 
 /** A machine's agents: which are installed, and which one new tabs start. */
+/** The hub setting: whether this jin's home reaches your machines itself (SSH, its own key), and which it reaches. */
+export interface HubView {
+  on: boolean;
+  home: string;
+  machines: { id: string; label: string; reached: boolean; error: string | null }[];
+}
+
 export interface MachineAgents {
   default: AgentId;
   /** problem: why jin will not run it here (a version it has not checked its hooks against). */

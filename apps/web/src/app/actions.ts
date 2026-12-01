@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -750,20 +750,19 @@ export async function setMachineHome(id: string, home: boolean): Promise<{ moved
   }
 }
 
-/** The hub's own SSH key (made there if it has none): add its public half to your exe.dev account. */
-export async function hubKey(id: string): Promise<{ publicKey: string } | { error: string }> {
+/** The hub setting for this jin's home: whether it reaches your machines itself, and which it reaches. */
+export async function getHub(id: string): Promise<HubView | { error: string }> {
   try {
-    return await daemon<{ publicKey: string }>(machinePath(id, "/hub-key"), { method: "POST", local: true });
+    return await daemon<HubView>(machinePath(id, "/hub"), { local: true });
   } catch (err) {
     return fail(err);
   }
 }
 
-/** Copy this machine's chats and feed to the home, and ask the home to reach the other machines itself. */
-/** Ask the home to reach this jin's other machines itself (its own key must be on them first). */
-export async function connectHomeToMachines(id: string): Promise<{ machines: { id: string; ok: boolean; error?: string }[] } | { error: string }> {
+/** Turn the hub setting on (the home's key goes on every machine, the home takes them) or off (all of it undone). */
+export async function setHub(id: string, on: boolean): Promise<HubView | { error: string }> {
   try {
-    return await daemon<{ machines: { id: string; ok: boolean; error?: string }[] }>(machinePath(id, "/move"), { method: "POST", local: true, timeoutMs: 120_000 });
+    return await daemon<HubView>(machinePath(id, "/hub"), { method: "PUT", json: { on }, local: true, timeoutMs: 180_000 });
   } catch (err) {
     return fail(err);
   }

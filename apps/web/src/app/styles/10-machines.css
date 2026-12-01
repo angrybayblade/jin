@@ -1167,3 +1167,28 @@ p.machine-auth-body {
     grid-template-columns: auto auto minmax(0, 1fr) auto;
   }
 }
+
+/* The hub setting: each machine the home should reach, on one line. */
+.hub-machines {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.hub-machine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 24px;
+}
+.hub-machine-name {
+  flex: none;
+}
+.hub-machine-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
