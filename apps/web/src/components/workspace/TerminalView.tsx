@@ -208,7 +208,36 @@ export function TerminalView({
       fitRef.current = resize;
       const observer = new ResizeObserver(resize);
       observer.observe(host.current);
+
+      // A touch screen: a one-finger swipe scrolls as the wheel does (the scrollback, or the program
+      // when it takes the mouse or a full screen), instead of nothing.
+      const box = host.current;
+      const screen = box.querySelector(".xterm-screen") ?? box;
+      let lastY: number | null = null;
+      const touchStart = (e: TouchEvent) => {
+        lastY = e.touches.length === 1 ? e.touches[0]!.clientY : null;
+      };
+      const touchMove = (e: TouchEvent) => {
+        if (lastY === null || e.touches.length !== 1) return;
+        const y = e.touches[0]!.clientY;
+        const dy = lastY - y;
+        if (Math.abs(dy) < 2) return;
+        lastY = y;
+        e.preventDefault();
+        screen.dispatchEvent(new WheelEvent("wheel", { deltaY: dy, deltaMode: WheelEvent.DOM_DELTA_PIXEL, bubbles: true, cancelable: true }));
+      };
+      const touchEnd = () => {
+        lastY = null;
+      };
+      box.addEventListener("touchstart", touchStart, { passive: true });
+      box.addEventListener("touchmove", touchMove, { passive: false });
+      box.addEventListener("touchend", touchEnd);
+      box.addEventListener("touchcancel", touchEnd);
       cleanup = () => {
+        box.removeEventListener("touchstart", touchStart);
+        box.removeEventListener("touchmove", touchMove);
+        box.removeEventListener("touchend", touchEnd);
+        box.removeEventListener("touchcancel", touchEnd);
         observer.disconnect();
         input.dispose();
         binary.dispose();

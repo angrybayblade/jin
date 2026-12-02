@@ -852,7 +852,8 @@ function NewTab({ agentLabel, agents, onAgent, onShell, onDoc, onRoom, onRestore
   };
   return (
     <div className="tab-new" onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
-      <button type="button" className="term-tab-new" onClick={pick(() => onAgent())} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for another agent, a terminal or a document; right-click for archived sessions)`}>
+      {/* A phone has no hover: a tap opens the menu (a session of the default agent is its first row). */}
+      <button type="button" className="term-tab-new" onClick={() => (isPhone() ? setOpen(true) : pick(() => onAgent())())} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for another agent, a terminal or a document; right-click for archived sessions)`}>
         <Plus size={14} />
       </button>
       {open && (

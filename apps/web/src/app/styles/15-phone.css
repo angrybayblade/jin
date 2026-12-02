@@ -55,27 +55,32 @@
   .drawer-backdrop {
     display: none !important;
   }
-  /* jin's chat / the desk, then the three screens, then back and forward. */
-  .sidebar-top > span:has(.view-switch) {
+  /* Six buttons, evenly spaced: back, jin's chat / the desk, the three screens, forward. */
+  .sidebar-top {
+    justify-content: space-evenly;
+  }
+  .sidebar-top > span:has(.history-buttons),
+  .sidebar-top > span:has(.screen-buttons),
+  .history-buttons,
+  .screen-buttons {
+    display: contents !important;
+  }
+  .history-buttons > button:first-child {
     order: 1;
   }
-  .sidebar-top > span:has(.screen-buttons) {
+  .sidebar-top > span:has(.view-switch) {
     order: 2;
   }
-  .sidebar-top > span:has(.history-buttons) {
+  .screen-buttons > button {
     order: 3;
+  }
+  .history-buttons > button:last-child {
+    order: 4;
   }
   .sidebar-top .button.icon-only {
     width: var(--m-tap);
     height: var(--m-tap);
     min-height: var(--m-tap);
-  }
-  .screen-buttons {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-panel);
-    background: var(--surface);
   }
   .screen-button.is-current {
     background: var(--accent-tint);
@@ -100,6 +105,14 @@
   }
   .phone-only {
     display: contents;
+  }
+  /* Menus span the screen, a little below what opened them. */
+  .context-menu {
+    left: var(--space-2) !important;
+    right: var(--space-2);
+    min-width: 0;
+    max-width: none;
+    margin-top: var(--space-2);
   }
   .sidebar-drawer :is(.nav-item, .nav-archived-toggle) {
     min-height: 32px;
