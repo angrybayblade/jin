@@ -206,18 +206,23 @@
     align-self: center;
     margin-left: auto;
   }
+  /* The tab bar: as much room above and below a tab's name as beside it (8px), and around the tabs. */
   .task-bar .button.icon-only {
-    width: var(--m-target);
-    height: var(--m-target);
-    min-height: var(--m-target);
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
   }
   .task-tabs .term-tab {
-    height: var(--m-target);
+    height: 28px;
+    padding: 0 4px 0 8px;
+  }
+  .task-tabs .term-tab.is-closeless {
+    padding-right: 8px;
   }
   .term-tab-new,
   .file-tab-close {
-    min-width: var(--m-target);
-    min-height: var(--m-target);
+    min-width: 28px;
+    min-height: 28px;
   }
 
   /* Headers: the title truncates, the actions keep their room. */
@@ -228,7 +233,8 @@
     padding: 0 var(--space-2) 0 var(--space-3);
   }
   .pane-header.has-tabs {
-    padding: 0 var(--space-1);
+    min-height: 44px;
+    padding: 0 var(--space-2);
   }
   /* The title takes what the actions leave (at least 10rem, else the actions wrap under it);
      its meta (a path, a count) gives way before the name does. */
