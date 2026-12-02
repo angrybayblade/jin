@@ -250,6 +250,17 @@ streams go through the web server's relay over the same HTTPS connection, with
 the same checks; no SSH or daemon port is reached from the phone. Re-run the
 script after updating jin on the VM.
 
+**jin's own sign-in, from another device.** Behind the proxy's sign-in, jin asks
+for its own: a TOTP code from your authenticator (or a recovery code), then a
+session cookie for that device (`HttpOnly`, `Secure`, `SameSite=Strict`, 30
+days). Every request not addressed to loopback needs it, pages, actions and the
+relay alike; until it is set up, jin does not open from another device at all. A
+code is good for the step around now and only once; five wrong codes in ten
+minutes lock it for fifteen. It is set up, and turned off, only from jin's own
+pages on loopback (your Mac's app), on the home's panel, with recovery codes and
+the devices signed in (**Sign out everywhere**); the secret and the sessions are
+in `$JIN_HOME/login.json` (mode 0600) on the machine whose web server is reached.
+
 **The home reaching your machines (the hub setting) and the kill switch.** With
 "Reach your machines" on, the home holds a key of its own into every machine set
 up from this one: a line in `authorized_keys` (no agent or X11 forwarding,
