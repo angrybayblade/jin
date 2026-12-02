@@ -217,6 +217,56 @@ test(
   60_000,
 );
 
+test("S05 jin opened from another device asks for a code (TOTP) first; one code per step, a lock after five wrong ones, loopback never asks", async () => {
+  expect(built).toBe(true);
+  // The gate and the sign-in read their settings and the sign-in file: run them in a process of their own, as the web server would.
+  const probe = (script: string) => {
+    const run = Bun.spawnSync(["bun", "-e", script], { cwd: WEB, env: { ...process.env, JIN_HOME: env.home, JIN_WEB_HOSTS: "phone.example" }, stdout: "pipe", stderr: "pipe" });
+    if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+    return JSON.parse(run.stdout.toString().trim().split("\n").at(-1)!);
+  };
+  const at = `
+    import { NextRequest } from "next/server";
+    import { proxy } from "./src/proxy";
+    const at = (host, path, init = {}) => { const r = proxy(new NextRequest("http://x" + path, { ...init, headers: { host, ...(init.headers ?? {}) } })); return [r.status, r.headers.get("location")]; };
+  `;
+  // Not set up: from another device, pages go to the sign-in, which itself loads; an action is refused. Loopback is as before.
+  expect(probe(`${at} console.log(JSON.stringify([at("phone.example", "/desk"), at("phone.example", "/login"), at("phone.example", "/desk", { method: "POST", headers: { "next-action": "x" } }), at("127.0.0.1", "/desk")]))`)).toEqual([
+    [307, "/login?next=%2Fdesk"],
+    [200, null],
+    [401, null],
+    [200, null],
+  ]);
+  // Set up (from jin on loopback): the secret, once.
+  const { secret, recovery } = await d.json<{ secret: string; recovery: string[] }>("/api/login/enrol", { method: "POST" });
+  expect(secret).toMatch(/^[A-Z2-7]{32}$/);
+  expect(recovery).toHaveLength(8);
+  const code = () => probe(`import { totp } from "./src/lib/login"; console.log(JSON.stringify(totp(${JSON.stringify(secret)}, Math.floor(Date.now() / 30000))))`) as string;
+  // Signing in through the real route: the cookie, HttpOnly, Secure, SameSite=Strict.
+  const signIn = (c: string) => fetch(`${WEB_ORIGIN}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: c }) });
+  const good = code();
+  const ok = await signIn(good);
+  expect(ok.status).toBe(200);
+  const cookie = ok.headers.get("set-cookie") ?? "";
+  expect(cookie).toMatch(/^jin_session=[\w-]+\.[\w-]+;/);
+  for (const flag of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"]) expect(cookie).toContain(flag);
+  const jar = cookie.split(";")[0]!;
+  // With it, the device opens pages; the same code again is refused (one use per step).
+  expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([200, null]);
+  expect((await signIn(good)).status).toBe(401);
+  // A recovery code works once.
+  expect((await signIn(recovery[0]!)).status).toBe(200);
+  expect((await signIn(recovery[0]!)).status).toBe(401);
+  // Five wrong codes in a row lock it (even a right code then waits); the recovery code's reuse above was the first.
+  for (let i = 0; i < 3; i++) expect((await signIn("000000")).status).toBe(401);
+  expect((await signIn("000000")).status).toBe(429);
+  expect((await signIn(code())).status).toBe(429);
+  // Signing every device out: the cookie is no good any more.
+  await d.json("/api/login/sign-out-everywhere", { method: "POST" });
+  expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([307, "/login?next=%2Fdesk"]);
+  await d.api("/api/login", { method: "DELETE" });
+});
+
 test("S03 behind a signing-in proxy (JIN_WEB_EMAILS), only the listed exe.dev accounts get in, whatever host a request names", async () => {
   // The gate reads its settings when it loads: run it in a process of its own, with them set.
   const probe = `
@@ -225,10 +275,10 @@ test("S03 behind a signing-in proxy (JIN_WEB_EMAILS), only the listed exe.dev ac
     const at = (host, email) => proxy(new NextRequest("http://x/desk", { headers: { host, ...(email ? { "x-exedev-email": email } : {}) } })).status;
     console.log(JSON.stringify([at("jinoa.exe.xyz", "You@Example.com"), at("jinoa.exe.xyz"), at("jinoa.exe.xyz", "other@example.com"), at("127.0.0.1"), at("evil.example", "you@example.com")]));
   `;
-  const run = Bun.spawnSync(["bun", "-e", probe], { cwd: WEB, env: { ...process.env, JIN_WEB_HOSTS: "jinoa.exe.xyz", JIN_WEB_EMAILS: "you@example.com" }, stdout: "pipe", stderr: "pipe" });
+  const run = Bun.spawnSync(["bun", "-e", probe], { cwd: WEB, env: { ...process.env, JIN_HOME: env.home, JIN_WEB_HOSTS: "jinoa.exe.xyz", JIN_WEB_EMAILS: "you@example.com" }, stdout: "pipe", stderr: "pipe" });
   if (run.exitCode !== 0) throw new Error(run.stderr.toString());
-  // Signed in as you: through. No sign-in, another account, even loopback: refused. Another host: refused first.
-  expect(JSON.parse(run.stdout.toString().trim().split("\n").at(-1)!)).toEqual([200, 403, 403, 403, 421]);
+  // Signed in to exe.dev as you: through the gate, to jin's own sign-in (S05). No exe.dev sign-in, another account, even loopback: refused. Another host: refused first.
+  expect(JSON.parse(run.stdout.toString().trim().split("\n").at(-1)!)).toEqual([307, 403, 403, 403, 421]);
 });
 
 test(

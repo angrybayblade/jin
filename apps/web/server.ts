@@ -21,7 +21,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import next from "next";
-import { hostOf, refusal } from "./src/gate";
+import { hostOf, isLoopback, refusal } from "./src/gate";
+import { signedIn } from "./src/lib/login";
 
 const argv = process.argv.slice(2);
 const flag = (...names: string[]) => {
@@ -81,6 +82,8 @@ server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
   const host = one(req.headers.host);
   const no = refusal(host, one(req.headers["x-exedev-email"]));
   if (no) return refuse(socket, no.status === 421 ? "421 Misdirected Request" : "403 Forbidden", no.text);
+  // From another device, only a signed-in one (the same sign-in as the pages).
+  if (!isLoopback(host) && !signedIn(one(req.headers.cookie))) return refuse(socket, "401 Unauthorized", "sign in first");
   // A page on another site opening a socket here (cross-site WebSocket hijacking): its origin names that site.
   const origin = one(req.headers.origin);
   let from: string | null = null;

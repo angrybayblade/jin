@@ -30,6 +30,9 @@ export function hostOf(header: string | null | undefined): string {
   return h.replace(/:\d+$/, "");
 }
 
+/** Addressed to this machine's own loopback (jin opened here, or through an SSH tunnel): no sign-in asked. */
+export const isLoopback = (header: string | null | undefined) => LOOPBACK.has(hostOf(header));
+
 export const allowedHost = (header: string | null | undefined) => {
   const host = hostOf(header);
   return LOOPBACK.has(host) || extraHosts.has(host);
