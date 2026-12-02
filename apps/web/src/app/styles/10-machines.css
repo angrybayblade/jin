@@ -309,6 +309,11 @@
   font-size: 11px;
   color: var(--muted);
 }
+/* A machine after another's tasks starts a group of its own: room above it. */
+.nav-item + .nav-machine,
+.nav-machine + .nav-machine {
+  margin-top: var(--space-4);
+}
 .nav-machine.is-current {
   margin-top: 0;
 }
