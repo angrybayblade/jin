@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -767,6 +767,51 @@ export async function setMachineHome(id: string, home: boolean): Promise<{ moved
     const r = await daemon<{ moved: HomeMoved | null }>(machinePath(id, "/home"), { method: "POST", json: { home }, local: true, timeoutMs: 600_000 });
     revalidatePath("/", "layout");
     return { moved: r.moved };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+// ---------------------------------------------------------------- the sign-in from other devices
+
+/** Asked from this jin's own pages on loopback only: whoever is signed in from elsewhere cannot enrol their own authenticator, or turn the sign-in off. */
+async function fromHere(): Promise<boolean> {
+  const { isLoopback } = await import("@/gate");
+  return isLoopback((await (await import("next/headers")).headers()).get("host"));
+}
+const notHere = { error: "Set this up from jin on your Mac (it cannot be changed from another device)." };
+
+export async function loginStatus(): Promise<LoginStatus | { error: string }> {
+  try {
+    return await daemon<LoginStatus>("/api/login");
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Set up the sign-in (or again: a new secret and codes, every device signed out). The secret and recovery codes are shown once. */
+export async function enrolLogin(): Promise<{ secret: string; uri: string; recovery: string[] } | { error: string }> {
+  if (!(await fromHere())) return notHere;
+  try {
+    return await daemon<{ secret: string; uri: string; recovery: string[] }>("/api/login/enrol", { method: "POST" });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function signOutEverywhere(): Promise<{ ok: true } | { error: string }> {
+  try {
+    return await daemon<{ ok: true }>("/api/login/sign-out-everywhere", { method: "POST" });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Turn the sign-in off: jin is then not opened from another device at all. */
+export async function turnOffLogin(): Promise<{ enrolled: false } | { error: string }> {
+  if (!(await fromHere())) return notHere;
+  try {
+    return await daemon<{ enrolled: false }>("/api/login", { method: "DELETE" });
   } catch (err) {
     return fail(err);
   }

@@ -5,12 +5,17 @@ import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor,
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { renderSVG } from "uqr";
 import {
   addMachine,
   cancelMachineSignIn,
   checkMachineAuth,
   getHub,
   setHub,
+  loginStatus,
+  enrolLogin,
+  signOutEverywhere,
+  turnOffLogin,
   isolateMachine,
   clearMachineIsolation,
   setMachineHome,
@@ -35,7 +40,7 @@ import {
 } from "@/lib/actions";
 import { AddPortPanel, PortList, PortPanel } from "@/components/MachinePorts";
 import { AddWorkspacePanel, useWorkspaceList, WorkspaceList, WorkspacePanel, type WorkspaceCtl, type WorkspaceRow } from "@/components/MachineWorkspaces";
-import type { HomeMoved, HubView, Machine, MachineAuth, MachineStep, SetupState, WorkspaceProviderView } from "@/lib/daemon";
+import type { HomeMoved, HubView, LoginStatus, Machine, MachineAuth, MachineStep, SetupState, WorkspaceProviderView } from "@/lib/daemon";
 import { useArmedConfirm } from "@/lib/confirm";
 
 
@@ -559,10 +564,100 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
             )}
           </div>
         </li>
+        <LoginStep home={machine.label} />
       </ul>
       </section>
       {error && <p className="machine-error">{error}</p>}
     </SidePanel>
+  );
+}
+
+/**
+ * The sign-in for jin opened from another device (the phone, at the home's address): a code from
+ * your authenticator. Set up here, on this machine (the secret and recovery codes shown once).
+ */
+function LoginStep({ home }: { home: string }) {
+  const [status, setStatus] = useState<LoginStatus | null>(null);
+  const [shown, setShown] = useState<{ secret: string; uri: string; recovery: string[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState<"again" | "off" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => void loginStatus().then((r) => ("error" in r ? setError(r.error) : setStatus(r))), []);
+  useEffect(load, [load]);
+  const run = async <T,>(p: Promise<T | { error: string }>, done: (v: T) => void) => {
+    setBusy(true);
+    setError(null);
+    setArmed(null);
+    const r = await p;
+    setBusy(false);
+    if (r && typeof r === "object" && "error" in r) setError((r as { error: string }).error);
+    else done(r as T);
+    load();
+  };
+  const enrol = () => void run(enrolLogin(), setShown);
+  return (
+    <li className="home-step">
+      <span className="home-step-icon">{status?.enrolled ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
+      <div className="home-step-text">
+        <span>Sign-in from other devices</span>
+        <span className="meta">
+          {status?.enrolled
+            ? `a code from your authenticator · ${status.devices.length} device${status.devices.length === 1 ? "" : "s"} signed in · ${status.recoveryLeft} recovery code${status.recoveryLeft === 1 ? "" : "s"} left`
+            : `jin on ${home} opens on another device only after a code`}
+        </span>
+      </div>
+      {!status?.enrolled && !shown && (
+        <button type="button" className="button small" disabled={busy || !status} onClick={enrol}>
+          {busy ? <LoaderCircle size={12} className="spin" /> : null} Set up
+        </button>
+      )}
+      <div className="home-step-detail">
+        {shown ? (
+          <div className="login-enrol">
+            <p className="meta">Scan this with your authenticator (1Password, Google Authenticator, Authy…), or type the key in. Then keep the recovery codes somewhere safe: each signs in once if you lose the authenticator. Neither is shown again.</p>
+            <div className="login-qr" dangerouslySetInnerHTML={{ __html: renderSVG(shown.uri, { border: 1 }) }} />
+            <div className="home-key">
+              <code className="home-key-text login-secret">{shown.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              <CopyButton text={shown.secret} />
+            </div>
+            <div className="home-key">
+              <code className="home-key-text login-recovery">{shown.recovery.join("\n")}</code>
+              <CopyButton text={shown.recovery.join("\n")} />
+            </div>
+            <button type="button" className="button small primary" onClick={() => setShown(null)}>
+              I saved them
+            </button>
+          </div>
+        ) : status?.enrolled ? (
+          <>
+            {status.lockedUntil && <p className="machine-notice">Locked after wrong codes until {new Date(status.lockedUntil).toLocaleTimeString()}.</p>}
+            {status.devices.length > 0 && (
+              <ul className="hub-machines">
+                {status.devices.map((d) => (
+                  <li key={d.id} className="hub-machine">
+                    <span className="machine-dot is-ok" />
+                    <span className="hub-machine-name">{/iPhone|Android|Mobile/i.test(d.agent) ? "Phone" : "Browser"}</span>
+                    <span className="meta hub-machine-state">since {new Date(d.createdAt).toLocaleDateString()}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="login-actions">
+              <button type="button" className="button small quiet" disabled={busy || !status.devices.length} onClick={() => void run(signOutEverywhere(), () => {})}>
+                Sign out everywhere
+              </button>
+              <button type="button" className={`button small quiet ${armed === "again" ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === "again" ? enrol() : setArmed("again"))} title="A new key and new recovery codes; every device signs in again">
+                {armed === "again" ? "Click again: a new key" : "Set up again"}
+              </button>
+              <button type="button" className={`button small quiet ${armed === "off" ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === "off" ? void run(turnOffLogin(), () => {}) : setArmed("off"))} title={`Then jin on ${home} does not open on another device at all`}>
+                {armed === "off" ? "Click again to turn off" : "Turn off"}
+              </button>
+            </div>
+          </>
+        ) : null}
+        {error && <p className="machine-error">{error}</p>}
+      </div>
+    </li>
   );
 }
 

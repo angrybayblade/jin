@@ -639,14 +639,14 @@ p.machine-auth-body {
 .home-step-icon {
   display: inline-flex;
 }
+/* A step: its name on one line, what it is on the next (each cut short rather than wrapped). */
 .home-step-text {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  display: grid;
+  gap: 1px;
   min-width: 0;
   font-size: var(--type-meta);
 }
-.home-step-text .meta {
+.home-step-text > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1221,4 +1221,39 @@ p.machine-auth-body {
 }
 .revoke-name {
   font-weight: var(--weight-secondary);
+}
+
+/* Setting up the sign-in from other devices: the QR code, the key, the recovery codes. */
+.login-enrol {
+  display: grid;
+  gap: var(--space-2);
+}
+.login-qr {
+  width: 180px;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background: #ffffff;
+}
+.login-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.login-recovery {
+  white-space: pre;
+}
+.login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* The TOTP key is typed in by hand too: all of it shows, wrapping. */
+.home-key-text.login-secret {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.login-enrol > .button {
+  justify-self: start;
 }

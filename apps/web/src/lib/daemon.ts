@@ -270,6 +270,15 @@ export interface RunChoice {
 export type AgentId = "claude" | "codex" | "pi" | "opencode";
 
 /** A machine's agents: which are installed, and which one new tabs start. */
+/** The sign-in for jin from other devices (on the home, whose web server is reached): whether it is set up, and the devices signed in. */
+export interface LoginStatus {
+  enrolled: boolean;
+  enrolledAt: string | null;
+  recoveryLeft: number;
+  lockedUntil: string | null;
+  devices: { id: string; createdAt: string; agent: string }[];
+}
+
 /** The hub setting: whether this jin's home reaches your machines itself (SSH, its own key), and which it reaches. */
 export interface HubView {
   on: boolean;
@@ -409,7 +418,7 @@ export async function currentMachine(): Promise<string> {
 }
 
 /** What lives on the home (hub) rather than on the machine a task page shows. */
-const HOME_PATH = /^\/api\/(sessions|chats|approvals|feed|collect|desks|presence|notifications|composio|event-hooks|skills|chat-skills|mentions|models|docs|memory|views\/chat|views\/doc|views\/shell)(\/|\?|$)/;
+const HOME_PATH = /^\/api\/(sessions|chats|approvals|feed|collect|desks|presence|notifications|composio|event-hooks|skills|chat-skills|mentions|models|docs|memory|login|views\/chat|views\/doc|views\/shell)(\/|\?|$)/;
 function machineFor(path: string, init: { json?: unknown }): string | null {
   if (HOME_PATH.test(path)) return homeMachine();
   // A websocket ticket goes where its socket is: a chat's stream to the home.
