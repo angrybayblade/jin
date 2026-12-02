@@ -27,7 +27,8 @@ afterAll(async () => {
 async function startWeb() {
   web = Bun.spawn(["bun", "run", "start"], {
     cwd: WEB,
-    env: { ...process.env, PORT: WEB_PORT, JIN_HOME: env.home, JIN_WEB_DIST: WEB_DIST },
+    // phone.example: jin as another device reaches it (S05), through the real server.
+    env: { ...process.env, PORT: WEB_PORT, JIN_HOME: env.home, JIN_WEB_DIST: WEB_DIST, JIN_WEB_HOSTS: "phone.example" },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -232,11 +233,16 @@ test("S05 jin opened from another device asks for a code (TOTP) first; one code 
   `;
   // Not set up: from another device, pages go to the sign-in, which itself loads; an action is refused. Loopback is as before.
   expect(probe(`${at} console.log(JSON.stringify([at("phone.example", "/desk"), at("phone.example", "/login"), at("phone.example", "/desk", { method: "POST", headers: { "next-action": "x" } }), at("127.0.0.1", "/desk")]))`)).toEqual([
-    [307, "/login?next=%2Fdesk"],
+    [307, "http://phone.example/login?next=%2Fdesk"],
     [200, null],
     [401, null],
     [200, null],
   ]);
+  // Through the real server (Next's own middleware), behind an https proxy: to the sign-in, on the address the browser used.
+  const real = await fetch(`${WEB_ORIGIN}/desk`, { redirect: "manual", headers: { host: "phone.example", "x-forwarded-proto": "https" } });
+  expect(real.status).toBe(307);
+  expect(real.headers.get("location")).toBe("https://phone.example/login?next=%2Fdesk");
+  expect((await fetch(`${WEB_ORIGIN}/login`, { headers: { host: "phone.example" } })).status).toBe(200);
   // Set up (from jin on loopback): the secret, once.
   const { secret, recovery } = await d.json<{ secret: string; recovery: string[] }>("/api/login/enrol", { method: "POST" });
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
@@ -263,7 +269,7 @@ test("S05 jin opened from another device asks for a code (TOTP) first; one code 
   expect((await signIn(code())).status).toBe(429);
   // Signing every device out: the cookie is no good any more.
   await d.json("/api/login/sign-out-everywhere", { method: "POST" });
-  expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([307, "/login?next=%2Fdesk"]);
+  expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([307, "http://phone.example/login?next=%2Fdesk"]);
   await d.api("/api/login", { method: "DELETE" });
 });
 

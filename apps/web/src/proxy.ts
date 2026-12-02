@@ -26,7 +26,11 @@ export function proxy(req: NextRequest) {
   if (!isLoopback(req.headers.get("host")) && !OPEN.test(path) && !signedIn(req.headers.get("cookie"))) {
     // A page: to the sign-in, and back after it. An action, a data fetch: refused.
     if (req.method === "GET" && !req.headers.get("rsc") && !req.headers.get("next-action")) {
-      return new NextResponse(null, { status: 307, headers: { location: `/login?next=${encodeURIComponent(path + req.nextUrl.search)}` } });
+      // Absolute, on the address the browser used (Next takes no relative redirect here).
+      const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || req.nextUrl.protocol.replace(/:$/, "");
+      const to = new URL(`${proto}://${req.headers.get("host")}/login`);
+      to.searchParams.set("next", path + req.nextUrl.search);
+      return NextResponse.redirect(to, 307);
     }
     return new NextResponse("Sign in first.", { status: 401, headers: { "content-type": "text/plain" } });
   }
