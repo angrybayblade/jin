@@ -61,6 +61,7 @@ import { prRoutes, rollup, TaskPRs } from "./prs";
 import { liveNotifies, Notifier, notifyRoutes, watchForNotifications } from "./notify";
 import { Terminals, terminalRoutes, type AttachSocket } from "./terminals";
 import { Tickets } from "./tickets";
+import { loginRoutes } from "./login";
 
 const HOST = "127.0.0.1"; // never a public interface; reach a VM over SSH or Tailscale
 
@@ -132,6 +133,8 @@ feedRoutes(app.router, feed, tasks, app.workspaces, (i) => {
 fileRoutes(app.router, tasks);
 finderRoutes(app.router, new Finder(tasks));
 bobbyRoutes(app.router);
+// The sign-in for jin reached from another device (its web server checks the codes).
+loginRoutes(app.router, config.home, () => machines.identity?.label ?? "home");
 // @mentions in chats: every machine's tasks, PRs (gh) and Linear issues (Composio); set up below.
 let mentions: Mentions | null = null;
 // New chats are named by Claude Haiku (a stand-in under the scripted harness, in tests).
