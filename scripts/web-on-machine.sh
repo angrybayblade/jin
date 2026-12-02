@@ -38,7 +38,9 @@ app="$out/apps/web"
 cp -R "$web/$dist/static" "$app/$dist/static"
 cp -R "$web/public" "$app/public"
 cp "$web/server.ts" "$app/server.ts"
-mkdir -p "$app/src" && cp "$web/src/gate.ts" "$app/src/gate.ts"
+for f in src/gate.ts src/lib/login.ts; do mkdir -p "$app/$(dirname "$f")" && cp "$web/$f" "$app/$f"; done
+# Everything server.ts loads must be in the build: it fails here, not on the machine.
+(cd "$app" && bun build server.ts --target=bun --external next --outfile=/dev/null >/dev/null) || { echo "server.ts cannot load in the build" >&2; exit 1; }
 
 step "copying it to $ssh_host"
 ssh "$ssh_host" 'mkdir -p ~/.jin/web'
