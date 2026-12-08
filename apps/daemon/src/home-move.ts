@@ -64,6 +64,8 @@ export interface Moved {
   composio?: boolean;
   /** What the new home still needs for its desk ("composio": signing in to the composio CLI there). */
   needs?: string[];
+  /** The old home was gone: nothing moved; this machine went on with what it still held. */
+  lost?: boolean;
 }
 
 const tableExists = (db: Database, t: string) => Boolean(db.query("select 1 from sqlite_master where type = 'table' and name = ?").get(t));

@@ -919,9 +919,17 @@ export class Machines {
    * reverse line, and this returns only once it is up and this jin is attached there, so the
    * app does not switch to a home it cannot reach yet.
    */
-  async setHome(id: string, home: boolean): Promise<Moved | null> {
+  async setHome(id: string, home: boolean, opts: { force?: boolean } = {}): Promise<Moved | null> {
     const m = this.record(id);
     if (m.attached) throw new HttpError(400, "an attached machine cannot be a home");
+    // The home is gone (not answering) and you said go on without it: this machine takes the home
+    // back with what it still has, and then, if another machine is to be the home, hands it on.
+    const gone = (r: MachineRecord | null) => Boolean(r?.home) && this.tunnels.get(r!.id)?.state !== "up";
+    if (opts.force && !home && gone(m)) return this.abandonHome(id);
+    if (opts.force && home) {
+      const was = this.records().find((r) => r.home && r.id !== id) ?? null;
+      if (was && gone(was)) await this.abandonHome(was.id);
+    }
     const current = this.records().find((r) => r.home && r.id !== id) ?? null;
     if (home) {
       if (m.home) return null;
@@ -981,6 +989,29 @@ export class Machines {
     }
     // Only now is it the home (the app switches to it).
     this.update(id, { home: true });
+    return moved;
+  }
+
+  /**
+   * The home is gone (deleted, or not answering) and you chose to go on without it: this machine
+   * is the home again with what it still holds (from when it gave the home up; what the home
+   * gathered since stays there). Nothing is asked of the old home; its hub key comes off your
+   * exe.dev account where this machine can do that alone, and its record stays, marked not home.
+   */
+  private async abandonHome(id: string): Promise<Moved> {
+    const m = this.record(id);
+    const here = this.homeData;
+    if (!here) throw new HttpError(500, "this jin cannot take its home back");
+    if (m.hub && m.hubKey) {
+      const exe = this.records().filter((r) => r.id !== id && !r.attached && r.token && exeVm(r.host));
+      if (exe.length) await this.exeScope(m.hubKey, []).catch((err) => problems.add(`taking ${m.label}'s key off exe.dev`, err));
+    }
+    here.keep();
+    this.closeTunnel(id);
+    this.update(id, { home: false, hub: false, hubKey: null, reversePort: null });
+    const moved: Moved = { sessions: 0, transcripts: 0, feed: 0, docs: 0, memory: 0, files: 0, lost: true };
+    this.lastMove.set("local", { at: new Date().toISOString(), from: m.label, moved });
+    void this.openTunnel(id).catch(() => {});
     return moved;
   }
 
@@ -1694,8 +1725,8 @@ export function machineRoutes(router: Router, machines: Machines) {
     .on("POST", "/api/machines/:id/hub-key", async (_req, p) => json(await machines.call(p.id!, "POST", "/api/machines/key")))
     .on("POST", "/api/machines/:id/move", async (_req, p) => json(await machines.connectHomeToMachines(p.id!)))
     .on("POST", "/api/machines/:id/home", async (req, p) => {
-      const { home } = await body<{ home?: boolean }>(req);
-      const moved = await machines.setHome(p.id!, home !== false);
+      const { home, force } = await body<{ home?: boolean; force?: boolean }>(req);
+      const moved = await machines.setHome(p.id!, home !== false, { force: force === true });
       return json({ ...machines.view(p.id!), moved });
     })
     .on("POST", "/api/machines/:id/workspaces/detect", async (_req, p) => {

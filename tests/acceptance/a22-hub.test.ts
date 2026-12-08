@@ -208,4 +208,18 @@ test("A22 a machine becomes jin's home: what the home holds moves there, this ji
   expect(here.map((s) => s.id)).toContain(hubChat.id);
   expect(existsSync(join(env.home, "not-home"))).toBe(false);
   expect(existsSync(join(hubHome, ".jin", "not-home"))).toBe(true);
+
+  // A home that is gone (deleted, not answering): stopping waits for it, unless you go on without it.
+  await until(async () => (await d.json("/api/machines/hub")).connected, 30_000, "the hub connected again");
+  await d.json("/api/machines/hub/home", { method: "POST", json: { home: true } });
+  expect(existsSync(join(env.home, "not-home"))).toBe(true);
+  Bun.spawnSync(["pkill", "-f", join(hubHome, ".jin/app/apps/daemon/src/main.ts")]);
+  await until(async () => !(await d.json("/api/machines/hub")).connected, 30_000, "the home gone");
+  const waits = await d.api("/api/machines/hub/home", { method: "POST", json: { home: false } });
+  expect(waits.status).toBe(409);
+  // Going on without it: this machine is the home again with what it held, the old one marked not home.
+  const without = await d.json("/api/machines/hub/home", { method: "POST", json: { home: false, force: true } });
+  expect(without).toMatchObject({ home: false, moved: { lost: true } });
+  expect(existsSync(join(env.home, "not-home"))).toBe(false);
+  expect((await d.json("/api/sessions?kind=jin")).length).toBeGreaterThan(0);
 }, 600_000);
