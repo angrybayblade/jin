@@ -1257,3 +1257,7 @@ p.machine-auth-body {
 .login-enrol > .button {
   justify-self: start;
 }
+/* A panel's own action sits at its text's width. */
+.home-panel-body > .button {
+  justify-self: start;
+}

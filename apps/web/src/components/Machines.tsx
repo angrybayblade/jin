@@ -892,8 +892,91 @@ function AgentSide({ ag, machine, name }: { ag: ReturnType<typeof useMachineAgen
 const localSignIns: SignInActions = { where: "this machine", start: startSetupSignIn, cancel: cancelSetupSignIn, code: submitSetupSignInCode, install: installSetupTool };
 
 /** This machine, laid out as a remote machine is: what it is, its sign-ins and workspaces, and its coding agents beside them. */
-function LocalMachine() {
+/**
+ * This machine's line for the home: where jin's home is now. Another machine (always on), with
+ * bringing it back here; or this machine, with the machines that could take it over.
+ */
+function LocalHomeRow({ home, picked, onPick }: { home: Machine | null; picked: boolean; onPick: () => void }) {
+  return (
+    <section className="md-card">
+      <button type="button" className={`md-card-head ${picked ? "is-picked" : ""}`} onClick={onPick} aria-pressed={picked}>
+        <h3>Home</h3>
+        <span className="meta">{home ? `${home.label} is jin's home (always on)` : "this machine is jin's home"}</span>
+        <ChevronRight size={13} className="md-card-chevron" aria-hidden />
+      </button>
+    </section>
+  );
+}
+
+/** The home, seen from this machine: bring it back here from another machine, or move it to one. */
+function LocalHomePanel({ home, machines }: { home: Machine | null; machines: Machine[] }) {
   const router = useRouter();
+  const [armed, setArmed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const move = async (id: string, on: boolean) => {
+    setBusy(true);
+    setError(null);
+    setArmed(null);
+    const r = await setMachineHome(id, on);
+    setBusy(false);
+    if ("error" in r) setError(r.error);
+    router.refresh();
+  };
+  if (home) {
+    return (
+      <SidePanel title="Home" badge={<span className="machine-pill is-home">{home.label}</span>} meta={`jin's always-on home is ${home.label}`}>
+        <section className="md-card">
+          <div className="md-card-body home-panel-body">
+            <p className="meta">
+              Your chats, the desk, docs and memory live on {home.label} and keep going while this machine sleeps. Bringing them back here moves all of it to this machine; {home.label} stays one of your machines.
+            </p>
+            <p className="machine-notice">
+              Then: jin on your phone ({home.label}&apos;s address) no longer has your chats, desk or docs; the desk&apos;s events, hooks and anything scheduled run only while this machine is awake; and {home.label}&apos;s sign-in from other devices and its reach to your machines stop mattering until it is the home again.
+            </p>
+            <button type="button" className={`button small ${armed === home.id ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === home.id ? void move(home.id, false) : setArmed(home.id))}>
+              {busy ? <LoaderCircle size={12} className="spin" /> : null} {armed === home.id ? `Click again: move it all from ${home.label}` : "Bring it back here"}
+            </button>
+            {busy && <p className="meta">Moving everything back; this can take a minute with long chats.</p>}
+            {error && <p className="machine-error">{error}</p>}
+          </div>
+        </section>
+      </SidePanel>
+    );
+  }
+  const candidates = machines.filter((m) => !m.attached && !m.isolated);
+  return (
+    <SidePanel title="Home" meta="this machine is jin's home">
+      <section className="md-card">
+        <div className="md-card-body home-panel-body">
+          <p className="meta">Your chats, the desk, docs and memory live here, and run only while this machine is awake. Make an always-on machine the home and they keep going while it sleeps (and jin opens on your phone there).</p>
+          {candidates.length ? (
+            <ul className="hub-machines">
+              {candidates.map((m) => (
+                <li key={m.id} className="hub-machine">
+                  <span className={`machine-dot is-${m.connected ? "ok" : "bad"}`} />
+                  <span className="hub-machine-name">{m.label}</span>
+                  <span className="meta hub-machine-state">{m.connected ? "connected" : "not connected"}</span>
+                  <button type="button" className={`button small quiet ${armed === m.id ? "is-armed" : ""}`} disabled={busy || !m.connected} onClick={() => (armed === m.id ? void move(m.id, true) : setArmed(m.id))}>
+                    {armed === m.id ? "Click again to move it" : "Use as home"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="meta">Add a machine (an always-on VM) to make it the home.</p>
+          )}
+          {busy && <p className="meta">Moving everything; this can take a minute with long chats.</p>}
+          {error && <p className="machine-error">{error}</p>}
+        </div>
+      </section>
+    </SidePanel>
+  );
+}
+
+function LocalMachine({ machines }: { machines: Machine[] }) {
+  const router = useRouter();
+  const home = machines.find((m) => m.home) ?? null;
   const [setup, setSetup] = useState<SetupState | null>(null);
   const [status, setStatus] = useState<{ version: string | null; system: string | null } | null>(null);
   const refresh = useCallback(() => {
@@ -968,8 +1051,9 @@ function LocalMachine() {
         <SignInList auths={setup?.auth ?? []} meta="on this machine" onCheck={() => void checkSetupAuth().then(refresh)} picked={signIn?.tool ?? null} onPick={(tool) => setSide({ kind: "signin", tool })} />
         <WorkspaceList ctl={ctl} picked={side.kind === "workspace" ? side.id : null} adding={side.kind === "add"} onPick={(id) => setSide({ kind: "workspace", id })} onAdd={() => setSide({ kind: "add" })} onStep={() => setSide({ kind: "add" })} />
         <AgentSelector agents={ag.agents} error={ag.error} pick={side.kind === "agent" ? ag.pick : null} onPick={(id) => (ag.setPick(id), setSide({ kind: "agent" }))} name="this machine" />
+        <LocalHomeRow home={home} picked={side.kind === "home"} onPick={() => setSide({ kind: "home" })} />
       </article>
-      {signIn ? <SignInPanel actions={localSignIns} auth={signIn} refresh={refresh} /> : <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine="local" name="this machine" />} />}
+      {signIn ? <SignInPanel actions={localSignIns} auth={signIn} refresh={refresh} /> : side.kind === "home" ? <LocalHomePanel home={home} machines={machines} /> : <SideFor side={side} ctl={ctl} onSide={setSide} added={added} agent={<AgentSide ag={ag} machine="local" name="this machine" />} />}
     </div>
   );
 }
@@ -1039,7 +1123,7 @@ export function Machines({ machines, selected }: { machines: Machine[]; selected
         </aside>
         <main className="machines-main">
           {pick === "local" ? (
-            <LocalMachine />
+            <LocalMachine machines={machines} />
           ) : chosen ? (
             <MachineDetail key={chosen.id} initial={chosen} homeLabel={machines.find((x) => x.home)?.label ?? "this machine"} onRemoved={() => (setPick(null), router.refresh())} />
           ) : (
