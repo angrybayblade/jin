@@ -401,7 +401,7 @@ export function InstallOptions({ providers, disabled, onInstall }: { providers: 
 
 /** What moved with the home, in a line. */
 const movedLine = (m: HomeMoved) =>
-  [`${m.sessions} chat${m.sessions === 1 ? "" : "s"}${m.transcripts ? ` (${m.transcripts} keep Claude's memory)` : ""}`, `${m.feed} desk item${m.feed === 1 ? "" : "s"}`, `${m.docs} doc${m.docs === 1 ? "" : "s"}`, `${m.memory} memor${m.memory === 1 ? "y" : "ies"}`, `${m.files} settings file${m.files === 1 ? "" : "s"}`].join(", ");
+  m.lost ? "the old home was gone: nothing moved; this machine went on with what it held" : [`${m.sessions} chat${m.sessions === 1 ? "" : "s"}${m.transcripts ? ` (${m.transcripts} keep Claude's memory)` : ""}`, `${m.feed} desk item${m.feed === 1 ? "" : "s"}`, `${m.docs} doc${m.docs === 1 ? "" : "s"}`, `${m.memory} memor${m.memory === 1 ? "y" : "ies"}`, `${m.files} settings file${m.files === 1 ? "" : "s"}`].join(", ");
 
 /**
  * Using a machine as jin's always-on home (the hub). Switching moves everything the home holds
@@ -501,14 +501,19 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
           type="button"
           className={`button small quiet ${armed === "stop" ? "is-armed" : ""}`}
           disabled={busy !== null}
-          onClick={() => (armed === "stop" ? (setArmed(null), void run("stop", setMachineHome(machine.id, false), () => {})) : setArmed("stop"))}
+          onClick={() => (armed === "stop" ? (setArmed(null), void run("stop", setMachineHome(machine.id, false, !machine.connected), () => {})) : setArmed("stop"))}
           title="Bring the home back to this machine"
         >
           {busy === "stop" ? <LoaderCircle size={12} className="spin" /> : null} {armed === "stop" ? "Click again to bring it here" : "Stop"}
         </button>
       }
     >
-      {armed === "stop" && <p className="machine-notice">Your chats, the desk, docs and memory move back to this machine, and {machine.label} stops running the desk.</p>}
+      {armed === "stop" &&
+        (machine.connected ? (
+          <p className="machine-notice">Your chats, the desk, docs and memory move back to this machine, and {machine.label} stops running the desk.</p>
+        ) : (
+          <p className="machine-notice is-danger">{machine.label} is not answering: this machine goes on as the home with what it still holds (from when {machine.label} became the home). What {machine.label} gathered since is not brought back. Click again to go on without it.</p>
+        ))}
       <section className="md-card">
       <ul className="home-steps">
         <li className="home-step">
@@ -901,7 +906,7 @@ function LocalHomeRow({ home, picked, onPick }: { home: Machine | null; picked: 
     <section className="md-card">
       <button type="button" className={`md-card-head ${picked ? "is-picked" : ""}`} onClick={onPick} aria-pressed={picked}>
         <h3>Home</h3>
-        <span className="meta">{home ? `${home.label} is jin's home (always on)` : "this machine is jin's home"}</span>
+        <span className="meta">{home ? (home.connected ? `${home.label} is jin's home (always on)` : `${home.label}, jin's home, is not answering`) : "this machine is jin's home"}</span>
         <ChevronRight size={13} className="md-card-chevron" aria-hidden />
       </button>
     </section>
@@ -914,15 +919,49 @@ function LocalHomePanel({ home, machines }: { home: Machine | null; machines: Ma
   const [armed, setArmed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The home not answering: moves go on without it (force), with what this machine still holds.
+  const gone = Boolean(home && !home.connected);
   const move = async (id: string, on: boolean) => {
     setBusy(true);
     setError(null);
     setArmed(null);
-    const r = await setMachineHome(id, on);
+    const r = await setMachineHome(id, on, gone);
     setBusy(false);
     if ("error" in r) setError(r.error);
     router.refresh();
   };
+  if (home && gone) {
+    const others = machines.filter((m) => m.id !== home.id && !m.attached && !m.isolated && m.connected);
+    return (
+      <SidePanel title="Home" badge={<span className="machine-pill is-home">{home.label}</span>} meta={`${home.label}, jin's home, is not answering`}>
+        <section className="md-card">
+          <div className="md-card-body home-panel-body">
+            <p className="machine-notice is-danger">
+              {home.label} is not answering, so what it holds cannot be moved: your chats, the desk, docs and memory since it became the home. If it comes back, nothing is lost; wait for it if you can.
+            </p>
+            <p className="meta">If it is gone for good, go on without it: this machine is the home again with what it still holds (from when {home.label} became the home), or another machine takes the home over with that. What {home.label} gathered since is not brought back; its key comes off your exe.dev account.</p>
+            <button type="button" className={`button small ${armed === home.id ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === home.id ? void move(home.id, false) : setArmed(home.id))}>
+              {busy ? <LoaderCircle size={12} className="spin" /> : null} {armed === home.id ? `Click again: go on without ${home.label}` : `Make this machine the home without ${home.label}`}
+            </button>
+            {others.length > 0 && (
+              <ul className="hub-machines">
+                {others.map((m) => (
+                  <li key={m.id} className="hub-machine">
+                    <span className="machine-dot is-ok" />
+                    <span className="hub-machine-name">{m.label}</span>
+                    <button type="button" className={`button small quiet ${armed === m.id ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === m.id ? void move(m.id, true) : setArmed(m.id))}>
+                      {armed === m.id ? "Click again to move it there" : "Use as home"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {error && <p className="machine-error">{error}</p>}
+          </div>
+        </section>
+      </SidePanel>
+    );
+  }
   if (home) {
     return (
       <SidePanel title="Home" badge={<span className="machine-pill is-home">{home.label}</span>} meta={`jin's always-on home is ${home.label}`}>

@@ -604,6 +604,8 @@ export interface HomeMoved {
   files: number;
   /** What the new home still needs for its desk ("composio": signing in to the composio CLI there). */
   needs?: string[];
+  /** The old home was gone: nothing moved; this machine went on with what it still held. */
+  lost?: boolean;
 }
 
 /** A Notion connection a doc can be synced through. */

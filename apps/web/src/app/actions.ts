@@ -762,9 +762,10 @@ export async function changeStamp(): Promise<string> {
 
 /** Use a machine as this jin's home: chats, desks, feed and approvals live there; this machine attaches to it. */
 /** Make a machine jin's home, or stop (the home comes back here): what the home holds moves first. */
-export async function setMachineHome(id: string, home: boolean): Promise<{ moved: HomeMoved | null } | { error: string }> {
+/** Move jin's home (force: the current home is gone; go on without it, with what this machine still holds). */
+export async function setMachineHome(id: string, home: boolean, force = false): Promise<{ moved: HomeMoved | null } | { error: string }> {
   try {
-    const r = await daemon<{ moved: HomeMoved | null }>(machinePath(id, "/home"), { method: "POST", json: { home }, local: true, timeoutMs: 600_000 });
+    const r = await daemon<{ moved: HomeMoved | null }>(machinePath(id, "/home"), { method: "POST", json: { home, force }, local: true, timeoutMs: 600_000 });
     revalidatePath("/", "layout");
     return { moved: r.moved };
   } catch (err) {
