@@ -5,6 +5,7 @@ import type { AgentBrief, ReviewedPR, TaskKind } from "./adapters";
 import type { AgentLaunch } from "./agents";
 import { taskPluginDir, taskSkills } from "./skills";
 import type { Config, WorkspaceConfig } from "./config";
+import { WORKSPACE_MCP, workspaceToolId } from "./workspace-tools";
 
 const HOOK = join(import.meta.dir, "hooks", "claude-hook.ts");
 const JIN_TASK = join(import.meta.dir, "hooks", "jin-task.ts");
@@ -123,7 +124,7 @@ export function taskRules(ctx: TaskContext | string): string {
     "It creates the task with the workspace's tooling and opens Claude Code there with your prompt; the user approves it first. Use an id like " +
       `${c.taskId}-a. Give the prompt everything the sub-task needs (it does not see this conversation). \`jin-task subtasks\` shows each one's state, its Claude Code status and its pull requests. For research inside this task, use your own subagents instead.`,
     c.journal
-      ? "WORK JOURNAL: the user follows your work in jin's journal, grouped by concern (a short label for one area of the work, e.g. \"rate limiter\" or \"migration\"; reuse labels). Call the `journal` tool when you make a decision (kind decision, with why), finish a piece of work (done) or learn something that shapes the work (found). One line each, a few per concern, not every step; files, commits and tests are recorded for you. Send it alongside your next tool call rather than on its own, and never read the journal back. LONG-TERM MEMORY: memory_search reads what earlier tasks in this workspace decided and learned (kept by jin when they finished); search it before a decision that may have been made before."
+      ? "WORK JOURNAL: the user follows your work in jin's journal, grouped by concern (a short label for one area of the work, e.g. \"rate limiter\" or \"migration\"; reuse labels). Call the `journal` tool when you make a decision (kind decision, with why), finish a piece of work (done) or learn something that shapes the work (found). One line each, a few per concern, not every step; files, commits and tests are recorded for you. Send it alongside your next tool call rather than on its own, and never read the journal back. LONG-TERM MEMORY: memory_search reads what earlier tasks in this workspace decided and learned (kept when they finished); search it before a decision that may have been made before."
       : "",
   ]
     .filter(Boolean)
@@ -178,9 +179,9 @@ export function claudeLaunch(config: Config, settingsFile: string, binDir?: stri
       ...(ctx.taskId && ctx.terminalId && binDir
         ? [
             "--mcp-config",
-            JSON.stringify({ mcpServers: { jin: { type: "stdio", command: join(binDir, "jin-task"), args: ["mcp"], env: { JIN_TERMINAL_ID: ctx.terminalId, JIN_HOME: config.home } } } }),
+            JSON.stringify({ mcpServers: { [WORKSPACE_MCP]: { type: "stdio", command: join(binDir, "jin-task"), args: ["mcp"], env: { JIN_TERMINAL_ID: ctx.terminalId, JIN_HOME: config.home } } } }),
             "--allowedTools",
-            "mcp__jin__journal,mcp__jin__task_context,mcp__jin__room_threads,mcp__jin__room_unread,mcp__jin__room_recent,mcp__jin__room_search,mcp__jin__room_post",
+            ["journal", "task_context", "room_threads", "room_unread", "room_recent", "room_search", "room_post"].map(workspaceToolId).join(","),
           ]
         : []),
       "--settings",

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { workspaceTools } from "../src/chats";
+import { docTools } from "../src/docs";
 import { evaluate, protectJinHome, simpleCommands } from "../src/policy";
+import { WORKSPACE_TOOLS, workspaceToolId } from "../src/workspace-tools";
 
 const bash = (command: string) => evaluate("Bash", { command }).decision;
 
@@ -62,8 +65,8 @@ describe("allow", () => {
   );
 
   test("jin's own tools", () => {
-    expect(evaluate("mcp__jin__update_feed", {}).decision).toBe("allow");
-    expect(evaluate("mcp__jin__start_task", {}).decision).toBe("allow");
+    expect(evaluate("mcp__workspace__update_feed", {}).decision).toBe("allow");
+    expect(evaluate("mcp__workspace__start_task", {}).decision).toBe("allow");
   });
 
   test("reading tools", () => {
@@ -123,4 +126,24 @@ test("git's own options before the subcommand do not hide a push (git -C dir pus
   expect(ask("cd site && git -C . -p push -f")).toBe("ask");
   expect(ask("git -C site log --oneline")).toBe("allow");
   expect(simpleCommands("git -C a -c x=y push origin")).toEqual(["git push origin"]);
+});
+
+describe("the workspace tools", () => {
+  const stub = new Proxy({}, { get: () => () => [] });
+  const served = [
+    ...workspaceTools({ feed: stub, tasks: stub, sessions: stub, adapters: new Map(), workspaces: [], terminals: stub, agents: stub, jobs: stub, hooks: stub } as unknown as Parameters<typeof workspaceTools>[0]),
+    ...docTools(stub as never),
+  ].map((t) => t.name);
+
+  test("every tool jin's chats serve is on the list the policy allows", () => {
+    expect(served.length).toBeGreaterThan(20);
+    expect(served.filter((n) => !WORKSPACE_TOOLS.has(n))).toEqual([]);
+  });
+
+  test("jin's own are allowed, removing a task asks; another server's tool by the same server name is gated like any MCP tool", () => {
+    expect(evaluate(workspaceToolId("room_post"), {}).decision).toBe("allow");
+    expect(evaluate(workspaceToolId("remove_task"), {}).decision).toBe("ask");
+    expect(evaluate("mcp__workspace__send_email", {}).decision).toBe("ask");
+    expect(evaluate("mcp__workspace__get_calendar", {}).decision).toBe("allow");
+  });
 });

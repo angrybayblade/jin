@@ -10,7 +10,7 @@ import { createAdapter, provider } from "./adapters";
 import { haikuTitle, scriptedTitle } from "./titles";
 import { type MachineSnapshot, Mentions, mentionRoutes } from "./mentions";
 import { bobbyRoutes } from "./bobby";
-import { jinTools } from "./chats";
+import { workspaceTools } from "./chats";
 import { loadConfig, loadWorkspaces } from "./config";
 import { now, openDb } from "./db";
 import { dropInheritedClaudeSession } from "./env";
@@ -37,7 +37,7 @@ import { ChatSkills, chatSkillRoutes } from "./chat-skills";
 import { Composio, composioRoutes, type LiveEvent } from "./composio";
 import { NotionSync, notionSyncRoutes } from "./notion-sync";
 import { GithubWatch } from "./github-watch";
-import { claudeHarness, type Harness, type JinTool } from "./harness";
+import { claudeHarness, type Harness, type WorkspaceTool } from "./harness";
 import { CodexHarness } from "./harness/codex";
 import { PiHarness } from "./harness/pi";
 import { OpencodeHarness } from "./harness/opencode";
@@ -221,7 +221,7 @@ rooms = new Rooms({
     const dir = chatClaudeDir();
     return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
   }),
-  taskTools: (taskId): JinTool[] => [
+  taskTools: (taskId): WorkspaceTool[] => [
     {
       name: "task_context",
       description: "What this task follows (its PRs, Linear issue, Slack threads and channels, Notion pages) with the latest on each and how to read each in full, and its work journal. Call it when the work depends on a discussion, ticket or doc, and again later to see what changed.",
@@ -315,8 +315,8 @@ const jobs = new TaskJobs({ terminals, tasks, workspaces: app.workspaces, agents
 jobs.roomPost = (taskId, text) => void rooms?.post(taskId, text);
 jobRoutes(app.router, jobs);
 reviewRoutes(app.router, { tasks, jobs });
-sessions.provideJinTools(() =>
-  jinTools({
+sessions.provideWorkspaceTools(() =>
+  workspaceTools({
     feed, tasks, sessions, adapters, workspaces: app.workspaces, terminals, agents, jobs, prs, hooks, links: taskLinks,
     // Defined further down; read when a chat runs.
     journal: () => journal, linksOf: (id) => linksOf(id), notify: (n) => void notifier.notify(n), recordsOf: (id) => recordsOf(id),

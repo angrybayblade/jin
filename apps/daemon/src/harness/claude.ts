@@ -19,6 +19,7 @@ export async function connectorsReady(status: () => Promise<McpServerStatus[]>, 
 }
 import { claudeModel, effortFor } from "../models";
 import type { AskQuestion, Harness, HarnessRun } from "./types";
+import { WORKSPACE_MCP } from "../workspace-tools";
 
 /**
  * Claude through the Claude Agent SDK. Policy is enforced twice:
@@ -65,8 +66,8 @@ export class ClaudeHarness implements Harness {
     // Jin's own tools, served in-process; their calls go through the same gate.
     const mcpServers = run.tools?.length
       ? {
-          jin: createSdkMcpServer({
-            name: "jin",
+          [WORKSPACE_MCP]: createSdkMcpServer({
+            name: WORKSPACE_MCP,
             tools: run.tools.map((t) =>
               tool(t.name, t.description, t.input, async (args) => {
                 try {

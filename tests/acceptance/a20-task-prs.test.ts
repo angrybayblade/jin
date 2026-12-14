@@ -78,7 +78,7 @@ test("A20 Claude Code journals its work through jin's MCP tool; the hooks add wh
   expect(args).toContain("--mcp-config");
   expect(args).toContain('"args":["mcp"]');
   expect(args).toContain(`"JIN_TERMINAL_ID":"${terminalId}"`);
-  expect(args).toContain("mcp__jin__journal");
+  expect(args).toContain("mcp__workspace__journal");
   expect(args).toContain("WORK JOURNAL");
 
   // Speak MCP to jin-task as Claude Code does.
@@ -102,10 +102,10 @@ test("A20 Claude Code journals its work through jin's MCP tool; the hooks add wh
     mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     return next();
   };
-  expect((await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result.serverInfo.name).toBe("jin");
+  expect((await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result.serverInfo.name).toBe("workspace");
   mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
   expect((await rpc(2, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["journal", "task_context", "read_doc", "memory_search", "room_threads", "room_unread", "room_recent", "room_search", "room_post"]);
-  expect(args).toContain("mcp__jin__room_unread");
+  expect(args).toContain("mcp__workspace__room_unread");
   // The room's tools: refused until the user adds this tab to the room; then it reads and posts.
   const out = await rpc(10, "tools/call", { name: "room_threads", arguments: {} });
   expect(out.result.isError).toBe(true);

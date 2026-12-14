@@ -12,7 +12,7 @@ import { type ChatSkills, skillContext, skillRefs } from "./chat-skills";
 import { CHAT_KINDS, chatInstructions, isChatKind, type ChatKind, type SessionKind } from "./chats";
 import type { Config, WorkspaceConfig } from "./config";
 import { now } from "./db";
-import type { AskQuestion, Harness, JinTool, ToolGate } from "./harness";
+import type { AskQuestion, Harness, WorkspaceTool, ToolGate } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
 import { evaluate } from "./policy";
 import type { Tasks } from "./tasks";
@@ -221,9 +221,9 @@ export interface SessionDeps {
   /** The harness a session runs on: a new one by its kind (and the machine's agent), a resumed one the one it started with. */
   harness: (s: { kind: SessionKind; id?: string }) => Harness;
   /** Jin's orchestration tools, for jin's own chat. Set after construction (they need this manager). */
-  jinTools?: () => JinTool[];
+  workspaceTools?: () => WorkspaceTool[];
   /** More tools for a chat (a doc chat's, a room agent's), beside jin's. */
-  kindTools?: (session: Session) => JinTool[];
+  kindTools?: (session: Session) => WorkspaceTool[];
   /** Why this session may not use a tool (a read-only room agent editing files), else null. */
   toolBlock?: (session: Session, tool: string, input: Record<string, unknown>) => string | null;
   /** What else a chat is told (a doc chat: which doc). */
@@ -269,8 +269,8 @@ export class Sessions {
   }
 
   /** Jin's orchestration tools need this manager, so they are provided after construction. */
-  provideJinTools(tools: () => JinTool[]) {
-    this.deps.jinTools = tools;
+  provideWorkspaceTools(tools: () => WorkspaceTool[]) {
+    this.deps.workspaceTools = tools;
   }
 
   /** The model a chat runs with unless it picked one. */
@@ -444,7 +444,7 @@ export class Sessions {
     if (!root || !path) return null;
     const full = resolve(session.cwd ?? root, path);
     if (full !== root && !full.startsWith(root.endsWith(sep) ? root : root + sep)) return null;
-    return `chats read the workspace but do not change it: keep notes in ${this.scratch(session.kind)}, and start a task (jin_start_task) for changes to its code`;
+    return `chats read the workspace but do not change it: keep notes in ${this.scratch(session.kind)}, and start a task (start_task) for changes to its code`;
   }
 
   private requestApproval(sessionId: string, tool: string, input: Record<string, unknown>, reason: string): Approval {
@@ -619,7 +619,7 @@ export class Sessions {
           session.kind === "room"
             ? this.deps.kindTools?.(session)
             : session.kind === "jin" || session.kind === "desk" || session.kind === "doc"
-              ? [...(this.deps.jinTools?.() ?? []), ...(this.deps.kindTools?.(session) ?? [])]
+              ? [...(this.deps.workspaceTools?.() ?? []), ...(this.deps.kindTools?.(session) ?? [])]
               : undefined,
         gate: this.gate(sessionId, session.workspace),
         emit: (kind, payload) => this.emit(sessionId, kind, payload),

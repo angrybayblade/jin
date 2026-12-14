@@ -61,11 +61,11 @@ test("A11b jin's chat closes a finished task and clears several feed items at on
   expect(open.length).toBeGreaterThan(1);
   const chat = await d.json("/api/chats", {
     method: "POST",
-    json: { kind: "jin", prompt: JSON.stringify({ script: [{ jinTool: "jin_archive_task", input: { taskIds: ["PLEN-9", "NOPE-1"] } }, { jinTool: "jin_update_feed", input: { itemIds: open, action: "done" } }, { text: "done" }] }) },
+    json: { kind: "jin", prompt: JSON.stringify({ script: [{ workspaceTool: "archive_task", input: { taskIds: ["PLEN-9", "NOPE-1"] } }, { workspaceTool: "update_feed", input: { itemIds: open, action: "done" } }, { text: "done" }] }) },
   });
   await until(async () => (await d.json(`/api/sessions/${chat.id}`)).state === "idle", 20_000, "chat turn");
-  const out = async (tool: string) => ((await d.json(`/api/sessions/${chat.id}/events`)) as { kind: string; payload: { tool?: string; output?: unknown } }[]).find((e) => e.kind === "tool.result" && e.payload.tool === `mcp__jin__${tool}`)?.payload.output;
-  const archived = (await out("jin_archive_task")) as { id: string; archived?: boolean; error?: string }[];
+  const out = async (tool: string) => ((await d.json(`/api/sessions/${chat.id}/events`)) as { kind: string; payload: { tool?: string; output?: unknown } }[]).find((e) => e.kind === "tool.result" && e.payload.tool === `mcp__workspace__${tool}`)?.payload.output;
+  const archived = (await out("archive_task")) as { id: string; archived?: boolean; error?: string }[];
   expect(archived[0]).toEqual({ id: "PLEN-9", archived: true });
   expect(archived[1]!.error).toBeDefined(); // an unknown task is reported, not fatal
   expect((await d.json("/api/tasks/PLEN-9")).archived).toBe(true);

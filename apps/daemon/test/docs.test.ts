@@ -60,7 +60,7 @@ test("jin suggests changes by quote; accepting applies them as a new version, an
   const d = docs.create({ title: "Plan", body: "Step one: ship.\nStep two: ship.\nDone." }, "you");
   const [tools] = [Object.fromEntries(docTools(docs).map((t) => [t.name, t]))];
   // "ship." appears twice: jin has to say which.
-  await expect(tools.jin_suggest_doc_edit!.run({ docId: d.id, quote: "ship.", replacement: "test." })).rejects.toThrow("appears 2 times");
+  await expect(tools.suggest_doc_edit!.run({ docId: d.id, quote: "ship.", replacement: "test." })).rejects.toThrow("appears 2 times");
   const s = docs.suggest(d.id, { quote: "Step two: ship.", replacement: "Step two: roll out behind a flag.", why: "safer" }, "jin");
   const gone = docs.suggest(d.id, { quote: "Done.", replacement: "Done, and announced." }, "jin");
   expect(docForAgent(docs.full(d.id)).openSuggestions.map((x) => x.suggestionId)).toEqual([s.id, gone.id]);

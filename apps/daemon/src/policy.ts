@@ -1,4 +1,5 @@
 import type { PolicyRules } from "./adapters";
+import { WORKSPACE_TOOLS, workspaceToolId } from "./workspace-tools";
 
 export type Decision = "allow" | "deny" | "ask";
 export interface Verdict {
@@ -158,11 +159,13 @@ export function evaluate(tool: string, input: Record<string, unknown>, rules: Po
     }
     return ask ?? { decision: "allow", reason: "no rule matched" };
   }
-  // Jin's own tools act on this machine only: the feed, tasks, and starting agents whose
-  // own tool calls are gated in turn.
+  // Jin's own tools (the "workspace" server) act on this machine only: the feed, tasks, and
+  // starting agents whose own tool calls are gated in turn.
   // Except removing a task: its worktrees and branches go, so you say yes first.
-  if (tool === "mcp__jin__jin_remove_task") return { decision: "ask", reason: "removes the task's worktrees and local branches" };
-  if (tool.startsWith("mcp__jin__")) return { decision: "allow", reason: "jin's own tool" };
+  // Only jin's own names: a user's own server may also be called "workspace" (see workspace-tools.ts).
+  if (tool === workspaceToolId("remove_task")) return { decision: "ask", reason: "removes the task's worktrees and local branches" };
+  const own = tool.startsWith(workspaceToolId("")) ? tool.slice(workspaceToolId("").length) : null;
+  if (own && WORKSPACE_TOOLS.has(own)) return { decision: "allow", reason: "jin's own tool" };
   if (OUTWARD_TOOL.test(tool)) return { decision: "ask", reason: `${tool} sends or changes something outside this machine` };
   return { decision: "allow", reason: "no rule matched" };
 }

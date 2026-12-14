@@ -123,6 +123,11 @@ interface WorkspaceAdapter {            // one configured workspace
 - **Jin's chat** (home) has Jin's own tools as an in-process MCP server: catch up, refresh
   GitHub, list repos and tasks, start a task, hand it to Claude Code (opens a Claude Code tab
   with the prompt), and update feed items.
+- **The "workspace" server:** every agent (chats, room agents, terminal tabs, on every
+  harness) gets Jin's tools from one MCP server named `workspace`, so it sees
+  `mcp__workspace__start_task`, `mcp__workspace__journal`: named for what they act on, which an
+  agent that has never heard of Jin can read. The policy allows without asking only the names
+  in `workspace-tools.ts`, since a user's own server may also be called `workspace`.
 - **Desks** (GitHub, Slack, Linear, Notion, Gmail) are chats with their own instructions.
   GitHub uses `gh`; the others use the user's claude.ai connectors (Gmail, Slack, Linear,
   Notion) and user-level MCP servers. Connectors connect in the background, so those desks
@@ -267,11 +272,11 @@ One table, `memory`, holds every memory artifact; a task's journal is its rows.
   the task's rows (`task_context` for tabs, `task_journal` in the room).
 - **Promoting:** only jin does it, when a task is done: the merge cleanup's first step, or
   **Wrap up** on any task (reviews, scratch tasks, abandoned work). It reads the task's rows
-  and its records (`jin_task_memory`), and raises to long-term only what no record holds (the
+  and its records (`task_memory`), and raises to long-term only what no record holds (the
   same row, `level = 'global'`, reworded where needed with the task's wording kept): decisions
   with their reason, and facts nobody wrote down. Work done stays in commits and PRs, and what
   threads and issues say stays there; one `summary` row points to them by id
-  (`jin_keep_memory`). jin refuses to keep anything but decisions (with a reason) and findings,
+  (`keep_memory`). jin refuses to keep anything but decisions (with a reason) and findings,
   and anything long-term memory already says. Agents never promote.
 - **Where it lives:** a task's rows on its machine; long-term rows on the home (promotion copies
   the row there under the same id, with its machine). Long-term memory is scoped by workspace.

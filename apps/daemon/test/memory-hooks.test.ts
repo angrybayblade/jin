@@ -7,8 +7,8 @@ import { DEFAULT_HOOKS, Hooks, PREVIOUS_DEFAULTS } from "../src/hooks";
 test("memory p2: the merge cleanup keeps what the task learned before it cleans up; an untouched older default takes the new wording, an edited one stays", () => {
   const home = mkdtempSync(join(tmpdir(), "jin-hooks-mem-"));
   const cleanup = DEFAULT_HOOKS.find((h) => h.name === "Clean up after a merge")!;
-  expect(cleanup.instructions).toContain("jin_task_memory");
-  expect(cleanup.instructions).toContain("jin_keep_memory");
+  expect(cleanup.instructions).toContain("task_memory");
+  expect(cleanup.instructions).toContain("keep_memory");
   const older = PREVIOUS_DEFAULTS["Clean up after a merge"]!.at(-1)!;
   writeFileSync(
     join(home, "hooks.json"),
@@ -30,9 +30,9 @@ test("memory p2: Wrap up starts jin's keep-what-it-learned step for any task, na
   const r = await hooks.wrapUp({ task: { id: "REV-7", title: "Review keyring auth" }, machine: "oai-pipeline" });
   expect(r).toEqual({ chatId: "c1" });
   expect(started[0]!.title).toBe("Wrap up: REV-7");
-  expect(started[0]!.prompt).toContain("jin_task_memory");
-  expect(started[0]!.prompt).toContain("jin_keep_memory");
+  expect(started[0]!.prompt).toContain("task_memory");
+  expect(started[0]!.prompt).toContain("keep_memory");
   expect(started[0]!.prompt).toContain('"machine": "oai-pipeline"');
   // Only what it learned: no archiving, no removal.
-  expect(started[0]!.prompt).not.toContain("jin_remove_task");
+  expect(started[0]!.prompt).not.toContain("remove_task");
 });

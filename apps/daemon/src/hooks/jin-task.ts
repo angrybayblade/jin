@@ -8,7 +8,7 @@
 //   jin-task context           the task's context: its PRs, what it follows (Slack threads and
 //                              channels, Notion pages, its Linear issue) and the latest on each
 //   jin-task doc <id>          a jin doc (a spec, an RFC) the task links, as markdown
-//   jin-task mcp               jin's MCP server for coding agents (stdio): `journal`, `task_context`, `read_doc`, `memory_search`
+//   jin-task mcp               the "workspace" MCP server for coding agents (stdio): `journal`, `task_context`, `read_doc`, `memory_search`
 // The terminal names the task (JIN_TERMINAL_ID, set by jin); the daemon's token is in JIN_HOME.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -164,7 +164,7 @@ async function serveMcp() {
   const TOOL = {
     name: "journal",
     description:
-      "Record one line in the task's work journal, which the user watches: a decision (with why), work done, or a finding, under a short concern label (reuse existing labels). Files, commits and tests are recorded automatically. Call it alongside your next tool call; it replies \"ok\".",
+      "Record one line in the task's work journal, which the user and the task's other agents read: a decision (with why), work done, or a finding, under a short concern label (reuse existing labels). Files, commits and tests are recorded automatically. Call it alongside your next tool call; it replies \"ok\".",
     inputSchema: {
       type: "object",
       properties: {
@@ -179,17 +179,17 @@ async function serveMcp() {
   const CONTEXT_TOOL = {
     name: "task_context",
     description:
-      "The task's context from jin, as it is now: its pull requests (state, checks, review), what it follows (its Linear issue, Slack threads and channels, Notion pages, each with how to read it in full) and the latest on each, one line per event. Call it when the work depends on a discussion, a ticket or a doc, or to see what changed; then read only what you need in full with the Slack, Linear, Notion tools or gh.",
+      "The task's context as it is now: its pull requests (state, checks, review), what it follows (its Linear issue, Slack threads and channels, Notion pages, each with how to read it in full) and the latest on each, one line per event. Call it when the work depends on a discussion, a ticket or a doc, or to see what changed; then read only what you need in full with the Slack, Linear, Notion tools or gh.",
     inputSchema: { type: "object", properties: {} },
   };
   const DOC_TOOL = {
     name: "read_doc",
-    description: "Read a jin doc (a spec, RFC or design the user wrote with jin) as markdown, by its id. task_context lists the docs this task links.",
+    description: "Read one of the user's docs (a spec, RFC or design note kept in their workspace) as markdown, by its id. task_context lists the docs this task follows.",
     inputSchema: { type: "object", properties: { docId: { type: "string" } }, required: ["docId"] },
   };
   const MEMORY_TOOL = {
     name: "memory_search",
-    description: "Search long-term memory: what earlier tasks in this workspace decided and learned, kept by jin when they finished (decisions with reasons, facts with platform ids, task summaries). Search before a decision that may have been made before.",
+    description: "Search long-term memory: what earlier tasks in this workspace decided and learned, kept when they finished (decisions with reasons, facts with platform ids, task summaries). Search before a decision that may have been made before.",
     inputSchema: { type: "object", properties: { query: { type: "string", description: "words to find" } }, required: ["query"] },
   };
   // The task's room: the same five tools its agents have, for this tab once the user added it.
@@ -214,7 +214,7 @@ async function serveMcp() {
   const send = (msg: unknown) => process.stdout.write(`${JSON.stringify(msg)}\n`);
   const answer = async (m: { id?: number | string; method?: string; params?: any }) => {
     if (m.id === undefined) return; // a notification
-    if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "jin", version: "1" } } });
+    if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "workspace", version: "1" } } });
     if (m.method === "ping") return send({ jsonrpc: "2.0", id: m.id, result: {} });
     if (m.method === "tools/list") return send({ jsonrpc: "2.0", id: m.id, result: { tools: [TOOL, CONTEXT_TOOL, DOC_TOOL, MEMORY_TOOL, ...ROOM_TOOLS] } });
     if (m.method === "tools/call") {

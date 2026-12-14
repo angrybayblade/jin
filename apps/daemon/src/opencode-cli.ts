@@ -29,7 +29,7 @@ export function opencodeConfig(c: OpencodeConfig): string {
   return JSON.stringify({
     plugins: [OPENCODE_PLUGIN],
     // codemode: false puts jin's tools on the model's own tool list (opencode 2 otherwise reaches MCP tools only through code-mode scripts).
-    ...(c.mcp ? { mcp: { servers: { jin: { type: "local", command: c.mcp.command, environment: c.mcp.environment, codemode: false } } } } : {}),
+    ...(c.mcp ? { mcp: { servers: { workspace: { type: "local", command: c.mcp.command, environment: c.mcp.environment, codemode: false } } } } : {}),
     ...(c.instructions ? { instructions: [c.instructions] } : {}),
   });
 }

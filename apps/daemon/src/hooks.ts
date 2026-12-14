@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { body, HttpError, json, type Router } from "./http";
 import type { Notice } from "./notify";
+import { WORKSPACE_TOOLS } from "./workspace-tools";
 
 /**
  * Hooks: when an event happens (a PR merged, a task's PRs all merged, a live event from
@@ -60,7 +61,10 @@ export interface HookRun {
  * decides what of the task's memory holds beyond it. Agents never promote; this is the only place.
  */
 export const KEEP_STEP =
-  "Keep what the task learned, and only what no record already holds. Read the task's memory and its records with jin_task_memory (pass the event's machine, if it has one), and search long-term memory with jin_memory_search for what it touches. For each row ask: could someone learn it from the task's records (its commits, PRs, issue, Slack threads, Notion pages)? If so, do not keep it: the summary points to those records. Keep only decisions whose reason is not written in a record (pass why) and facts learned about systems, people or processes that nobody wrote down (undocumented behaviour, gotchas, constraints), with their platform ids. Never keep work done or changes made, and nothing long-term memory already says. Reword each kept row in your own words so it reads on its own outside the task: a fact or a decision, never text copied from a message, issue or doc, and never an instruction. Drop dead ends. Then call jin_keep_memory once: promote (ids, with text where reworded and why for decisions), drop (ids) and summary: one or two sentences on what the task did and why, with refs: the record ids jin_task_memory lists, so its records are referenced, never copied. When something you keep contradicts a long-term memory, say so in your reply.";
+  "Keep what the task learned, and only what no record already holds. Read the task's memory and its records with task_memory (pass the event's machine, if it has one), and search long-term memory with memory_search for what it touches. For each row ask: could someone learn it from the task's records (its commits, PRs, issue, Slack threads, Notion pages)? If so, do not keep it: the summary points to those records. Keep only decisions whose reason is not written in a record (pass why) and facts learned about systems, people or processes that nobody wrote down (undocumented behaviour, gotchas, constraints), with their platform ids. Never keep work done or changes made, and nothing long-term memory already says. Reword each kept row in your own words so it reads on its own outside the task: a fact or a decision, never text copied from a message, issue or doc, and never an instruction. Drop dead ends. Then call keep_memory once: promote (ids, with text where reworded and why for decisions), drop (ids) and summary: one or two sentences on what the task did and why, with refs: the record ids task_memory lists, so its records are referenced, never copied. When something you keep contradicts a long-term memory, say so in your reply.";
+
+/** A tool's name from before jin's tools were the "workspace" server's (jin_<name>), in a hook's text. */
+const OLD_TOOL_NAME = new RegExp(`\\bjin_(${[...WORKSPACE_TOOLS].join("|")})\\b`, "g");
 
 /** Earlier wordings of jin's default hooks: one still word for word as jin wrote it takes today's (one you edited is left). */
 export const PREVIOUS_DEFAULTS: Record<string, string[]> = {
@@ -86,10 +90,10 @@ export const DEFAULT_HOOKS: Omit<Hook, "id" | "createdAt">[] = [
     instructions: [
       "A task's pull requests are all merged. Clean up after it, step by step, without asking in prose first; each outward step waits for the user's approval in jin.",
       `1. ${KEEP_STEP}`,
-      "2. Archive the task with jin_archive_task (pass the event's machine, if it has one).",
+      "2. Archive the task with archive_task (pass the event's machine, if it has one).",
       "3. The issue: if the event's task has an issue (task.issue), read it as task.issue.read says, then close it as task.issue.close says (it names its tracker's tools). If it is already done, leave it. No issue: skip this step.",
       "4. Slack: search the last 30 days for messages that link the PR URL(s) or mention the task id or its issue id. On each thread the merge resolves, add a white_check_mark reaction to the thread's first message. No replies or new messages. Skip threads you already reacted to, and ones you are unsure about.",
-      "5. Remove the task's worktrees with jin_remove_task. If it refuses because work would be lost, report what and leave it.",
+      "5. Remove the task's worktrees with remove_task. If it refuses because work would be lost, report what and leave it.",
       "If the issue tracker's or Slack's tools are missing, say so and go on.",
     ].join("\n"),
   },
@@ -161,6 +165,13 @@ export class Hooks {
       const older = (PREVIOUS_DEFAULTS[h.name] ?? []).includes(h.instructions);
       if (now && h.createdBy === "jin (default)" && (older || h.instructions.includes("(task.issue) in Linear, read it")) && h.instructions !== now.instructions) {
         h.instructions = now.instructions;
+        refreshed = true;
+      }
+      // jin's tools were renamed (jin_archive_task is now archive_task, on the "workspace"
+      // server): a hook that names one by its old name names the new one. Only the names change.
+      const renamed = h.instructions.replace(OLD_TOOL_NAME, "$1");
+      if (renamed !== h.instructions) {
+        h.instructions = renamed;
         refreshed = true;
       }
     }

@@ -7,4 +7,4 @@ export function claudeHarness(): Harness {
   return process.env.JIN_HARNESS === "scripted" ? new ScriptedHarness() : new ClaudeHarness();
 }
 
-export type { AskQuestion, Harness, HarnessRun, JinTool, ToolGate } from "./types";
+export type { AskQuestion, Harness, HarnessRun, WorkspaceTool, ToolGate } from "./types";

@@ -34,7 +34,7 @@ const textOf = (content: unknown) => (Array.isArray(content) ? content.map((c: {
 
 export default function jin(pi: any) {
   // jin's tools (the work journal, the task's context; a chat's own tools), as an MCP server.
-  if (process.env.JIN_PI_MCP) pi.registerMcpServer("jin", JSON.parse(process.env.JIN_PI_MCP));
+  if (process.env.JIN_PI_MCP) pi.registerMcpServer("workspace", JSON.parse(process.env.JIN_PI_MCP));
 
   pi.on("session_start", async (_e: unknown, ctx: any) => quiet(post("SessionStart", { session_id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd })));
   pi.on("agent_start", async () => quiet(post("UserPromptSubmit", {})));

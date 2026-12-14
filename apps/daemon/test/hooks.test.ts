@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FiredEvent, hookPrompt, Hooks, matches } from "../src/hooks";
+import { DEFAULT_HOOKS, type FiredEvent, hookPrompt, Hooks, matches } from "../src/hooks";
 import type { Notice } from "../src/notify";
 
 const setup = () => {
@@ -35,7 +35,7 @@ test("an event runs each matching hook once, with its instructions and the event
   const runs = await hooks.fire(merged("PLEN-1"));
   expect(runs).toHaveLength(1);
   expect(chats[0]!.title).toBe("Clean up after a merge: PLEN-1");
-  expect(chats[0]!.prompt).toContain("jin_archive_task");
+  expect(chats[0]!.prompt).toContain("archive_task");
   expect(chats[0]!.prompt).toContain('pass machine: "viraj-mac"');
   expect(chats[0]!.prompt).toContain('"id": "PLEN-1"');
   expect(notices[0]).toMatchObject({ title: "Clean up after a merge", subtitle: "PLEN-1", chat: "chat-1", path: "/" });
@@ -62,4 +62,22 @@ test("hooks you add: validated, filtered, and off means off", async () => {
 test("the prompt says where the event happened", () => {
   const h = { name: "n", instructions: "do it", event: "pr.merged" as const };
   expect(hookPrompt(h, { event: "pr.merged", key: "k", payload: {}, machine: null })).toContain("It happened on this machine.");
+});
+
+test("hooks saved before the tools were renamed name the new tools: the default one becomes today's, the user's keep their words", () => {
+  const home = mkdtempSync(join(tmpdir(), "jin-hooks-"));
+  const today = DEFAULT_HOOKS[0]!.instructions;
+  const old = today.replace(/\b(task_memory|memory_search|keep_memory|archive_task|remove_task)\b/g, "jin_$1");
+  expect(old).not.toBe(today);
+  const at = "2026-11-01T00:00:00Z";
+  writeFileSync(
+    join(home, "hooks.json"),
+    JSON.stringify([
+      { ...DEFAULT_HOOKS[0], id: "h1", createdAt: at, instructions: old },
+      { id: "h2", name: "Mine", event: "pr.merged", filter: {}, enabled: true, createdBy: "jin", createdAt: at, instructions: "Call jin_archive_task, then jin_list_tasks. Not jin_session." },
+    ]),
+  );
+  const hooks = new Hooks(home, { startChat: async () => ({ id: "c" }), notify: () => {} });
+  expect(hooks.list().map((h) => h.instructions)).toEqual([today, "Call archive_task, then list_tasks. Not jin_session."]);
+  expect(readFileSync(join(home, "hooks.json"), "utf8")).not.toContain("jin_archive_task");
 });

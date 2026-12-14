@@ -176,7 +176,7 @@ function groupLabel(tools: Tool[]): string {
   if (tools.every((t) => t.tool === "Bash")) return `Ran ${plural(n, "command")}`;
   if (tools.every((t) => READS.has(t.tool))) return `Explored ${plural(n, "item")}`;
   if (tools.every((t) => EDITS.has(t.tool))) return `Edited ${plural(n, "file")}`;
-  if (tools.every((t) => t.tool.startsWith("mcp__jin__"))) return `Used jin ${plural(n, "time")}`;
+  if (tools.every((t) => t.tool.startsWith("mcp__workspace__") || t.tool.startsWith("mcp__jin__"))) return `Used jin ${plural(n, "time")}`;
   return `Used ${plural(n, "tool")}`;
 }
 

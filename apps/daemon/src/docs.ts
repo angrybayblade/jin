@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { now } from "./db";
-import type { JinTool } from "./harness/types";
+import type { WorkspaceTool } from "./harness/types";
 import { body, HttpError, json, type Router } from "./http";
 import { readChoice } from "./models";
 import type { RunChoice } from "./sessions";
@@ -445,31 +445,34 @@ export function docForAgent(d: DocFull) {
 /** What a doc's own chat is told: which doc, and how to work on it. */
 export function docChatNote(d: Doc): string {
   return [
-    `This conversation is about the jin doc ${d.id}, "${d.title}". Read it with jin_read_doc (it changes as the user edits, so read it again before suggesting).`,
-    "- You do not edit the text yourself: propose each change with jin_suggest_doc_edit (the exact markdown it replaces, the new markdown and a one-line why); the user accepts or rejects it in the doc. Several small suggestions beat one big rewrite. For a new section, quote the line it goes after and repeat that line in the replacement, followed by the new section.",
-    "- A message that starts with [Comment thread <id> …] came from a comment in the doc: answer there with jin_comment_doc (threadId), briefly, and suggest edits if the comment asks for a change. A message typed here gets its answer here.",
+    `This conversation is about the doc ${d.id}, "${d.title}". Read it with read_doc (it changes as the user edits, so read it again before suggesting).`,
+    "- You do not edit the text yourself: propose each change with suggest_doc_edit (the exact markdown it replaces, the new markdown and a one-line why); the user accepts or rejects it in the doc. Several small suggestions beat one big rewrite. For a new section, quote the line it goes after and repeat that line in the replacement, followed by the new section.",
+    "- A message that starts with [Comment thread <id> …] came from a comment in the doc: answer there with comment_doc (threadId), briefly, and suggest edits if the comment asks for a change. A message typed here gets its answer here.",
     "- Ground what you write in the workspace: read the code, docs and other repos it is about, and say where a claim comes from (file:line, PR, issue).",
   ].join("\n");
 }
 
 /** jin's tools for docs, in jin's chat, the desk and each doc's own chat. */
-export function docTools(docs: Docs, by: By = "jin"): JinTool[] {
+export function docTools(docs: Docs, by: By = "jin"): WorkspaceTool[] {
   return [
     {
-      name: "jin_list_docs",
-      description: "The user's jin docs (specs, RFCs, notes): id, title, tags, a line of their text, open comment threads and suggestions. Filter with query (title or text) or tag.",
+      name: "list_docs",
+      description:
+        "List the user's docs (specs, RFCs, design notes and plans kept in their workspace): id, title, tags, a line of text, and open comment threads and suggestions. Filter by query (title or text) or tag.",
       input: { query: z.string().optional(), tag: z.string().optional() },
       run: async (a) => docs.list({ q: a.query as string | undefined, tag: a.tag as string | undefined }).slice(0, 50),
     },
     {
-      name: "jin_read_doc",
-      description: "Read a jin doc: its markdown, version, and its open comment threads and suggestions.",
+      name: "read_doc",
+      description:
+        "Read a doc by its id: its markdown, version, and open comment threads and suggestions. Read it again before you suggest an edit: the user may have changed it.",
       input: { docId: z.string() },
       run: async (a) => docForAgent(docs.full(a.docId as string)),
     },
     {
-      name: "jin_create_doc",
-      description: "Create a jin doc (a spec, RFC, design or notes) in markdown once the user asks for one. Returns its id; it opens at /docs/<id>.",
+      name: "create_doc",
+      description:
+        "Create a doc (a spec, RFC, design or notes) in markdown, when the user asks for one. Returns its id; the user opens it at /docs/<id>.",
       input: { title: z.string(), markdown: z.string(), tags: z.array(z.string()).optional() },
       run: async (a) => {
         const d = docs.create({ title: a.title as string, body: a.markdown as string, tags: a.tags }, by);
@@ -477,9 +480,9 @@ export function docTools(docs: Docs, by: By = "jin"): JinTool[] {
       },
     },
     {
-      name: "jin_suggest_doc_edit",
+      name: "suggest_doc_edit",
       description:
-        "Propose a change to a jin doc for the user to accept or reject: quote is the exact markdown it replaces (enough of it to appear once), replacement the new markdown (empty removes the text), why one line. You never edit a doc directly.",
+        "Propose a change to a doc; the user accepts or rejects it (you cannot edit a doc directly). quote: the exact markdown it replaces, long enough to appear only once; replacement: the new markdown (empty deletes the quote); why: one line.",
       input: { docId: z.string(), quote: z.string(), replacement: z.string(), why: z.string().optional() },
       run: async (a) => {
         const s = docs.suggest(a.docId as string, { quote: a.quote as string, replacement: a.replacement as string, why: a.why as string | undefined }, by);
@@ -487,8 +490,9 @@ export function docTools(docs: Docs, by: By = "jin"): JinTool[] {
       },
     },
     {
-      name: "jin_comment_doc",
-      description: "Comment on a jin doc: reply in a thread (threadId), or start one on a quote (exact text from the doc) or on the whole doc. Keep it short.",
+      name: "comment_doc",
+      description:
+        "Comment on a doc: reply in a thread (threadId), or start a thread on a quote (exact text from the doc) or on the whole doc. Keep it short.",
       input: { docId: z.string(), text: z.string(), threadId: z.string().optional(), quote: z.string().optional() },
       run: async (a) => {
         const t = docs.comment(a.docId as string, { text: a.text as string, threadId: a.threadId as string | undefined, anchor: a.quote ? { quote: a.quote as string } : null }, by);

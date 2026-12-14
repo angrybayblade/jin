@@ -44,7 +44,7 @@ test("A24 a merged PR fires the merge clean-up hook and your own hook, once each
   const session = await d.json(`/api/sessions/${cleanup.chatId}`);
   expect(session).toMatchObject({ kind: "jin", title: "Clean up after a merge: HK-1" });
   const prompt = ((await d.json(`/api/sessions/${cleanup.chatId}/events`)) as { kind: string; payload: { text?: string } }[]).find((e) => e.kind === "prompt")!.payload.text!;
-  expect(prompt).toContain("jin_remove_task");
+  expect(prompt).toContain("remove_task");
   expect(prompt).toContain("https://github.com/ComposioHQ/platform/pull/777");
   await until(() => notices().some((n) => n.title === "Clean up after a merge"), 5_000, "notified");
   expect(notices().find((n) => n.title === "Clean up after a merge")).toMatchObject({ subtitle: "HK-1", chat: cleanup.chatId });
@@ -59,8 +59,8 @@ test("A24 removing a task refuses while work would be lost; jin's chat asks befo
   expect((await d.json("/api/tasks/HK-1/unsaved")).length).toBeGreaterThan(0);
   const refused = await d.api("/api/tasks/HK-1/remove-if-clean", { method: "POST" });
   expect(refused.status).toBe(409);
-  const chat = await d.json("/api/chats", { method: "POST", json: { kind: "jin", prompt: JSON.stringify({ script: [{ jinTool: "jin_remove_task", input: { taskId: "HK-1" } }, { text: "done" }] }) } });
+  const chat = await d.json("/api/chats", { method: "POST", json: { kind: "jin", prompt: JSON.stringify({ script: [{ workspaceTool: "remove_task", input: { taskId: "HK-1" } }, { text: "done" }] }) } });
   await until(async () => (await d.json(`/api/sessions/${chat.id}`)).state === "waiting_approval", 10_000, "asks first");
   const approval = ((await d.json("/api/approvals?state=pending")) as { sessionId: string; action: { tool: string } }[]).find((a) => a.sessionId === chat.id);
-  expect(approval?.action.tool).toBe("mcp__jin__jin_remove_task");
+  expect(approval?.action.tool).toBe("mcp__workspace__remove_task");
 }, 30_000);

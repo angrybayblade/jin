@@ -4,7 +4,7 @@ import type { z } from "zod";
 export type ToolGate = (tool: string, input: Record<string, unknown>, signal: AbortSignal) => Promise<{ allow: true } | { allow: false; reason: string }>;
 
 /** A tool jin itself provides to an agent (served in-process as the `jin` MCP server). */
-export interface JinTool {
+export interface WorkspaceTool {
   name: string;
   description: string;
   input: z.ZodRawShape;
@@ -41,7 +41,7 @@ export interface HarnessRun {
   /** Hold the first message until the user's claude.ai connectors (Gmail, Slack...) have connected. */
   needsConnectors?: boolean;
   /** Jin's own tools for this chat (jin's chat gets orchestration tools; others none). */
-  tools?: JinTool[];
+  tools?: WorkspaceTool[];
   /** Every tool call goes through this gate before it runs. */
   gate: ToolGate;
   /** Record a session event (persisted and streamed by the session manager). */

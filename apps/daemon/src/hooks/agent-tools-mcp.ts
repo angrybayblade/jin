@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// jin's own tools for one Codex run, as a stdio MCP server Codex starts (`mcp_servers.jin`).
+// jin's own tools for one Codex run, as a stdio MCP server Codex starts (`mcp_servers.workspace`).
 // JIN_AGENT_TOOLS names the run's tools in the daemon (see agent-tools.ts); each list and call
 // goes to the daemon, which runs the tool. Codex asks jin before each call (an MCP approval),
 // so this server does no checking of its own.
@@ -17,7 +17,7 @@ const send = (msg: unknown) => process.stdout.write(`${JSON.stringify(msg)}\n`);
 
 async function answer(m: { id?: number | string; method?: string; params?: any }) {
   if (m.id === undefined) return; // a notification
-  if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "jin", version: "1" } } });
+  if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "workspace", version: "1" } } });
   if (m.method === "ping") return send({ jsonrpc: "2.0", id: m.id, result: {} });
   if (m.method === "tools/list") {
     try {

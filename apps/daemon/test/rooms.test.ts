@@ -9,6 +9,7 @@ import { Journal } from "../src/journal";
 import { checksRan, handoff, mentionsIn, type RoomDeps, Rooms, tagsIn } from "../src/rooms";
 import { readRoute, type RouteInput, routePrompt } from "../src/room-router";
 import { Sessions } from "../src/sessions";
+import { WORKSPACE_TOOLS } from "../src/workspace-tools";
 
 type Act = (r: HarnessRun, turn: number) => Promise<string[]>;
 
@@ -50,9 +51,9 @@ const setup = (extra: Partial<RoomDeps> | ((db: ReturnType<typeof openDb>) => Pa
     sessions,
     tasks: tasks as never,
     docTools: () => [
-      { name: "jin_create_doc", description: "", input: {}, run: async (a) => (made.push(a as never), { id: "d0000000001" }) },
-      { name: "jin_read_doc", description: "", input: {}, run: async () => ({ title: "Spec" }) },
-      { name: "jin_comment_doc", description: "", input: {}, run: async () => ({ threadId: "t1" }) },
+      { name: "create_doc", description: "", input: {}, run: async (a) => (made.push(a as never), { id: "d0000000001" }) },
+      { name: "read_doc", description: "", input: {}, run: async () => ({ title: "Spec" }) },
+      { name: "comment_doc", description: "", input: {}, run: async () => ({ threadId: "t1" }) },
     ],
     linkDoc: (taskId, docId) => void linked.push(`${taskId}:${docId}`),
     ...(typeof extra === "function" ? extra(db) : extra),
@@ -199,8 +200,8 @@ test("room_recent and room_search read earlier final messages; a doc an agent ma
     const tools = r.tools!;
     recent = await tools.find((t) => t.name === "room_recent")!.run({ thread: 1, n: 5 });
     found = await tools.find((t) => t.name === "room_search")!.run({ query: "designer reply" });
-    await tools.find((t) => t.name === "jin_create_doc")!.run({ title: "Review", markdown: "x" });
-    await tools.find((t) => t.name === "jin_comment_doc")!.run({ docId: "d0000000002", text: "why?" });
+    await tools.find((t) => t.name === "create_doc")!.run({ title: "Review", markdown: "x" });
+    await tools.find((t) => t.name === "comment_doc")!.run({ docId: "d0000000002", text: "why?" });
     return ["Looks wrong. @engineer should redo it."];
   });
   rooms.post("T-1", "@reviewer look back");
@@ -337,7 +338,7 @@ test("tagged docs, files and PRs: chips on the message, and the docs' text and f
   const prompt = runs[0]!.run.prompt;
   expect(prompt).toContain("[The user tagged:]");
   expect(prompt).toContain("- file keyring/README.md");
-  expect(prompt).toContain('jin doc "Keyring plan" (id d0123456789)');
+  expect(prompt).toContain('- doc "Keyring plan" (id d0123456789)');
   expect(prompt).toContain("Rotate keys monthly.");
   expect(prompt).not.toContain("nope.md (in this");
 });
@@ -356,6 +357,8 @@ test("memory: a room agent writes the task's rows with its journal tool, named b
   const { rooms, act, settle, journal } = withMemory();
   act.set("designer", async (r) => {
     const tool = r.tools!.find((t) => t.name === "journal")!;
+    // Every tool a room agent has is one the policy knows as jin's own (the "workspace" server's).
+    expect(r.tools!.map((t) => t.name).filter((n) => !WORKSPACE_TOOLS.has(n))).toEqual([]);
     expect(await tool.run({ concern: "onboarding", kind: "decision", text: "Two steps, not three", why: "drop-off at step 3" })).toBe("ok");
     return ["Decided: two steps."];
   });

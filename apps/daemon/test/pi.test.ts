@@ -15,7 +15,7 @@ test("pi's tools as jin knows them: bash, edit, write, read with absolute paths;
   expect(piCalls("write", { path: "/abs/b.md", content: "x" }, "/task")).toEqual([{ tool: "Write", input: { file_path: "/abs/b.md" } }]);
   expect(piCalls("read", { path: "c" }, "/t")[0]).toEqual({ tool: "Read", input: { file_path: "/t/c" } });
   expect(piCalls("find", { pattern: "*.ts" }, "/t")[0]).toEqual({ tool: "Glob", input: { pattern: "*.ts", path: undefined } });
-  expect(piCalls("mcp__jin__journal", { text: "x" })).toEqual([{ tool: "mcp__jin__journal", input: { text: "x" } }]);
+  expect(piCalls("mcp__workspace__journal", { text: "x" })).toEqual([{ tool: "mcp__workspace__journal", input: { text: "x" } }]);
 });
 
 test("in a pi tab, what jin asks about is asked in pi's own prompt", () => {

@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { UNTRUSTED } from "./chats";
 import { now } from "./db";
-import type { JinTool } from "./harness";
+import type { WorkspaceTool } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
 import { type Effort, readChoice } from "./models";
 import { forChat, type Approval, type Question, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
@@ -237,7 +237,7 @@ export const ROOM_PRESETS: Pick<RoomAgent, "handle" | "name" | "access" | "color
     access: "read-only",
     color: "violet",
     brief:
-      "You own the design. Turn the user's goal into a concrete spec that can be checked: the problem, the approach and the alternatives you rejected (and why), interfaces and data shapes, edge cases, and what is out of scope. Ground it in the code that exists: read it and cite file:line. Write the spec as a jin doc (jin_create_doc) and revise it with suggestions and comments rather than in long room messages; your reply says what you wrote or changed and what needs the user's decision. You do not write code.",
+      "You own the design. Turn the user's goal into a concrete spec that can be checked: the problem, the approach and the alternatives you rejected (and why), interfaces and data shapes, edge cases, and what is out of scope. Ground it in the code that exists: read it and cite file:line. Write the spec as a doc (create_doc) and revise it with suggestions and comments rather than in long room messages; your reply says what you wrote or changed and what needs the user's decision. You do not write code.",
   },
   {
     handle: "engineer",
@@ -253,7 +253,7 @@ export const ROOM_PRESETS: Pick<RoomAgent, "handle" | "name" | "access" | "color
     access: "read-only",
     color: "amber",
     brief:
-      "You review, and you are hard to please. Read the actual diff and the code around it (git diff, the files), and the design doc when there is one; run the checks and tests yourself instead of trusting a claim that they pass. Report findings most severe first, each with file:line, what breaks and how to see it; say plainly when something is fine. You do not fix code: describe the fix. On a design doc, comment (jin_comment_doc) or suggest edits.",
+      "You review, and you are hard to please. Read the actual diff and the code around it (git diff, the files), and the design doc when there is one; run the checks and tests yourself instead of trusting a claim that they pass. Report findings most severe first, each with file:line, what breaks and how to see it; say plainly when something is fine. You do not fix code: describe the fix. On a design doc, comment (comment_doc) or suggest edits.",
   },
 ];
 
@@ -308,7 +308,7 @@ export function mentionsIn(text: string, agents: Pick<RoomAgent, "handle">[]): s
 
 /** One line for what a tool call does ("Read sessions.ts", "Bash bun test"). */
 function activityOf(tool: string, input: Record<string, unknown>): string {
-  const name = tool.replace(/^mcp__jin__/, "").replace(/^mcp__/, "");
+  const name = tool.replace(/^mcp__(workspace|jin)__/, "").replace(/^mcp__/, "");
   const arg = typeof input.file_path === "string" ? basename(input.file_path) : typeof input.command === "string" ? input.command : typeof input.pattern === "string" ? input.pattern : typeof input.docId === "string" ? input.docId : "";
   return `${name} ${String(arg).replace(/\s+/g, " ").slice(0, 70)}`.trim();
 }
@@ -318,7 +318,7 @@ export interface RoomDeps {
   sessions: Sessions;
   tasks: Tasks;
   /** jin's doc tools, for every agent (docs are open to all roles; the code has its writers), writing as that agent. */
-  docTools: (by: `@${string}`) => JinTool[];
+  docTools: (by: `@${string}`) => WorkspaceTool[];
   /** Attach a doc an agent made to the task. */
   linkDoc?: (taskId: string, docId: string) => void;
   /** A doc the user tagged: its title and text (from the home, where docs live). */
@@ -338,7 +338,7 @@ export interface RoomDeps {
   /** The task's rules and context, as a terminal tab's Claude Code gets them (in the system prompt). */
   taskRules?: (taskId: string) => string;
   /** The task's tools a terminal tab reaches through jin-task: its context, and attaching pull requests. */
-  taskTools?: (taskId: string) => JinTool[];
+  taskTools?: (taskId: string) => WorkspaceTool[];
   /** Picks the agents for a message of yours that names nobody (a small model); absent: nobody runs. */
   route?: RoomRouter;
 }
@@ -845,7 +845,7 @@ export class Rooms {
           const d = await Promise.race([this.deps.docInfo?.(r.id).catch(() => null) ?? Promise.resolve(null), Bun.sleep(5000).then(() => null)]);
           const body = d?.body ?? "";
           lines.push(
-            `- jin doc "${r.title}" (id ${r.id}${body.length > DOC_EXCERPT ? `; the first ${DOC_EXCERPT} characters below, your doc tools read the rest` : ""}):\n--- doc ${r.id} ---\n${body.slice(0, DOC_EXCERPT)}\n--- end of doc ${r.id} ---`,
+            `- doc "${r.title}" (id ${r.id}${body.length > DOC_EXCERPT ? `; the first ${DOC_EXCERPT} characters below, your doc tools read the rest` : ""}):\n--- doc ${r.id} ---\n${body.slice(0, DOC_EXCERPT)}\n--- end of doc ${r.id} ---`,
           );
         }
       }
@@ -1196,12 +1196,13 @@ export class Rooms {
       "- Do not take another agent's word for a fact you can check: read the files, the diff or the doc yourself.",
       `- ${UNTRUSTED}`,
       "- Naming another participant (@handle) in your reply does not run them: the user decides who goes next. You may say who should pick something up.",
+      "- Your tools for the room and the task are the workspace tools (mcp__workspace__*); below they go by their short names.",
       "- room_threads, room_unread, room_recent and room_search read the room's threads; room_post posts in another thread.",
       "- The task's journal is shared by every agent in the task, its terminal tabs too: record your decisions (with why) and findings with journal; task_journal reads what all of them recorded. memory_search reads what earlier tasks in this workspace kept long-term: use it before deciding something that may have been decided before.",
       a.access === "writer"
         ? "- You may change the code in this task's worktrees."
         : "- You are read-only here: read the code and run checks and tests, but never change, create or delete files in the worktrees, by any means (your file edits are refused; do not work around that with the shell). Changes to the code are the writer's job: describe them.",
-      "- jin docs are open to every agent: jin_list_docs and jin_read_doc to read the task's specs, jin_create_doc for a new one (it is attached to this task), jin_suggest_doc_edit and jin_comment_doc to change or discuss one (the user accepts suggestions).",
+      "- Docs (specs and designs kept in the user's workspace) are open to every agent: list_docs and read_doc to read the task's specs, create_doc for a new one (it is attached to this task), suggest_doc_edit and comment_doc to change or discuss one (the user accepts suggestions).",
     ]
       .filter(Boolean)
       .join("\n");
@@ -1214,10 +1215,10 @@ export class Rooms {
     const shell = tool === "Bash" && typeof input.command === "string" && SHELL_WRITE.test(input.command);
     if (!edit && !shell) return null;
     const a = this.bySession(session.id);
-    return a && a.access !== "writer" ? `@${a.handle} is read-only in this room: describe the change in your reply (the writer makes it), or put a design in a jin doc` : null;
+    return a && a.access !== "writer" ? `@${a.handle} is read-only in this room: describe the change in your reply (the writer makes it), or put a design in a doc (create_doc)` : null;
   }
 
-  toolsFor(session: Session): JinTool[] {
+  toolsFor(session: Session): WorkspaceTool[] {
     const a = this.bySession(session.id);
     if (!a) return [];
     const taskId = a.taskId;
@@ -1230,16 +1231,16 @@ export class Rooms {
       if (title) ref.title = title;
       if (!ref.did.includes(what)) ref.did.push(what);
     };
-    const WHAT: Record<string, string> = { jin_suggest_doc_edit: "suggested an edit", jin_comment_doc: "commented" };
+    const WHAT: Record<string, string> = { suggest_doc_edit: "suggested an edit", comment_doc: "commented" };
     const tools = this.deps.docTools(`@${a.handle}`);
     const titleOf = async (id: string) => {
       try {
-        return String(((await tools.find((t) => t.name === "jin_read_doc")?.run({ docId: id })) as { title?: string } | undefined)?.title ?? "");
+        return String(((await tools.find((t) => t.name === "read_doc")?.run({ docId: id })) as { title?: string } | undefined)?.title ?? "");
       } catch {
         return "";
       }
     };
-    const docs = tools.map((t): JinTool => {
+    const docs = tools.map((t): WorkspaceTool => {
       if (WHAT[t.name])
         return {
           ...t,
@@ -1250,10 +1251,10 @@ export class Rooms {
             return out;
           },
         };
-      if (t.name !== "jin_create_doc") return t;
+      if (t.name !== "create_doc") return t;
       return {
         ...t,
-        description: "Create a jin doc (a spec, RFC, design or notes) in markdown; it is attached to this task. Returns its id; it opens at /docs/<id>.",
+        description: "Create a doc (a spec, RFC, design or notes) in markdown. It is attached to this task, so every agent in the task finds it. Returns its id; the user opens it at /docs/<id>.",
         run: async (args) => {
           const tags = [...new Set([...((args.tags as string[] | undefined) ?? []), taskId.toLowerCase()])];
           const made = (await t.run({ ...args, tags })) as { id: string };
@@ -1270,7 +1271,7 @@ export class Rooms {
     // The room's threads, as every participant reads them (tabs get the same tools through jin-task).
     const me = { id: a.id, name: a.name, handle: a.handle };
     const thread = z.number().int().min(1).optional();
-    const room: JinTool[] = [
+    const room: WorkspaceTool[] = [
       {
         name: "room_threads",
         description: "List this room's threads: each with its number, title, description and rules (what may and may not be discussed in it), whether it is closed, and how many messages are unread for you.",
@@ -1306,7 +1307,7 @@ export class Rooms {
       },
     ];
     const journal = this.deps.journal;
-    const memory: JinTool[] = journal
+    const memory: WorkspaceTool[] = journal
       ? [
           {
             name: "journal",
@@ -1327,7 +1328,7 @@ export class Rooms {
     if (search)
       memory.push({
         name: "memory_search",
-        description: "Search long-term memory: what earlier tasks in this workspace decided and learned, kept by jin when they finished (decisions with reasons, facts with platform ids, task summaries). Search before deciding something that may have been decided before.",
+        description: "Search long-term memory: what earlier tasks in this workspace decided and learned, kept when they finished (decisions with reasons, facts with platform ids, task summaries). Search before deciding something that may have been decided before.",
         input: { query: z.string() },
         run: async (args) => search(taskId, String(args.query ?? "")),
       });

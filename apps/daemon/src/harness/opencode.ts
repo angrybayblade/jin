@@ -40,7 +40,7 @@ export class OpencodeHarness implements Harness {
 
     let sessionId = run.resume ?? "";
     let failure: string | null = null;
-    const name = (tool: string) => (tool.startsWith("jin_") ? `mcp__jin__${tool.slice(4)}` : tool);
+    const name = (tool: string) => (tool.startsWith("workspace_") ? `mcp__workspace__${tool.slice(10)}` : tool);
     let stderr = "";
     const errors = (async () => {
       for await (const chunk of proc.stderr) stderr = (stderr + new TextDecoder().decode(chunk)).slice(-4000);

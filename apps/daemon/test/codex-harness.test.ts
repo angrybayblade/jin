@@ -39,10 +39,10 @@ process.stdin.on("data", async (c) => {
     const a1 = await ask(900, "item/commandExecution/requestApproval", { ...T, itemId: "c1", command: "/bin/zsh -lc 'git push origin HEAD'" });
     out.answers.push(a1); save();
     send({ method: "item/completed", params: { ...T, item: { type: "commandExecution", id: "c1", status: a1.decision === "accept" ? "completed" : "declined" } } });
-    send({ method: "item/started", params: { ...T, item: { type: "mcpToolCall", id: "m1", server: "jin", tool: "room_history", arguments: {} } } });
-    const a2 = await ask(901, "mcpServer/elicitation/request", { ...T, serverName: "jin", mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "room_history", tool_params: {} } });
+    send({ method: "item/started", params: { ...T, item: { type: "mcpToolCall", id: "m1", server: "workspace", tool: "room_history", arguments: {} } } });
+    const a2 = await ask(901, "mcpServer/elicitation/request", { ...T, serverName: "workspace", mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "room_history", tool_params: {} } });
     out.answers.push(a2); save();
-    send({ method: "item/completed", params: { ...T, item: { type: "mcpToolCall", id: "m1", server: "jin", tool: "room_history", status: "completed" } } });
+    send({ method: "item/completed", params: { ...T, item: { type: "mcpToolCall", id: "m1", server: "workspace", tool: "room_history", status: "completed" } } });
     send({ method: "item/agentMessage/delta", params: { ...T, delta: "done" } });
     send({ method: "item/completed", params: { ...T, item: { type: "agentMessage", id: "a1", text: "done" } } });
     send({ method: "turn/completed", params: { ...T, turn: { id: "tu-1", status: "completed" } } });
@@ -87,7 +87,7 @@ test("a Codex run: each approval Codex asks for goes through jin's gate, and its
   expect(result.sessionId).toBe("th-1");
   expect(gated).toEqual([
     ["Bash", { command: "git push origin HEAD" }],
-    ["mcp__jin__room_history", {}],
+    ["mcp__workspace__room_history", {}],
   ]);
   expect(out.answers).toEqual([{ decision: "accept" }, { action: "accept", content: {} }]);
   // Codex is sandboxed, gets jin's hooks and the tools bridge, and knows the session.
@@ -99,7 +99,7 @@ test("a Codex run: each approval Codex asks for goes through jin's gate, and its
   expect(events.map(([k, p]) => `${k}:${p.tool ?? p.text ?? p.subtype ?? ""}`)).toEqual([
     "tool.started:Bash",
     "tool.result:",
-    "tool.started:mcp__jin__room_history",
+    "tool.started:mcp__workspace__room_history",
     "tool.result:",
     "message:done",
     "result:success",

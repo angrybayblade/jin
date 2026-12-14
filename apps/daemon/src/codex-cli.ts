@@ -97,10 +97,10 @@ export function codexLaunch(config: Config, binDir?: string, trust: typeof trust
       // terminal; Codex runs them without asking (they only read the task and write its journal).
       if (ctx.taskId && ctx.terminalId && binDir) {
         flags.push(
-          "-c", `mcp_servers.jin.command=${toml(join(binDir, "jin-task"))}`,
-          "-c", 'mcp_servers.jin.args=["mcp"]',
-          "-c", `mcp_servers.jin.env={JIN_TERMINAL_ID=${toml(ctx.terminalId)}, JIN_HOME=${toml(config.home)}}`,
-          "-c", 'mcp_servers.jin.default_tools_approval_mode="approve"',
+          "-c", `mcp_servers.workspace.command=${toml(join(binDir, "jin-task"))}`,
+          "-c", 'mcp_servers.workspace.args=["mcp"]',
+          "-c", `mcp_servers.workspace.env={JIN_TERMINAL_ID=${toml(ctx.terminalId)}, JIN_HOME=${toml(config.home)}}`,
+          "-c", 'mcp_servers.workspace.default_tools_approval_mode="approve"',
         );
       }
       if (ctx.taskId) {

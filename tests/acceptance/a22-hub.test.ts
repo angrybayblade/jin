@@ -104,10 +104,10 @@ test("A22 a machine becomes jin's home: what the home holds moves there, this ji
 
   // The hub works on this machine through the reverse line (its chat tools use the same path).
   const tasksHere = (await d.json("/api/tasks")) as { id: string }[];
-  const hubChat = await hub("/api/chats", { method: "POST", body: JSON.stringify({ kind: "jin", prompt: JSON.stringify({ script: [{ jinTool: "jin_list_tasks", input: { machine: attached.id } }, { text: "ok" }] }) }) });
+  const hubChat = await hub("/api/chats", { method: "POST", body: JSON.stringify({ kind: "jin", prompt: JSON.stringify({ script: [{ workspaceTool: "list_tasks", input: { machine: attached.id } }, { text: "ok" }] }) }) });
   await until(async () => (await hub(`/api/sessions/${hubChat.id}`)).state === "idle", 15_000, "hub chat turn");
   const events = (await hub(`/api/sessions/${hubChat.id}/events`)) as { kind: string; payload: { tool?: string; output?: { id?: string; error?: string }[] } }[];
-  const listed = events.find((e) => e.kind === "tool.result" && e.payload.tool === "mcp__jin__jin_list_tasks")?.payload.output ?? [];
+  const listed = events.find((e) => e.kind === "tool.result" && e.payload.tool === "mcp__workspace__list_tasks")?.payload.output ?? [];
   expect(listed.filter((t) => t.error)).toEqual([]);
   expect(listed.map((t) => t.id).sort()).toEqual(tasksHere.map((t) => t.id).sort());
 

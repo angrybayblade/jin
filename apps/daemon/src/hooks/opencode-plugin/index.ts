@@ -46,7 +46,7 @@ export default {
     const directory: string = ctx.location?.directory ?? process.cwd();
     // MCP servers by name: opencode names their tools `<server>_<tool>`; jin's rules say mcp__<server>__<tool>.
     // (Listed after the check is registered: MCP servers may still be connecting.)
-    let servers: string[] = ["jin"];
+    let servers: string[] = ["workspace"];
     const toolName = (tool: string) => {
       const s = servers.filter((x) => tool.startsWith(`${x.replaceAll(".", "_")}_`)).sort((a, b) => b.length - a.length)[0];
       return s ? `mcp__${s}__${tool.slice(s.replaceAll(".", "_").length + 1)}` : tool;

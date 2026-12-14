@@ -50,9 +50,9 @@ export class CodexHarness implements Harness {
     const flags = [...hooks, "-c", "sandbox_workspace_write.network_access=false"];
     if (registered) {
       flags.push(
-        "-c", `mcp_servers.jin.command=${toml(this.opts.execPath ?? process.execPath)}`,
-        "-c", `mcp_servers.jin.args=[${toml(BRIDGE)}]`,
-        "-c", `mcp_servers.jin.env={JIN_AGENT_TOOLS=${toml(registered.token)}, JIN_HOME=${toml(this.opts.home)}}`,
+        "-c", `mcp_servers.workspace.command=${toml(this.opts.execPath ?? process.execPath)}`,
+        "-c", `mcp_servers.workspace.args=[${toml(BRIDGE)}]`,
+        "-c", `mcp_servers.workspace.env={JIN_AGENT_TOOLS=${toml(registered.token)}, JIN_HOME=${toml(this.opts.home)}}`,
       );
     }
     const server = new CodexAppServer(flags, env);

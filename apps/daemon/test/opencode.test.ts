@@ -13,14 +13,14 @@ test("opencode 2's tools as jin knows them: shell is Bash, path becomes file_pat
   expect(opencodeCalls("write", { path: "notes.md", content: "x" }, "/t")).toEqual([{ tool: "Write", input: { file_path: "/t/notes.md" } }]);
   expect(opencodeCalls("edit", { path: "/abs/a.ts", oldString: "a", newString: "b" }, "/t")[0]).toEqual({ tool: "Edit", input: { file_path: "/abs/a.ts" } });
   expect(opencodeCalls("patch", { patchText: "*** Begin Patch\n*** Add File: a.md\n+x\n*** Update File: b.ts\n*** End Patch" }, "/t").map((c) => c.input.file_path)).toEqual(["/t/a.md", "/t/b.ts"]);
-  expect(opencodeCalls("mcp__jin__journal", { text: "x" })).toEqual([{ tool: "mcp__jin__journal", input: { text: "x" } }]);
+  expect(opencodeCalls("mcp__workspace__journal", { text: "x" })).toEqual([{ tool: "mcp__workspace__journal", input: { text: "x" } }]);
   expect(answer("opencode", "Bash", { decision: "ask", reason: "pushes" })).toEqual({ decision: "ask", reason: "pushes" });
 });
 
 test("jin's per-launch opencode 2 config: its plugin directory, its tools as an MCP server, the task's rules", () => {
   const c = JSON.parse(opencodeConfig({ mcp: { command: ["jin-task", "mcp"], environment: { JIN_TERMINAL_ID: "t1" } }, instructions: "/r.md" }));
   expect(c.plugins).toEqual([expect.stringMatching(/hooks\/opencode-plugin$/)]);
-  expect(c.mcp.servers.jin).toEqual({ type: "local", command: ["jin-task", "mcp"], environment: { JIN_TERMINAL_ID: "t1" }, codemode: false });
+  expect(c.mcp.servers.workspace).toEqual({ type: "local", command: ["jin-task", "mcp"], environment: { JIN_TERMINAL_ID: "t1" }, codemode: false });
   expect(c.instructions).toEqual(["/r.md"]);
   expect(c.permissions).toBeUndefined();
 });
@@ -46,7 +46,7 @@ writeFileSync(
 require("node:fs").writeFileSync(${JSON.stringify(join(dir, "log.json"))}, JSON.stringify({ argv: process.argv.slice(2), config: process.env.OPENCODE_CONFIG_CONTENT ?? null, session: process.env.JIN_SESSION_ID ?? null }));
 const out = (e) => process.stdout.write(JSON.stringify({ sessionID: "ses_run_1", ...e }) + "\\n");
 out({ type: "step_start", part: { type: "step-start" } });
-out({ type: "tool_use", part: { type: "tool", tool: "jin_room_history", callID: "c1", state: { status: "completed", input: {} } } });
+out({ type: "tool_use", part: { type: "tool", tool: "workspace_room_history", callID: "c1", state: { status: "completed", input: {} } } });
 out({ type: "tool_use", part: { type: "tool", tool: "write", callID: "c2", state: { status: "error", input: { path: "r.md" }, error: "jin: read-only" } } });
 out({ type: "text", part: { type: "text", text: "done" } });
 `,
@@ -74,10 +74,10 @@ test("an opencode turn: jin's plugin, tools and instructions are passed; events 
   expect(out.argv).toEqual(["run", "--standalone", "--format", "json", "-s", "ses_prev", "go"]);
   expect(out.session).toBe("s-5");
   const config = JSON.parse(out.config);
-  expect(config.mcp.servers.jin.command[1]).toEndWith("agent-tools-mcp.ts");
+  expect(config.mcp.servers.workspace.command[1]).toEndWith("agent-tools-mcp.ts");
   expect(readFileSync(config.instructions[0], "utf8")).toBe("be brief");
   expect(events.map(([k, p]) => `${k}:${p.tool ?? p.text ?? p.subtype ?? ""}${p.isError ? "!" : ""}`)).toEqual([
-    "tool.started:mcp__jin__room_history",
+    "tool.started:mcp__workspace__room_history",
     "tool.result:",
     `tool.started:Write`,
     "tool.result:!",

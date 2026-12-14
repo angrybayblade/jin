@@ -87,14 +87,14 @@ test("A21 a machine onboards over ssh, answers through its tunnel, relays its no
     method: "POST",
     json: {
       kind: "jin",
-      prompt: JSON.stringify({ script: [{ jinTool: "jin_list_machines", input: {} }, { jinTool: "jin_list_repos", input: { machine: "stand-in" } }, { jinTool: "jin_list_tasks", input: {} }, { text: "done" }] }),
+      prompt: JSON.stringify({ script: [{ workspaceTool: "list_machines", input: {} }, { workspaceTool: "list_repos", input: { machine: "stand-in" } }, { workspaceTool: "list_tasks", input: {} }, { text: "done" }] }),
     },
   });
   await until(async () => (await d.json(`/api/sessions/${chat.id}`)).state === "idle", 20_000, "chat turn");
-  const out = async (tool: string) => ((await d.json(`/api/sessions/${chat.id}/events`)) as { kind: string; payload: { tool?: string; output?: unknown } }[]).find((e) => e.kind === "tool.result" && e.payload.tool === `mcp__jin__${tool}`)?.payload.output;
-  expect(await out("jin_list_machines")).toEqual([expect.objectContaining({ id: "local" }), expect.objectContaining({ id: "stand-in", connected: true, workspace: ws })]);
-  expect(((await out("jin_list_repos")) as { name: string }[]).map((r) => r.name)).toEqual(["platform"]);
-  const listed = (await out("jin_list_tasks")) as { machine: string; error?: string }[];
+  const out = async (tool: string) => ((await d.json(`/api/sessions/${chat.id}/events`)) as { kind: string; payload: { tool?: string; output?: unknown } }[]).find((e) => e.kind === "tool.result" && e.payload.tool === `mcp__workspace__${tool}`)?.payload.output;
+  expect(await out("list_machines")).toEqual([expect.objectContaining({ id: "local" }), expect.objectContaining({ id: "stand-in", connected: true, workspace: ws })]);
+  expect(((await out("list_repos")) as { name: string }[]).map((r) => r.name)).toEqual(["platform"]);
+  const listed = (await out("list_tasks")) as { machine: string; error?: string }[];
   expect(listed.filter((t) => t.error)).toEqual([]); // every machine answered (the stand-in has no tasks yet)
 
   // Forgetting it stops jin there and drops its record.

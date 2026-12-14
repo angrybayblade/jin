@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import type { JinTool } from "./harness/types";
+import type { WorkspaceTool } from "./harness/types";
 import { body, HttpError, json, type Router } from "./http";
 
 /**
@@ -10,16 +10,16 @@ import { body, HttpError, json, type Router } from "./http";
  * MCP approval), so they go through the session's gate like any other tool.
  */
 export class AgentTools {
-  private live = new Map<string, JinTool[]>();
+  private live = new Map<string, WorkspaceTool[]>();
 
   /** Keep a run's tools until `done`. */
-  register(tools: JinTool[]): { token: string; done: () => void } {
+  register(tools: WorkspaceTool[]): { token: string; done: () => void } {
     const token = randomBytes(24).toString("hex");
     this.live.set(token, tools);
     return { token, done: () => this.live.delete(token) };
   }
 
-  private tools(token: string): JinTool[] {
+  private tools(token: string): WorkspaceTool[] {
     const t = this.live.get(token);
     if (!t) throw new HttpError(404, "these tools are no longer available (the run ended)");
     return t;
