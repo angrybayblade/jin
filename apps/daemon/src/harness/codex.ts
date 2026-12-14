@@ -60,6 +60,7 @@ export class CodexHarness implements Harness {
     const changes = new Map<string, string[]>();
     let threadId = run.resume ?? "";
     let turnId = "";
+    let over = false;
     let settle!: { resolve: () => void; reject: (e: Error) => void };
     const turnDone = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
     const allowed = async (tool: string, input: Record<string, unknown>) => (await run.gate(tool, input, run.signal)).allow;
@@ -105,6 +106,7 @@ export class CodexHarness implements Harness {
         }
         if (call && done) run.emit("tool.result", { id: it.id, isError: it.status === "failed" || it.status === "declined" });
       } else if (method === "turn/completed") {
+        over = true;
         const turn = p.turn ?? {};
         run.emit("result", { subtype: turn.status === "completed" ? "success" : turn.status, turns: 1 });
         if (turn.status === "completed") settle.resolve();
@@ -112,6 +114,16 @@ export class CodexHarness implements Harness {
       }
     });
 
+    // A note from the user into the running turn: Codex takes it at its next step (turn/steer).
+    run.steerable?.(async (text) => {
+      if (over || !threadId || !turnId) return false;
+      try {
+        await server.request("turn/steer", { threadId, expectedTurnId: turnId, input: [{ type: "text", text }] });
+        return true;
+      } catch {
+        return false;
+      }
+    });
     const abort = () => {
       if (threadId && turnId) void server.request("turn/interrupt", { threadId, turnId }).catch(() => {});
       setTimeout(() => server.close(), 2000);

@@ -81,3 +81,15 @@ test("a task's rules carry its workspace's brief, and say nothing workspace-spec
   expect(briefed).toContain("Run `make deps`.");
   expect(briefed).toContain("WORKSPACE RULE: Never touch vendor/.");
 });
+
+test("a room agent's task rules reach jin through its tools: attach_pr and task_context, never jin-task", () => {
+  const rules = taskRules({ taskId: "T-9", taskRoot: "/w/tasks/T-9", workspaceRoot: "/w", via: "tools", links: [{ kind: "pr", label: "acme/app#4", url: null }] });
+  expect(rules).toContain("You are running inside jin task T-9");
+  expect(rules).toContain("`attach_pr` tool");
+  expect(rules).toContain("call the `task_context` tool:");
+  expect(rules).toContain("acme/app#4");
+  expect(rules).toContain("The workspace, /w, is readable");
+  expect(rules).not.toContain("jin-task");
+  // A terminal tab's keep the command.
+  expect(taskRules({ taskId: "T-9" })).toContain("jin-task attach-pr");
+});

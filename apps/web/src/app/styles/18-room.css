@@ -753,3 +753,149 @@ button.room-ref {
 .room-live .room-pin {
   opacity: 1;
 }
+
+/* Steering a working agent: one line under its live turn; the note, and Steer or Stop and redirect. */
+.room-live .room-pin.is-on {
+  color: var(--ink);
+  background: var(--hover);
+}
+.room-steer {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+.room-steer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.room-steer-input {
+  /* On a narrow screen the note takes the line and the buttons go under it. */
+  flex: 1 1 220px;
+  min-width: 0;
+  height: var(--d-control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--d-text);
+}
+.room-steer-input::placeholder {
+  color: var(--muted);
+}
+.room-steer-input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+.room-steer-note {
+  margin: 0;
+}
+
+/* Routing: a message that names nobody goes to the agents a small model picks. The toggle sits by Send. */
+.room-route-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--type-meta);
+  cursor: pointer;
+}
+.room-route-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.room-route-toggle.is-on {
+  border-color: var(--line-strong);
+  background: var(--hover);
+  color: var(--ink);
+}
+.room-ref.is-failed .meta {
+  color: var(--state-failed);
+}
+
+/* An agent's questions mid-turn, above the composer: options to pick, or your own words. */
+.room-questions {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.room-question {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.room-question-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.room-question-q {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.room-question-q legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  color: var(--ink);
+  font-weight: var(--weight-secondary);
+}
+.room-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.room-question-option {
+  display: inline-grid;
+  gap: 2px;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--d-text);
+  text-align: left;
+  cursor: pointer;
+}
+.room-question-option:hover {
+  border-color: var(--line-strong);
+  background: var(--hover);
+}
+.room-question-option.is-on {
+  border-color: var(--ink);
+  background: var(--hover);
+}
+.room-question-option .meta {
+  font-size: var(--type-meta);
+}
+.room-question-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* An agent whose turn a restart cut off: Continue, beside its name. */
+.room-agent-continue {
+  flex: none;
+  align-self: center;
+}

@@ -137,6 +137,14 @@ export class PiHarness implements Harness {
       setTimeout(() => proc.kill(), 3000);
     };
     run.signal.addEventListener("abort", abort, { once: true });
+    // A note from the user into the running turn: pi takes it at its next step (its steering queue).
+    let over = false;
+    void settled.finally(() => (over = true)).catch(() => {});
+    run.steerable?.(async (text) => {
+      if (over) return false;
+      const r = await ask({ type: "steer", message: text }).catch(() => null);
+      return Boolean(r?.success);
+    });
     try {
       const accepted = await ask({ type: "prompt", message: run.prompt });
       if (!accepted.success) throw new Error(`pi refused the prompt: ${accepted.error ?? "unknown error"}`);

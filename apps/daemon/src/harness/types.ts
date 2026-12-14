@@ -11,6 +11,14 @@ export interface JinTool {
   run(args: Record<string, unknown>): Promise<unknown>;
 }
 
+/** A question an agent asks the user, with the choices it offers (the user may answer otherwise). */
+export interface AskQuestion {
+  question: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  multiSelect?: boolean;
+}
+
 export interface HarnessRun {
   /** jin's id for the session (its hooks name it, to check a tool call against the session's rules). */
   jinSessionId?: string;
@@ -18,6 +26,8 @@ export interface HarnessRun {
   cwd: string;
   /** More folders the agent may read and work in (beside cwd). */
   addDirs?: string[];
+  /** Plugin folders to load (jin's skills for a task, as /jin:<name>), for harnesses that take them. */
+  plugins?: string[];
   /** Extra environment for the agent process, e.g. CLAUDE_CONFIG_DIR for the workspace's profile. */
   env: Record<string, string>;
   /** The harness's own session id to continue, when resuming. */
@@ -38,6 +48,16 @@ export interface HarnessRun {
   emit(kind: string, payload: Record<string, unknown>): void;
   /** Send a live-only event to open streams, not persisted (e.g. text deltas while a message is written). */
   stream?(kind: string, payload: Record<string, unknown>): void;
+  /**
+   * The user can add to the running turn (steer it): the harness hands over how. Its answer is false
+   * when it cannot (the turn is over, or the harness has no way), and the caller makes it the next turn.
+   */
+  steerable?(send: (text: string) => Promise<boolean>): void;
+  /**
+   * The agent asks the user (AskUserQuestion): the answers by question text, or null when nobody
+   * answered (the turn was stopped). Absent: its questions go through the gate like any tool.
+   */
+  ask?(questions: AskQuestion[], signal: AbortSignal): Promise<Record<string, string> | null>;
   signal: AbortSignal;
 }
 

@@ -863,6 +863,8 @@ export interface RoomAgent {
   queued: number;
   /** While it works: the last thing it did. */
   activity: string | null;
+  /** jin restarted in the middle of its turn: Continue carries on where it left off. */
+  cutOff?: boolean;
   /** While it works: what it is writing now. */
   draft: string | null;
 }
@@ -882,12 +884,24 @@ export interface RoomMessage {
   refs: (
     | { kind: "doc"; id: string; title: string; did: string[] }
     | { kind: "files"; repo: string; count: number; files: string[] }
+    /** The checks a turn ran (tests, typecheck, lint, builds), the last few, and whether each passed. */
+    | { kind: "ran"; commands: { command: string; ok: boolean }[] }
+    /** Who jin's router sent a message that named nobody to (maybe nobody), and why; failed: it could not tell. */
+    | { kind: "routed"; agents: string[]; why: string; failed?: boolean }
     /** Tagged by the user: a file in the task, or a PR, issue or jin task. */
     | { kind: "file"; path: string }
     | { kind: "mention"; what: "pr" | "issue" | "task"; label: string; title: string | null; url: string | null; state: string | null }
   )[];
   pinned: boolean;
   at: string;
+}
+
+/** Questions a room agent asked you mid-turn: it waits on your answers. */
+export interface RoomQuestion {
+  id: string;
+  agentId: string;
+  questions: { question: string; header?: string; options: { label: string; description?: string }[]; multiSelect?: boolean }[];
+  createdAt: string;
 }
 
 export interface RoomApproval {
@@ -934,6 +948,9 @@ export interface RoomState {
   pinned: RoomMessage[];
   lastSeq: number;
   approvals: RoomApproval[];
+  questions?: RoomQuestion[];
+  /** Whether a message that names nobody goes to the agents a small model picks (null: jin has no router). */
+  routing?: boolean | null;
 }
 
 /** What you set on an agent's profile. */

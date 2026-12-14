@@ -1376,9 +1376,10 @@ export async function getRoom(taskId: string, after = 0, thread = 1): Promise<Ro
 }
 
 /** Say something in a thread: the agents you @-mention take a turn there (tabs are only marked). */
-export async function postRoomMessage(taskId: string, text: string, thread = 1): Promise<RoomMessage | { error: string }> {
+/** route: false says it without routing it, even when it names nobody and the room routes. */
+export async function postRoomMessage(taskId: string, text: string, thread = 1, route = true): Promise<RoomMessage | { error: string }> {
   try {
-    return await daemon<RoomMessage>(roomPath(taskId, "/messages"), { method: "POST", json: { text, thread } });
+    return await daemon<RoomMessage>(roomPath(taskId, "/messages"), { method: "POST", json: { text, thread, route } });
   } catch (err) {
     return fail(err);
   }
@@ -1467,7 +1468,7 @@ export async function saveRoomAgent(taskId: string, id: string | null, profile: 
 }
 
 /** Remove an agent, stop its turn, or start it over with a new session ("fresh"). */
-export async function roomAgentAction(taskId: string, id: string, action: "remove" | "stop" | "fresh"): Promise<{ ok: true } | { error: string }> {
+export async function roomAgentAction(taskId: string, id: string, action: "remove" | "stop" | "fresh" | "continue"): Promise<{ ok: true } | { error: string }> {
   try {
     const path = roomPath(taskId, `/agents/${encodeURIComponent(id)}`);
     await daemon(action === "remove" ? path : `${path}/${action}`, { method: action === "remove" ? "DELETE" : "POST" });
@@ -1477,10 +1478,33 @@ export async function roomAgentAction(taskId: string, id: string, action: "remov
   }
 }
 
+/**
+ * Steer a working room agent: a note into its running turn (said in its thread too), or, when its
+ * turn cannot take one, its next turn. redirect: stop the turn, and the note starts the next one.
+ */
+export async function steerRoomAgent(taskId: string, id: string, text: string, redirect = false): Promise<{ how: "steered" | "queued" | "redirected" } | { error: string }> {
+  try {
+    const r = await daemon<{ how: "steered" | "queued" | "redirected" }>(roomPath(taskId, `/agents/${encodeURIComponent(id)}/steer`), { method: "POST", json: { text, redirect } });
+    return { how: r.how };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 /** An agent's own steps (its session's events): for you to look at, never shown to the other agents. */
 /** A room agent's session events; asChat: as a chat shows them (finished turns folded away). */
 export async function roomAgentEvents(taskId: string, id: string, after = 0, asChat = false): Promise<SessionEvent[]> {
   return daemon<SessionEvent[]>(roomPath(taskId, `/agents/${encodeURIComponent(id)}/events?after=${after}${asChat ? "&for=chat" : ""}`)).catch(() => []);
+}
+
+/** Answer a room agent's questions (by question text); it goes on with them. */
+export async function answerRoomQuestion(taskId: string, questionId: string, answers: Record<string, string>): Promise<{ ok: true } | { error: string }> {
+  try {
+    await daemon(roomPath(taskId, `/questions/${encodeURIComponent(questionId)}`), { method: "POST", json: { answers } });
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 export async function decideRoomApproval(taskId: string, approvalId: string, decision: "approve" | "reject"): Promise<{ ok: true } | { error: string }> {
@@ -1502,6 +1526,15 @@ export type RoomTabStatus = { working: number; waiting: number; lastSeq: number;
 export async function renameRoom(taskId: string, name: string): Promise<RoomTabStatus | { error: string }> {
   try {
     return await daemon<RoomTabStatus>(roomPath(taskId, ""), { method: "PATCH", json: { name } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Turn the room's routing on or off: on, a message that names nobody goes to the agents a small model picks. */
+export async function setRoomRouting(taskId: string, on: boolean): Promise<{ routing: boolean | null } | { error: string }> {
+  try {
+    return await daemon<{ routing: boolean | null }>(roomPath(taskId, ""), { method: "PATCH", json: { routing: on } });
   } catch (err) {
     return fail(err);
   }

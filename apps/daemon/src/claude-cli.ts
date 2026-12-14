@@ -45,6 +45,8 @@ export interface TaskContext {
   brief?: AgentBrief;
   /** What jin picked for it from long-term memory, as agents read it ("" or absent: nothing). */
   preContext?: string;
+  /** How the agent reaches jin: `jin-task` in a terminal (default), or jin's tools (a room agent, which has no terminal). */
+  via?: "cli" | "tools";
 }
 
 /** The task's context: what it follows, and how to get more when the work needs it. */
@@ -53,7 +55,7 @@ function contextRule(c: TaskContext): string {
   return [
     c.preContext ?? "",
     follows.length ? `THIS TASK FOLLOWS (as of when you started):\n${follows.join("\n")}` : "",
-    "TASK CONTEXT: discussions, tickets and docs around this task live outside the code. When the work depends on one (a decision made in a Slack thread, the issue's scope, a Notion spec, review comments on a PR), call the `task_context` tool (or run `jin-task context`): it lists the PRs, Linear issue, Slack threads and channels and Notion pages the task follows, with the latest on each and how to read each in full. Then read only what you need with the Slack, Linear and Notion tools or gh. Don't load everything up front; ask again later to see what changed (links can be added while you work).",
+    `TASK CONTEXT: discussions, tickets and docs around this task live outside the code. When the work depends on one (a decision made in a Slack thread, the issue's scope, a Notion spec, review comments on a PR), call the \`task_context\` tool${c.via === "tools" ? "" : " (or run \`jin-task context\`)"}: it lists the PRs, Linear issue, Slack threads and channels and Notion pages the task follows, with the latest on each and how to read each in full. Then read only what you need with the Slack, Linear and Notion tools or gh. Don't load everything up front; ask again later to see what changed (links can be added while you work).`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -87,6 +89,23 @@ export function taskRules(ctx: TaskContext | string): string {
       .filter(Boolean)
       .join("\n");
   }
+  const parentLine = c.parent ? `This task is a sub-task of ${c.parent}: it covers one part of that work, as its own branch and pull request.` : "";
+  if (c.via === "tools") {
+    // A room agent: the same task, rules and context as a terminal tab, through jin's tools.
+    return [
+      contextRule(c),
+      skills,
+      `You are running inside jin task ${c.taskId}; jin is the user's orchestrator and tracks this task's pull requests.`,
+      start,
+      readable,
+      ...rules,
+      parentLine,
+      "MUST-FOLLOW RULE: whenever you create a pull request for this work (with `gh pr create`, a GitHub tool, or any other way), immediately attach it to the task with the `attach_pr` tool (its URL), and check that it answered \"attached to the task\". Do the same when you push to, or take over, an existing pull request for this task. `task_prs` lists what is attached. Never skip this step, and tell the user if attaching fails.",
+      "SUB-TASKS: when part of the work belongs in its own branch and pull request (an independent change, another repo's part, a prerequisite), say so in your reply, with what it should cover: the user splits it off.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return [
     contextRule(c),
     skills,
@@ -94,7 +113,7 @@ export function taskRules(ctx: TaskContext | string): string {
     start,
     readable,
     ...rules,
-    c.parent ? `This task is a sub-task of ${c.parent}: it covers one part of that work, as its own branch and pull request.` : "",
+    parentLine,
     "MUST-FOLLOW RULE: whenever you create a pull request for this work (with `gh pr create`, a GitHub tool, or any other way), immediately attach it to the task by running:",
     "  jin-task attach-pr <pull request URL>",
     "and check that it printed \"attached to the task\". Do the same when you push to, or take over, an existing pull request for this task.",

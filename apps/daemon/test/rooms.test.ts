@@ -6,14 +6,16 @@ import { join } from "node:path";
 import { openDb } from "../src/db";
 import type { HarnessRun } from "../src/harness/types";
 import { Journal } from "../src/journal";
-import { mentionsIn, type RoomDeps, Rooms, tagsIn } from "../src/rooms";
+import { checksRan, handoff, mentionsIn, type RoomDeps, Rooms, tagsIn } from "../src/rooms";
+import { readRoute, type RouteInput, routePrompt } from "../src/room-router";
 import { Sessions } from "../src/sessions";
 
 type Act = (r: HarnessRun, turn: number) => Promise<string[]>;
 
 /** A room over a stand-in for Claude: each agent's turn does what `act` says, and is recorded. */
-const setup = (extra: Partial<RoomDeps> | ((db: ReturnType<typeof openDb>) => Partial<RoomDeps>) = {}) => {
-  const home = mkdtempSync(join(tmpdir(), "jin-room-"));
+const setup = (extra: Partial<RoomDeps> | ((db: ReturnType<typeof openDb>) => Partial<RoomDeps>) = {}, opts: { workspaceRoot?: string; home?: string } = {}) => {
+  // Another setup over the same home is jin started again.
+  const home = opts.home ?? mkdtempSync(join(tmpdir(), "jin-room-"));
   const db = openDb(home);
   const runs: { who: string; run: HarnessRun; turn: number }[] = [];
   const act = new Map<string, Act>();
@@ -25,7 +27,7 @@ const setup = (extra: Partial<RoomDeps> | ((db: ReturnType<typeof openDb>) => Pa
     config: { home, model: "claude-test" } as never,
     tasks: tasks as never,
     adapters: new Map(),
-    workspaces: [],
+    workspaces: (opts.workspaceRoot ? [{ id: "w", root: opts.workspaceRoot, adapter: "plain", profile: {} }] : []) as never,
     kindTools: (s) => rooms!.toolsFor(s),
     toolBlock: (s, tool, input) => rooms!.blocked(s, tool, input),
     chatNote: (s) => rooms!.noteFor(s),
@@ -289,22 +291,19 @@ test("while an agent works you see what it is writing; a writer's reply says whi
 });
 
 test("after a restart, a turn that was cut off says so in its room, once; one you stopped does not", async () => {
-  const { rooms, sessions, act, settle } = setup();
+  const { rooms, act, settle, home } = setup();
   const g = gate();
   act.set("designer", async (r) => (await new Promise((_, no) => r.signal.addEventListener("abort", () => no(new Error("aborted")))), []));
   act.set("reviewer", async () => (await g.wait, ["never"]));
   rooms.post("T-1", "@designer one");
   rooms.post("T-1", "@reviewer two");
   await Bun.sleep(40);
-  // You stop the designer; the reviewer is still running when jin "restarts".
+  // You stop the designer; the reviewer is still running when jin restarts (twice).
   rooms.stop("T-1", rooms.state("T-1").agents[0]!.id);
   await settle(1);
-  const db = (sessions as unknown as { db: import("bun:sqlite").Database }).db;
-  db.query("update sessions set state = 'interrupted' where state = 'running'").run();
-  const again = () => new Rooms({ db, sessions, tasks: { get: (id: string) => ({ id, state: "ready", dirs: {} }) } as never, docTools: () => [] });
-  again();
-  again();
-  const notes = rooms.state("T-1").messages.filter((m) => m.kind === "note").map((m) => m.text);
+  setup({}, { home });
+  const after = setup({}, { home });
+  const notes = after.rooms.state("T-1").messages.filter((m) => m.kind === "note").map((m) => m.text);
   expect(notes.filter((t) => t.includes("cut off when jin restarted"))).toEqual([expect.stringContaining("@reviewer was cut off")]);
   expect(notes.some((t) => t.startsWith("@designer was cut off"))).toBe(false);
   g.open();
@@ -515,4 +514,324 @@ test("a closed thread's conclusion is a decision in the task's journal, which th
   const other = rooms.openThread("T-1", { title: "Naming" });
   rooms.closeThread("T-1", other.no, null);
   expect(journal().view("T-1").concerns.length).toBe(1);
+});
+
+test("a room agent is given what a terminal tab is: the task's rules, its tools, the whole workspace and the task's skills", async () => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "jin-ws-"));
+  let prepared = 0;
+  const { rooms, runs, settle, home } = setup(
+    {
+      prepare: async (taskId) => {
+        prepared++;
+        mkdirSync(join(home, "task-plugins", taskId, "jin", "skills"), { recursive: true });
+      },
+      taskRules: (taskId) => `You are running inside jin task ${taskId}. MUST-FOLLOW RULE: attach_pr`,
+      taskTools: () => [{ name: "task_context", description: "", input: {}, run: async () => "follows: PR #1" }, { name: "attach_pr", description: "", input: {}, run: async () => "attached to the task" }],
+    },
+    { workspaceRoot },
+  );
+  rooms.post("T-1", "@engineer start");
+  await settle(1);
+  rooms.post("T-1", "@engineer again");
+  await settle(2);
+  const [first, second] = runs.map((r) => r.run);
+  // The task's rules come before the room's.
+  expect(first!.instructions!.indexOf("You are running inside jin task T-1")).toBeLessThan(first!.instructions!.indexOf("You are @engineer"));
+  expect(first!.tools!.map((t) => t.name)).toEqual(expect.arrayContaining(["task_context", "attach_pr", "room_post"]));
+  expect(first!.addDirs).toContain(workspaceRoot);
+  expect(first!.plugins).toEqual([join(home, "task-plugins", "T-1", "jin")]);
+  // The skills are written before the first turn, not on every one.
+  expect(prepared).toBe(1);
+  expect(second!.plugins).toEqual(first!.plugins);
+});
+
+test("steering: a note reaches the working agent's turn and is said in its thread; it waits for the next turn when the turn cannot take it", async () => {
+  const { rooms, runs, act, settle, said } = setup();
+  const g = gate();
+  const taken: string[] = [];
+  act.set("engineer", async (r, turn) => {
+    if (turn === 1) {
+      r.steerable?.(async (text) => (taken.push(text), true));
+      await g.wait;
+      return [`done with ${taken.join(", ")}`];
+    }
+    return [`turn ${turn}`];
+  });
+  rooms.post("T-1", "@engineer build it");
+  await Bun.sleep(30);
+  const engineer = rooms.state("T-1").agents.find((a) => a.handle === "engineer")!;
+  const r = await rooms.steer("T-1", engineer.id, "use the existing parser");
+  expect(r.how).toBe("steered");
+  expect(taken).toEqual(["use the existing parser"]);
+  g.open();
+  await settle(1);
+  expect(said()).toEqual(["you: @engineer build it", "you: (to @engineer, while it works) use the existing parser", "engineer: done with use the existing parser"]);
+  // Its next turn is not handed the note again.
+  rooms.post("T-1", "@engineer next");
+  await settle(2);
+  expect(runs[1]!.run.prompt).not.toContain("use the existing parser");
+
+  // Not working: the note is its next turn.
+  const idle = await rooms.steer("T-1", engineer.id, "and add a test");
+  expect(idle.how).toBe("queued");
+  await settle(3);
+  expect(runs[2]!.run.prompt).toContain("@engineer and add a test");
+});
+
+test("steering: an agent that cannot take a note mid-turn gets it as its next turn; redirect stops the turn and starts the next with the note", async () => {
+  const { rooms, runs, act, settle } = setup();
+  const g = gate();
+  act.set("reviewer", async (r, turn) => {
+    if (turn === 1) {
+      await Promise.race([g.wait, new Promise((res) => r.signal.addEventListener("abort", res))]);
+      if (r.signal.aborted) throw new Error("stopped");
+      return ["first"];
+    }
+    return [`turn ${turn}`];
+  });
+  rooms.post("T-1", "@reviewer look");
+  await Bun.sleep(30);
+  const reviewer = rooms.state("T-1").agents.find((a) => a.handle === "reviewer")!;
+  // This stand-in takes no notes: it waits.
+  const later = await rooms.steer("T-1", reviewer.id, "check the migration too");
+  expect(later.how).toBe("queued");
+  await Bun.sleep(20);
+  expect(rooms.state("T-1").agents.find((a) => a.id === reviewer.id)).toMatchObject({ state: "running", queued: 1 });
+  // Redirect: the running turn stops, and the next ones go on.
+  const re = await rooms.steer("T-1", reviewer.id, "stop, look at auth only", true);
+  expect(re.how).toBe("redirected");
+  await settle(1);
+  await Bun.sleep(50);
+  // The stopped turn is followed by one that is handed both notes (an empty turn after it is skipped).
+  expect(runs.map((x) => x.turn)).toEqual([1, 2]);
+  expect(runs[1]!.run.prompt).toContain("check the migration too");
+  expect(runs[1]!.run.prompt).toContain("stop, look at auth only");
+});
+
+test("hand-off: the checks a turn ran, and what it changed, made and ran come with its message to the next agent, not to itself", async () => {
+  const { rooms, runs, act, settle } = setup();
+  act.set("engineer", async (r) => {
+    r.emit("tool.started", { id: "t1", tool: "Bash", input: { command: "bun test test/parser.test.ts" } });
+    r.emit("tool.result", { id: "t1", isError: false });
+    r.emit("tool.started", { id: "t2", tool: "Bash", input: { command: "ls src" } });
+    r.emit("tool.result", { id: "t2", isError: false });
+    r.emit("tool.started", { id: "t3", tool: "Bash", input: { command: "bun run typecheck" } });
+    r.emit("tool.result", { id: "t3", isError: true });
+    return ["parser done"];
+  });
+  rooms.post("T-1", "@engineer build the parser");
+  await settle(1);
+  const reply = rooms.state("T-1").messages.find((m) => m.authorHandle === "engineer")!;
+  expect(reply.refs).toEqual([{ kind: "ran", commands: [{ command: "bun test test/parser.test.ts", ok: true }, { command: "bun run typecheck", ok: false }] }]);
+  rooms.post("T-1", "@reviewer review it");
+  await settle(2);
+  const handed = runs.find((x) => x.who === "reviewer")!.run.prompt;
+  expect(handed).toContain("@engineer: parser done\n[What @engineer's turn did");
+  expect(handed).toContain("- ran: `bun test test/parser.test.ts` (passed); `bun run typecheck` (failed)");
+  // The engineer is not handed its own hand-off.
+  rooms.post("T-1", "@engineer fix the typecheck");
+  await settle(3);
+  expect(runs.filter((x) => x.who === "engineer")[1]!.run.prompt).not.toContain("[What @engineer's turn did");
+});
+
+test("hand-off text: files (with how many more), docs, checks; nothing when the turn did none of these", () => {
+  expect(
+    handoff("engineer", [
+      { kind: "files", repo: "platform", count: 5, files: ["a.ts", "b.ts"] },
+      { kind: "doc", id: "d1", title: "Spec", did: ["created", "commented"] },
+      { kind: "ran", commands: [{ command: "bun test", ok: true }] },
+    ]),
+  ).toBe("[What @engineer's turn did (read the files, the diff or the doc yourself before relying on it):\n- changed in platform: a.ts, b.ts (and 3 more)\n- doc d1 \"Spec\": created, commented\n- ran: `bun test` (passed)]");
+  expect(handoff("engineer", [{ kind: "file", path: "a.ts" }])).toBe("");
+  // Only checks count, only after the turn's prompt, and a call with no result yet is left out.
+  const ev = (seq: number, kind: string, payload: Record<string, unknown>) => ({ seq, kind, payload });
+  expect(
+    checksRan([ev(1, "tool.started", { id: "old", tool: "Bash", input: { command: "bun test" } }), ev(2, "tool.result", { id: "old", isError: false }), ev(3, "prompt", {}), ev(4, "tool.started", { id: "x", tool: "bash", input: { command: "cargo   clippy" } }), ev(5, "tool.result", { id: "x", isError: true }), ev(6, "tool.started", { id: "y", tool: "Bash", input: { command: "pytest -q" } })], 3),
+  ).toEqual([{ command: "cargo clippy", ok: false }]);
+});
+
+test("routing: a message that names nobody goes to the agents the router picks, in its order, with why on the message", async () => {
+  const asked: RouteInput[] = [];
+  const { rooms, runs, settle, said } = setup({
+    route: async (input) => (asked.push(input), { handles: ["engineer", "reviewer"], why: "a fix, then a review" }),
+  });
+  rooms.post("T-1", "@designer what should the empty state say?");
+  await settle();
+  expect(asked).toEqual([]);
+  const msg = rooms.post("T-1", "fix the empty state and check it");
+  await settle(3);
+  expect(asked[0]!.message).toBe("fix the empty state and check it");
+  expect(asked[0]!.agents.map((a) => [a.handle, a.access])).toEqual([
+    ["designer", "read-only"],
+    ["engineer", "writer"],
+    ["reviewer", "read-only"],
+  ]);
+  expect(asked[0]!.recent.map((m) => m.by)).toEqual(["user", "@designer"]);
+  expect(asked[0]!.thread.title).toBe("General");
+  expect(runs.map((r) => r.who)).toEqual(["designer", "engineer", "reviewer"]);
+  expect(runs[1]!.run.prompt).toContain("jin routed it to @engineer, @reviewer (a fix, then a review)");
+  expect(rooms.state("T-1").messages.find((m) => m.seq === msg.seq)!.refs).toEqual([{ kind: "routed", agents: ["engineer", "reviewer"], why: "a fix, then a review" }]);
+  expect(said().at(-1)).toBe("reviewer: reviewer reply 1");
+  expect(rooms.state("T-1").routing).toBe(true);
+});
+
+test("routing: off for the room, off for a message, a pick of nobody, a failure, and a room without a router run nobody", async () => {
+  let pick: () => Promise<{ handles: string[]; why: string }> = async () => ({ handles: ["designer"], why: "design" });
+  const { rooms, runs } = setup({ route: () => pick() });
+  const seqOf = (text: string) => rooms.state("T-1").messages.find((m) => m.text === text)!;
+
+  expect(rooms.setRouting("T-1", false)).toEqual({ routing: false });
+  rooms.post("T-1", "a note, routing off");
+  rooms.setRouting("T-1", true);
+  rooms.post("T-1", "a note, not routed", undefined, false);
+  pick = async () => ({ handles: [], why: "thinking out loud" });
+  rooms.post("T-1", "hmm");
+  await Bun.sleep(20);
+  pick = async () => Promise.reject(new Error("no login"));
+  rooms.post("T-1", "who takes this?");
+  await Bun.sleep(40);
+  expect(runs).toEqual([]);
+  expect(seqOf("a note, routing off").refs).toEqual([]);
+  expect(seqOf("a note, not routed").refs).toEqual([]);
+  expect(seqOf("hmm").refs).toEqual([{ kind: "routed", agents: [], why: "thinking out loud" }]);
+  expect(seqOf("who takes this?").refs).toEqual([{ kind: "routed", agents: [], why: "could not route it (no login): @-mention an agent", failed: true }]);
+
+  const plain = setup();
+  plain.rooms.post("T-1", "nobody routes here");
+  await Bun.sleep(30);
+  expect(plain.runs).toEqual([]);
+  expect(plain.rooms.state("T-1").routing).toBe(null);
+});
+
+test("routing: the agents' own messages are never routed", async () => {
+  let asked = 0;
+  const { rooms, act, settle, runs } = setup({ route: async () => (asked++, { handles: ["reviewer"], why: "review" }) });
+  act.set("designer", async () => ["Done; someone should review this."]);
+  rooms.post("T-1", "@designer draft it");
+  await settle();
+  await Bun.sleep(30);
+  expect(asked).toBe(0);
+  expect(runs.map((r) => r.who)).toEqual(["designer"]);
+});
+
+test("route reading: roster handles only, each once, in order, @ and case forgiven; the prompt holds the roster, thread and recent", () => {
+  expect(readRoute({ agents: ["@Engineer", "nobody", "engineer", "reviewer"], why: "  fix\nthen review " }, ["designer", "engineer", "reviewer"])).toEqual({ handles: ["engineer", "reviewer"], why: "fix then review" });
+  expect(readRoute(null, ["designer"])).toEqual({ handles: [], why: "" });
+  expect(readRoute({ agents: "designer" }, ["designer"])).toEqual({ handles: [], why: "" });
+  const p = routePrompt({
+    agents: [{ handle: "engineer", name: "Engineer", role: "changes the code", access: "writer", working: true }],
+    thread: { title: "General", description: null, rules: "no deploys" },
+    recent: [{ by: "@engineer", text: "x".repeat(700) }],
+    message: "ship it",
+  });
+  expect(p).toContain('"working":true');
+  expect(p).toContain("no deploys");
+  expect(p).toContain(`@engineer: ${"x".repeat(600)}…`);
+  expect(p).toContain("<message>\nship it\n</message>");
+});
+
+test("checks run in the background pass or fail when they settle, not when their call answers; unsettled ones are left out", () => {
+  const ev = (seq: number, kind: string, payload: Record<string, unknown>) => ({ seq, kind, payload });
+  expect(
+    checksRan(
+      [
+        ev(2, "tool.started", { id: "a", tool: "Bash", input: { command: "bun test", run_in_background: true } }),
+        ev(3, "tool.result", { id: "a", isError: false }),
+        ev(4, "tool.started", { id: "b", tool: "Bash", input: { command: "bunx tsc -p .", run_in_background: true } }),
+        ev(5, "tool.result", { id: "b", isError: false }),
+        ev(6, "tool.started", { id: "c", tool: "Bash", input: { command: "bun run lint", run_in_background: true } }),
+        ev(7, "tool.result", { id: "c", isError: false }),
+        ev(8, "task.done", { toolUseId: "a", status: "failed" }),
+        ev(9, "task.done", { toolUseId: "b", status: "completed" }),
+      ],
+      1,
+    ),
+  ).toEqual([
+    { command: "bun test", ok: false },
+    { command: "bunx tsc -p .", ok: true },
+  ]);
+});
+
+test("questions: an agent asks you mid-turn; the room shows it and says it in the thread; your answer goes into its turn", async () => {
+  const { rooms, act, settle, said } = setup();
+  let got: Record<string, string> | null | undefined;
+  act.set("engineer", async (r) => {
+    got = await r.ask!([{ question: "Which store?", header: "Store", options: [{ label: "sqlite" }, { label: "postgres", description: "needs a server" }] }], r.signal);
+    return [`went with ${got?.["Which store?"]}`];
+  });
+  rooms.post("T-1", "@engineer add persistence");
+  for (let i = 0; i < 200 && !rooms.state("T-1").questions.length; i++) await Bun.sleep(5);
+  const q = rooms.state("T-1").questions[0]!;
+  expect(q.questions[0]).toMatchObject({ question: "Which store?", header: "Store", options: [{ label: "sqlite" }, { label: "postgres", description: "needs a server" }] });
+  expect(rooms.state("T-1").agents.find((a) => a.handle === "engineer")).toMatchObject({ state: "waiting_approval", activity: "asking you" });
+  expect(said()).toContain("note: @engineer asks you: Which store?");
+  expect(() => rooms.answer("T-2", q.id, {})).toThrow();
+  rooms.answer("T-1", q.id, { "Which store?": "sqlite" });
+  await settle(2);
+  expect(got).toEqual({ "Which store?": "sqlite" });
+  expect(said().at(-1)).toBe("engineer: went with sqlite");
+  expect(rooms.state("T-1").questions).toEqual([]);
+});
+
+test("questions: a steer note answers a waiting question; a stopped turn answers nobody; a question left blank says so", async () => {
+  const { rooms, act, settle } = setup();
+  const got: (Record<string, string> | null)[] = [];
+  act.set("engineer", async (r) => {
+    got.push(await r.ask!([{ question: "Which store?", options: [{ label: "a" }, { label: "b" }] }, { question: "Migrate?", options: [{ label: "yes" }, { label: "no" }] }], r.signal));
+    return ["ok"];
+  });
+  const waitQ = async () => {
+    for (let i = 0; i < 200 && !rooms.state("T-1").questions.length; i++) await Bun.sleep(5);
+    return rooms.state("T-1").questions[0]!;
+  };
+  rooms.post("T-1", "@engineer go");
+  await waitQ();
+  const engineer = rooms.state("T-1").agents.find((a) => a.handle === "engineer")!;
+  expect((await rooms.steer("T-1", engineer.id, "use b, and yes")).how).toBe("steered");
+  await settle(2);
+  expect(got[0]).toEqual({ "Which store?": "use b, and yes", "Migrate?": "use b, and yes" });
+
+  rooms.post("T-1", "@engineer again");
+  const q = await waitQ();
+  rooms.answer("T-1", q.id, { "Which store?": "a" });
+  await settle(3);
+  expect(got[1]).toEqual({ "Which store?": "a", "Migrate?": "(the user did not answer this one; use your judgment and say what you assumed)" });
+
+  rooms.post("T-1", "@engineer once more");
+  await waitQ();
+  rooms.stop("T-1", engineer.id);
+  for (let i = 0; i < 200 && got.length < 3; i++) await Bun.sleep(5);
+  expect(got[2]).toBe(null);
+  expect(rooms.state("T-1").questions).toEqual([]);
+});
+
+test("a restart cuts off a turn: the room says so in its thread, Continue carries it on there; an agent that was not mid-turn has nothing to continue", async () => {
+  const before = setup();
+  const hang = gate();
+  before.act.set("engineer", async () => (await hang.wait, ["never"]));
+  before.act.set("designer", async () => ["done"]);
+  const no = before.rooms.openThread("T-1", { title: "Persistence" }).no;
+  before.rooms.post("T-1", "@engineer add persistence", no);
+  before.rooms.post("T-1", "@designer sketch it");
+  for (let i = 0; i < 200 && !before.runs.some((r) => r.who === "engineer"); i++) await Bun.sleep(5);
+  await before.settle(1);
+
+  // jin starts again over the same home: the engineer was mid-turn, the designer was not.
+  const after = setup({}, { home: before.home });
+  const engineer = after.rooms.state("T-1").agents.find((a) => a.handle === "engineer")!;
+  const designer = after.rooms.state("T-1").agents.find((a) => a.handle === "designer")!;
+  expect(engineer.cutOff).toBe(true);
+  expect(designer.cutOff).toBe(false);
+  expect(after.rooms.state("T-1", 0, no).messages.map((m) => m.text).at(-1)).toContain("@engineer was cut off when jin restarted");
+  expect(() => after.rooms.continue("T-1", designer.id)).toThrow("no turn to carry on");
+
+  after.act.set("engineer", async () => ["carried on: persistence added"]);
+  after.rooms.continue("T-1", engineer.id);
+  for (let i = 0; i < 200 && !after.runs.length; i++) await Bun.sleep(5);
+  for (let i = 0; i < 200 && after.rooms.state("T-1", 0, no).messages.at(-1)?.authorHandle !== "engineer"; i++) await Bun.sleep(5);
+  expect(after.runs[0]!.run.prompt).toContain("jin restarted while you were in the middle of your turn in #2");
+  expect(after.rooms.state("T-1", 0, no).messages.at(-1)!.text).toBe("carried on: persistence added");
+  expect(after.rooms.state("T-1").agents.find((a) => a.handle === "engineer")!.cutOff).toBe(false);
+  expect(() => after.rooms.continue("T-1", engineer.id)).toThrow("no turn to carry on");
+  hang.open();
 });

@@ -1,8 +1,8 @@
 "use client";
-import { ArrowUp, AtSign, Check, Copy, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
+import { ArrowUp, AtSign, Check, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Route, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { addRoomTab, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, modelChoices, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, type RoomTag } from "@/lib/actions";
-import type { ModelChoices, RoomAgent, RoomApproval, RoomMember, RoomMessage, RoomProfile, RoomThread, SessionEvent } from "@/lib/daemon";
+import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, modelChoices, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
+import type { ModelChoices, RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomThread, SessionEvent } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
 import { ApprovalRow, approvalCommand, approvalTitle } from "../Approvals";
@@ -97,6 +97,10 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   const [messages, setMessages] = useState<RoomMessage[]>([]);
   const [pinned, setPinned] = useState<RoomMessage[]>([]);
   const [approvals, setApprovals] = useState<RoomApproval[]>([]);
+  const [questions, setQuestions] = useState<RoomQuestion[]>([]);
+  const [routing, setRouting] = useState<boolean | null>(null);
+  // A message of yours the router is still placing: read again from it until its chip is on it (or a while passed).
+  const awaitRoute = useRef<{ seq: number; until: number } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [side, setSide] = useState<Side>({ view: "roster" });
@@ -106,7 +110,8 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
 
   const refresh = useCallback(async () => {
     const asked = threadNow.current;
-    const r = await getRoom(taskId, last.current, asked);
+    const waiting = awaitRoute.current && Date.now() < awaitRoute.current.until ? awaitRoute.current : null;
+    const r = await getRoom(taskId, waiting ? Math.min(last.current, waiting.seq - 1) : last.current, asked);
     if ("error" in r) {
       // The thread you were in is gone (the room was started over): back to General.
       if (asked !== 1 && /no thread/.test(r.error)) return setThread(1);
@@ -121,11 +126,19 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     setThreads(r.threads ?? []);
     setPinned(r.pinned);
     setApprovals(r.approvals);
+    setQuestions(r.questions ?? []);
+    setRouting(r.routing ?? null);
+    if (waiting && (r.messages.find((x) => x.seq === waiting.seq)?.refs ?? []).some((x) => x.kind === "routed")) awaitRoute.current = null;
     if (r.messages.length) {
       last.current = Math.max(last.current, r.lastSeq);
+      // A message read again (its chips came later) replaces the one shown.
+      const fresh = new Map(r.messages.map((x) => [x.seq, x]));
       setMessages((m) => {
         const have = new Set(m.map((x) => x.seq));
-        return [...m, ...r.messages.filter((x) => !have.has(x.seq))].sort((a, b) => a.seq - b.seq);
+        const changed = m.some((x) => fresh.has(x.seq) && JSON.stringify(fresh.get(x.seq)!.refs) !== JSON.stringify(x.refs));
+        const added = r.messages.filter((x) => !have.has(x.seq));
+        if (!changed && !added.length) return m;
+        return [...m.map((x) => (changed && fresh.has(x.seq) ? fresh.get(x.seq)! : x)), ...added].sort((a, b) => a.seq - b.seq);
       });
     }
   }, [taskId]);
@@ -194,7 +207,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     if ("error" in r) setError(r.error);
   };
 
-  const act = async (a: RoomAgent, action: "remove" | "stop" | "fresh") => {
+  const act = async (a: RoomAgent, action: "remove" | "stop" | "fresh" | "continue") => {
     const r = await roomAgentAction(taskId, a.id, action);
     if ("error" in r) setError(r.error);
     void refresh();
@@ -237,6 +250,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     { label: "What it did", icon: Eye, hint: "its own steps", run: () => setSide({ view: "activity", id: a.id }) },
     { label: "Edit profile", icon: Pencil, run: () => setSide({ view: "edit", id: a.id }) },
     { divider: true },
+    ...(a.cutOff ? [{ label: "Continue its turn", icon: CornerDownRight, hint: "cut off by a restart", run: () => act(a, "continue") }] : []),
     ...(a.state === "running" || a.state === "waiting_approval" ? [{ label: "Stop its turn", icon: Square, run: () => act(a, "stop") }] : []),
     { label: "Fresh start", icon: RotateCcw, hint: "a new session", disabled: busy(a), run: () => act(a, "fresh") },
     { label: "Remove from the room", icon: Trash2, danger: true, confirm: `Remove @${a.handle}? Its messages stay.`, disabled: busy(a), run: () => act(a, "remove") },
@@ -408,6 +422,22 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
 
         <div className="composer-area">
           {error && <p className="machine-error">{error}</p>}
+          {questions.length > 0 && (
+            <section className="room-questions" aria-label="Questions for you">
+              {questions.map((q) => (
+                <RoomQuestionCard
+                  key={q.id}
+                  question={q}
+                  agent={byId.get(q.agentId)}
+                  onAnswer={async (answers) => {
+                    const r = await answerRoomQuestion(taskId, q.id, answers);
+                    if ("error" in r) setError(r.error);
+                    await refresh();
+                  }}
+                />
+              ))}
+            </section>
+          )}
           {approvals.length > 0 && (
             <section className="approvals approval-drawer" aria-label="Approvals">
               <ul className="approval-list">
@@ -431,9 +461,16 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             agents={agents}
             members={members}
             threadTitle={current?.title ?? "General"}
-            onSend={async (text) => {
-              const r = await postRoomMessage(taskId, text, thread);
+            routing={routing}
+            onToggleRouting={async () => {
+              const r = await setRoomRouting(taskId, !routing);
+              if ("error" in r) return setError(r.error);
+              setRouting(r.routing);
+            }}
+            onSend={async (text, route) => {
+              const r = await postRoomMessage(taskId, text, thread, route);
               if ("error" in r) return setError(r.error), false;
+              if (route && routing && !named(text, agents).length && !members.some((m) => new RegExp(`(^|[^\\w@/.])@${m.handle}\\b`, "i").test(text))) awaitRoute.current = { seq: r.seq, until: Date.now() + 40_000 };
               stick.current = true;
               await refresh();
               return true;
@@ -489,9 +526,15 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
                       <span className={`meta room-agent-state is-${fromRoom(a.state)}`}>
                         {a.access === "writer" ? "writes code" : "read-only"} · {STATE(a.state)}
                         {a.queued > 0 && a.state !== "queued" ? ` · ${a.queued} queued` : ""}
+                        {a.cutOff ? " · cut off by a restart" : ""}
                       </span>
                     </span>
                   </button>
+                  {a.cutOff && (
+                    <button type="button" className="button small room-agent-continue" onClick={() => void act(a, "continue")} title="Carry on the turn jin's restart cut off, in the thread it was answering in" aria-label={`Continue ${a.name}'s turn`}>
+                      Continue
+                    </button>
+                  )}
                   <button type="button" className="button quiet icon-only room-agent-more" onClick={(e) => openContextMenu(e, agentMenu(a))} aria-label={`${a.name}: more`} title="More">
                     <MoreHorizontal size={14} />
                   </button>
@@ -596,6 +639,25 @@ function Refs({ refs, onOpenDoc, onOpenChanges, onOpenFile }: { refs: RoomMessag
               </span>
             );
           })()
+        ) : r.kind === "routed" ? (
+          <span key="routed" className={`room-ref ${r.failed ? "is-failed" : ""}`} title={r.failed ? r.why : `jin routed this message${r.why ? `: ${r.why}` : ""}`}>
+            <Route size={12} />
+            <span className="room-ref-title">{r.failed ? "not routed" : r.agents.length ? `→ ${r.agents.map((h) => `@${h}`).join(", ")}` : "→ nobody"}</span>
+            {(r.why || r.failed) && <span className="meta">{r.failed ? "@-mention an agent" : r.why}</span>}
+          </span>
+        ) : r.kind === "ran" ? (
+          (() => {
+            const failed = r.commands.filter((c) => !c.ok).length;
+            return (
+              <span key="ran" className="room-ref" title={`Checks this turn ran:\n${r.commands.map((c) => `${c.ok ? "passed" : "failed"}  ${c.command}`).join("\n")}`}>
+                <ListChecks size={12} />
+                <span className="room-ref-title">
+                  ran {r.commands.length} check{r.commands.length === 1 ? "" : "s"}
+                </span>
+                <span className="meta">{failed ? `${failed} failed` : "passed"}</span>
+              </span>
+            );
+          })()
         ) : r.kind === "files" ? (
           <button key={`files:${r.repo}`} type="button" className="room-ref" onClick={onOpenChanges} title={`Changed in this turn:\n${r.files.join("\n")}${r.count > r.files.length ? `\n… and ${r.count - r.files.length} more` : ""}\n\nOpens the task's changes.`}>
             <GitCompare size={12} />
@@ -695,10 +757,70 @@ function RoomApprovalRow({ approval, agent, onDecide }: { approval: RoomApproval
   );
 }
 
+/**
+ * An agent's questions, mid-turn: pick an option (several where it allows), or write your own
+ * answer; it goes on once you send. A steer note answers too.
+ */
+function RoomQuestionCard({ question, agent, onAnswer }: { question: RoomQuestion; agent?: RoomAgent; onAnswer: (answers: Record<string, string>) => Promise<void> }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [other, setOther] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const answerOf = (q: RoomQuestion["questions"][number]) => other[q.question]?.trim() || (picked[q.question] ?? []).join(", ");
+  const ready = question.questions.every((q) => answerOf(q));
+  const toggle = (q: RoomQuestion["questions"][number], label: string) =>
+    setPicked((p) => {
+      const now = p[q.question] ?? [];
+      return { ...p, [q.question]: q.multiSelect ? (now.includes(label) ? now.filter((x) => x !== label) : [...now, label]) : now[0] === label ? [] : [label] };
+    });
+  const send = async () => {
+    if (!ready || busy) return;
+    setBusy(true);
+    try {
+      await onAnswer(Object.fromEntries(question.questions.map((q) => [q.question, answerOf(q)])));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <article className="room-question">
+      <header className="room-question-head">
+        {agent && <AgentGlob id={agent.id} color={agent.color} size={16} />}
+        <strong>{agent ? `@${agent.handle}` : "An agent"}</strong>
+        <span className="meta">asks you · it waits on your answer</span>
+      </header>
+      {question.questions.map((q) => (
+        <fieldset key={q.question} className="room-question-q" disabled={busy}>
+          <legend>
+            {q.header && <span className="meta">{q.header} · </span>}
+            {q.question}
+          </legend>
+          <div className="room-question-options">
+            {q.options.map((o) => {
+              const on = (picked[q.question] ?? []).includes(o.label) && !other[q.question]?.trim();
+              return (
+                <button key={o.label} type="button" className={`room-question-option ${on ? "is-on" : ""}`} aria-pressed={on} title={o.description} onClick={() => toggle(q, o.label)}>
+                  <span>{o.label}</span>
+                  {o.description && <span className="meta">{o.description}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <input className="room-steer-input" value={other[q.question] ?? ""} onChange={(e) => setOther((x) => ({ ...x, [q.question]: e.target.value }))} placeholder="Or answer in your own words" aria-label={`Your own answer to: ${q.question}`} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void send())} />
+        </fieldset>
+      ))}
+      <div className="room-question-actions">
+        <button type="button" className="button primary small" disabled={!ready || busy} onClick={() => void send()}>
+          Answer
+        </button>
+      </div>
+    </article>
+  );
+}
+
 /** The room's composer: @ offers the agents; under it, who will take a turn and how. */
 type Pick = { key: string; insert: string; kind: "agent" | RoomTag["kind"]; label: string; hint: string | null; id?: string | null; color?: string };
 
-function Composer({ taskId, agents, members = [], threadTitle = "General", onSend, ref }: { taskId: string; agents: RoomAgent[]; members?: RoomMember[]; threadTitle?: string; onSend: (text: string) => Promise<boolean>; ref: React.Ref<{ insert: (handle: string) => void }> }) {
+function Composer({ taskId, agents, members = [], threadTitle = "General", routing = null, onToggleRouting, onSend, ref }: { taskId: string; agents: RoomAgent[]; members?: RoomMember[]; threadTitle?: string; /** The room routes a message that names nobody (null: jin has no router). */ routing?: boolean | null; onToggleRouting?: () => void; /** route: false says it without routing it. */ onSend: (text: string, route: boolean) => Promise<boolean>; ref: React.Ref<{ insert: (handle: string) => void }> }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [pick, setPick] = useState<{ start: number; q: string; at: number } | null>(null);
@@ -766,11 +888,11 @@ function Composer({ taskId, agents, members = [], threadTitle = "General", onSen
     setDraft(`${draft.slice(0, pick.start)}@${handle} ${draft.slice(from)}`);
     setPick(null);
   };
-  const send = async () => {
+  const send = async (route = true) => {
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
-    const ok = await onSend(text);
+    const ok = await onSend(text, route);
     setSending(false);
     if (ok) setDraft("");
   };
@@ -782,7 +904,9 @@ function Composer({ taskId, agents, members = [], threadTitle = "General", onSen
   const plan = !draft.trim()
     ? `In #${threadTitle}: @ an agent to give it a turn, @ a tab to mark it · @ a PR, issue, doc or file to hand it over`
     : !going.length
-      ? `No agent runs: it is said in #${threadTitle}${tabsNote}`
+      ? routing && !marked.length
+        ? `jin picks who answers (maybe nobody) · ⌥↵ to only say it in #${threadTitle}`
+        : `No agent runs: it is said in #${threadTitle}${tabsNote}`
       : going.length === 1
         ? `${going[0]!.name} takes a turn${busy(going[0]!) ? " (after the one it is on)" : ""}${tabsNote}`
         : inOrder
@@ -836,12 +960,25 @@ function Composer({ taskId, agents, members = [], threadTitle = "General", onSen
           }
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
-            void send();
+            // Option/Alt+Enter: said in the thread, not routed.
+            void send(!e.altKey);
           }
         }}
       />
       <div className="composer-bottom">
         <span className="composer-engine">{plan}</span>
+        {routing !== null && (
+          <button
+            type="button"
+            className={`room-route-toggle ${routing ? "is-on" : ""}`}
+            aria-pressed={routing}
+            onClick={onToggleRouting}
+            title={routing ? "Routing is on: a message that names nobody goes to the agents a small model picks (⌥↵ only says it). Click to turn it off." : "Routing is off: a message that names nobody is only said in the thread. Click to have a small model pick who answers."}
+          >
+            <Route size={12} />
+            <span>Auto-route</span>
+          </button>
+        )}
         <button type="submit" className="send-button" aria-label="Send" disabled={!draft.trim() || sending}>
           <ArrowUp size={16} />
         </button>
@@ -859,6 +996,7 @@ const NO_TURN: Turn = { user: null, steps: [], answer: null, error: null, starte
  */
 function LiveTurn({ taskId, agent, onWatch, onStop }: { taskId: string; agent: RoomAgent; onWatch: () => void; onStop: () => void }) {
   const [events, setEvents] = useState<SessionEvent[]>([]);
+  const [steering, setSteering] = useState(false);
   const queued = agent.state === "queued";
   useEffect(() => {
     if (queued) return;
@@ -890,6 +1028,11 @@ function LiveTurn({ taskId, agent, onWatch, onStop }: { taskId: string; agent: R
           <Eye size={12} />
         </button>
         {!queued && (
+          <button type="button" className={`room-pin ${steering ? "is-on" : ""}`} onClick={() => setSteering((v) => !v)} aria-pressed={steering} title="Steer: a note into this turn, as you would type while it works in a terminal" aria-label={`Steer ${agent.name}`}>
+            <CornerDownRight size={12} />
+          </button>
+        )}
+        {!queued && (
           <button type="button" className="room-pin" onClick={onStop} title="Stop this turn" aria-label={`Stop ${agent.name}`}>
             <Square size={11} />
           </button>
@@ -898,9 +1041,67 @@ function LiveTurn({ taskId, agent, onWatch, onStop }: { taskId: string; agent: R
       {!queued && (
         <div className="room-msg-body">
           <TurnView turn={turn} live streaming={agent.draft ?? ""} waiting={agent.state === "waiting_approval"} actionLine />
+          {steering && <SteerBox taskId={taskId} agent={agent} onDone={() => setSteering(false)} />}
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * A note for a working agent: into its running turn (it takes it at its next step, as when you type
+ * while it works in a terminal), or, with "Stop and redirect", instead of the rest of the turn.
+ */
+function SteerBox({ taskId, agent, onDone }: { taskId: string; agent: RoomAgent; onDone: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  const send = async (redirect: boolean) => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await steerRoomAgent(taskId, agent.id, text.trim(), redirect);
+      if ("error" in r) return setNote(r.error);
+      setText("");
+      if (r.how === "steered") onDone();
+      else setNote(r.how === "redirected" ? "Stopped: the note starts its next turn." : "It can't take a note mid-turn: it gets this as its next turn.");
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="room-steer">
+      <form
+        className="room-steer-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(false);
+        }}
+      >
+        <input
+          ref={input}
+          className="room-steer-input"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && onDone()}
+          placeholder={`Steer @${agent.handle}: it takes this at its next step`}
+          aria-label={`A note for ${agent.name}'s running turn`}
+          disabled={busy}
+        />
+        <button type="submit" className="button small" disabled={busy || !text.trim()}>
+          Steer
+        </button>
+        <button type="button" className="button small quiet" disabled={busy || !text.trim()} onClick={() => void send(true)} title="Stop this turn; the note starts its next one">
+          Stop and redirect
+        </button>
+      </form>
+      {note && <p className="meta room-steer-note">{note}</p>}
+    </div>
   );
 }
 

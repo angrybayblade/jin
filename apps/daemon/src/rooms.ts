@@ -9,10 +9,12 @@ import { now } from "./db";
 import type { JinTool } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
 import { type Effort, readChoice } from "./models";
-import { forChat, type Approval, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
+import { forChat, type Approval, type Question, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
 import type { Tasks } from "./tasks";
 import { MENTION, type Mention } from "./mentions";
 import { JOURNAL_KINDS, type Journal } from "./journal";
+import type { RoomRouter } from "./room-router";
+import { BACKGROUND_WAIT_MS } from "./harness/hold";
 import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, tabReader, threadHead, type ThreadView } from "./room-threads";
 
 /**
@@ -22,8 +24,11 @@ import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, ta
  * - The room holds threads (room-threads.ts): #1 General, and the ones you open, each with what
  *   may and may not be discussed in it. Terminal tabs you add take part too, through jin's tools.
  * - Agents are reactive: one runs only when you @-mention it, in a thread; nobody wakes anybody.
+ *   A message of yours that names nobody goes to the agents a small model picks (maybe nobody),
+ *   unless the room's routing is off; the agents' own messages are never routed.
  * - An agent is handed that thread's messages it has not read, and of the other agents only their
- *   final message: never their reasoning or tool calls. The room tools read more on request.
+ *   final message, with what that turn did (its hand-off: files changed, docs made or touched,
+ *   checks run): never their reasoning or tool calls. The room tools read more on request.
  * - Several mentions in one message run at the same time when they only read; in the order
  *   named once one of them writes code.
  * - Each agent is one Claude session in the task's folder, resumed turn after turn.
@@ -63,6 +68,8 @@ export interface RoomAgentView extends RoomAgent {
   queued: number;
   /** While it works: the last thing it did ("Read sessions.ts"). */
   activity: string | null;
+  /** jin restarted in the middle of its turn: Continue carries on where it left off. */
+  cutOff: boolean;
 }
 
 export interface RoomMessage {
@@ -97,8 +104,57 @@ export type RoomRef =
   | { kind: "files"; repo: string; count: number; files: string[] }
   /** A file the user tagged (@file:repo/path), as a task-relative path. */
   | { kind: "file"; path: string }
+  /** The checks a turn ran (tests, typecheck, lint, builds), the last few, and whether each passed. */
+  | { kind: "ran"; commands: { command: string; ok: boolean }[] }
+  /** Who jin's router sent a message that named nobody to (maybe nobody), and why; failed: it could not tell. */
+  | { kind: "routed"; agents: string[]; why: string; failed?: boolean }
   /** A PR, issue or jin task the user tagged (@platform#133, @PLEN-1334), as jin resolved it. */
   | { kind: "mention"; what: Mention["kind"]; label: string; title: string | null; url: string | null; state: string | null };
+
+/** Shell commands that check the work (tests, typechecks, linters, builds): what a turn's hand-off says it ran. */
+const CHECK = /\b(test|tests|pytest|jest|vitest|typecheck|tsc|lint|eslint|biome|ruff|mypy|clippy|check|build)\b/;
+
+/**
+ * The checks a run ran, from its session's events after `afterSeq`: the last few, each with whether
+ * it passed. A check run in the background passes or fails when it settles (task.done), not when its
+ * tool call answers "running in the background"; one that never settled is left out.
+ */
+export function checksRan(events: { seq: number; kind: string; payload: Record<string, unknown> }[], afterSeq: number, limit = 6): { command: string; ok: boolean }[] {
+  const started = new Map<string, string>();
+  const background = new Set<string>();
+  const out: { command: string; ok: boolean }[] = [];
+  for (const e of events) {
+    if (e.seq <= afterSeq) continue;
+    const p = e.payload;
+    if (e.kind === "tool.started" && /^(bash|shell)$/i.test(String(p.tool ?? ""))) {
+      const input = (p.input ?? {}) as { command?: unknown; run_in_background?: unknown };
+      const command = String(input.command ?? "").replace(/\s+/g, " ").trim();
+      if (command && CHECK.test(command)) started.set(String(p.id), command.length > 140 ? `${command.slice(0, 139)}…` : command);
+      if (input.run_in_background === true) background.add(String(p.id));
+    } else if (e.kind === "task.done" && background.has(String(p.toolUseId)) && started.has(String(p.toolUseId))) {
+      out.push({ command: started.get(String(p.toolUseId))!, ok: p.status === "completed" });
+      started.delete(String(p.toolUseId));
+    } else if (e.kind === "tool.result" && started.has(String(p.id)) && !background.has(String(p.id))) {
+      out.push({ command: started.get(String(p.id))!, ok: !p.isError });
+      started.delete(String(p.id));
+    }
+  }
+  return out.slice(-limit);
+}
+
+/**
+ * What another participant's turn did, for the agent it is handed to: files changed, docs made or
+ * touched, and checks run, so it can read the source instead of trusting the summary.
+ */
+export function handoff(handle: string | null, refs: RoomRef[]): string {
+  const lines: string[] = [];
+  for (const r of refs) {
+    if (r.kind === "files") lines.push(`- changed in ${r.repo}: ${r.files.join(", ")}${r.count > r.files.length ? ` (and ${r.count - r.files.length} more)` : ""}`);
+    else if (r.kind === "doc") lines.push(`- doc ${r.id}${r.title ? ` "${r.title}"` : ""}: ${r.did.join(", ")}`);
+    else if (r.kind === "ran") lines.push(`- ran: ${r.commands.map((c) => `\`${c.command}\` (${c.ok ? "passed" : "failed"})`).join("; ")}`);
+  }
+  return lines.length ? `[What ${handle ? `@${handle}` : "that"}'s turn did (read the files, the diff or the doc yourself before relying on it):\n${lines.join("\n")}]` : "";
+}
 
 /** What a message tags besides agents: `@doc:<id>`, `@file:<repo/path>`. */
 const TAG = /(^|[\s(])@(doc|file):([^\s]+?)(?=[),.;:!?]*(?:\s|$))/g;
@@ -165,6 +221,10 @@ export interface RoomState {
   lastSeq: number;
   /** Actions an agent waits on you for. */
   approvals: (Pick<Approval, "id" | "action" | "reason" | "createdAt"> & { agentId: string })[];
+  /** Questions an agent asked you mid-turn, waiting on your answers. */
+  questions: (Pick<Question, "id" | "questions" | "createdAt"> & { agentId: string })[];
+  /** Whether a message that names nobody is routed to the agents a small model picks (null: jin has no router here). */
+  routing: boolean | null;
 }
 
 const COLORS = ["violet", "blue", "amber", "green", "rose", "teal"] as const;
@@ -273,6 +333,14 @@ export interface RoomDeps {
   memorySearch?: (taskId: string, query: string) => Promise<string>;
   /** The task's pre-context: what jin picked from long-term memory for it, as text ("" if nothing). */
   preContext?: (taskId: string) => Promise<string>;
+  /** Before an agent's first turn: the task's skills, written where its harness loads them. */
+  prepare?: (taskId: string) => Promise<void>;
+  /** The task's rules and context, as a terminal tab's Claude Code gets them (in the system prompt). */
+  taskRules?: (taskId: string) => string;
+  /** The task's tools a terminal tab reaches through jin-task: its context, and attaching pull requests. */
+  taskTools?: (taskId: string) => JinTool[];
+  /** Picks the agents for a message of yours that names nobody (a small model); absent: nobody runs. */
+  route?: RoomRouter;
 }
 
 export class Rooms {
@@ -289,19 +357,35 @@ export class Rooms {
   private live = new Map<string, { text: string; done: boolean }>();
   /** Per agent: what its running turn has made or changed so far. */
   private turnRefs = new Map<string, RoomRef[]>();
+  /** Per agent: the thread its running turn answers in (a note steering it is said there). */
+  private turnThread = new Map<string, number>();
+  /** Agents whose turn the last restart cut off, until they take another. */
+  private cutOff = new Set<string>();
 
   constructor(private deps: RoomDeps) {
     this.db = deps.db;
     this.threads = new RoomThreads(deps.db);
-    // jin restarted: a turn that was running was cut off (its session is interrupted), and turns
-    // waiting behind it are gone. Each room says so once, where you look.
-    for (const a of this.db.query("select * from room_agents where session_id is not null").all().map(toAgent)) {
-      const s = this.session(a);
-      if (s?.state !== "interrupted") continue;
-      const said = this.db.query("select 1 from room_messages where task_id = ? and author = 'room' and text like ? and seq > coalesce((select max(seq) from room_messages where task_id = ? and author = ?), 0)").get(a.taskId, `@${a.handle} %`, a.taskId, a.id);
-      if (!said) this.note(a.taskId, `@${a.handle} was cut off when jin restarted. Mention it again to carry on: it keeps its own history; anything you had queued for it did not run.`);
+    // jin restarted: a turn that was running was cut off, and turns waiting behind it are gone.
+    // Each such agent's room says so, in the thread it was answering in; Continue carries on.
+    for (const r of this.db.query("select * from room_agents where session_id is not null").all() as { turn_thread: number | null }[]) {
+      const a = toAgent(r);
+      if (!deps.sessions.cutOff.has(a.sessionId!)) continue;
+      this.cutOff.add(a.id);
+      const thread = r.turn_thread ?? GENERAL;
+      this.turnThread.set(a.id, thread);
+      try {
+        this.note(a.taskId, `@${a.handle} was cut off when jin restarted, in the middle of its turn. Continue (on @${a.handle}) carries on where it left off; it keeps its history. Anything you had queued for it did not run.`, thread);
+      } catch (err) {
+        problems.add(`saying @${a.handle} was cut off`, err);
+      }
     }
     deps.sessions.onEvent((e) => {
+      // An agent asks you mid-turn: said in its turn's thread, where you look (you answer above the composer).
+      if (e.kind === "question.asked") {
+        const a = this.bySession(e.sessionId);
+        const qs = ((e.payload as { questions?: { question: string }[] }).questions ?? []).map((q) => q.question);
+        if (a && qs.length) this.note(a.taskId, `@${a.handle} asks you: ${qs.join(" · ").slice(0, 400)}`, this.turnThread.get(a.id) ?? GENERAL);
+      }
       if (e.kind === "session.idle" || e.kind === "session.failed") {
         this.live.delete(e.sessionId);
         this.waiting.get(e.sessionId)?.();
@@ -383,11 +467,20 @@ export class Rooms {
     const busy = s?.state === "running" || s?.state === "waiting_approval";
     let activity: string | null = null;
     if (s && busy) {
-      const last = this.db.query("select kind, payload from events where session_id = ? and kind in ('tool.started', 'message', 'prompt') order by seq desc limit 1").get(s.id) as { kind: string; payload: string } | null;
-      const p = last ? (JSON.parse(last.payload) as { tool?: string; input?: Record<string, unknown> }) : null;
-      activity = last?.kind === "tool.started" && p?.tool ? activityOf(p.tool, p.input ?? {}) : last?.kind === "message" ? "writing" : "thinking";
+      const last = this.db.query("select kind, payload from events where session_id = ? and kind in ('tool.started', 'message', 'prompt', 'background.waiting', 'question.asked', 'question.answered') order by seq desc limit 1").get(s.id) as { kind: string; payload: string } | null;
+      const p = last ? (JSON.parse(last.payload) as { tool?: string; input?: Record<string, unknown>; tasks?: { description: string }[] }) : null;
+      activity =
+        last?.kind === "question.asked"
+          ? "asking you"
+          : last?.kind === "background.waiting" && p?.tasks?.length
+          ? `waiting on ${p.tasks[0]!.description.slice(0, 60)}${p.tasks.length > 1 ? ` (+${p.tasks.length - 1} more)` : ""}`
+          : last?.kind === "tool.started" && p?.tool
+            ? activityOf(p.tool, p.input ?? {})
+            : last?.kind === "message"
+              ? "writing"
+              : "thinking";
     }
-    return { ...a, state: busy ? s!.state : queued > 0 ? "queued" : (s?.state ?? "new"), queued, activity, draft: (busy && s ? this.live.get(s.id)?.text : null) || null };
+    return { ...a, state: busy ? s!.state : queued > 0 ? "queued" : (s?.state ?? "new"), queued, activity, draft: (busy && s ? this.live.get(s.id)?.text : null) || null, cutOff: this.cutOff.has(a.id) && !busy && !queued };
   }
 
   private checkProfile(taskId: string, p: Partial<RoomAgent>, self?: string) {
@@ -462,10 +555,65 @@ export class Rooms {
     return this.view(this.find(id)!);
   }
 
+  /** Carry on a turn jin's restart cut off: in the thread it was answering in, told it was cut off. */
+  continue(taskId: string, id: string): RoomAgentView {
+    const a = this.agent(taskId, id);
+    if (this.busy(a)) throw new HttpError(409, `@${a.handle} is working already`);
+    if (!this.cutOff.has(a.id)) throw new HttpError(409, `@${a.handle} has no turn to carry on: mention it instead`);
+    const thread = this.turnThread.get(a.id) ?? GENERAL;
+    this.open(taskId, thread);
+    this.queued.set(a.id, (this.queued.get(a.id) ?? 0) + 1);
+    const next = (this.tails.get(a.id) ?? Promise.resolve(true))
+      .then(() => {
+        this.queued.set(a.id, Math.max(0, (this.queued.get(a.id) ?? 1) - 1));
+        return a.access === "writer" ? this.exclusive(taskId, () => this.run(a.id, thread, true)) : this.run(a.id, thread, true);
+      })
+      .catch((err) => {
+        problems.add(`room ${taskId}: @${a.handle}'s carried-on turn`, err);
+        this.note(taskId, `@${a.handle}'s turn hit a problem in jin: ${err instanceof Error ? err.message : String(err)}`, thread);
+        return false;
+      });
+    this.tails.set(a.id, next);
+    return this.view(this.find(id)!);
+  }
+
   stop(taskId: string, id: string): RoomAgentView {
     const a = this.agent(taskId, id);
     if (a.sessionId) this.deps.sessions.stop(a.sessionId);
     return this.view(this.find(id)!);
+  }
+
+  /**
+   * Steer a working agent, as you would type into its terminal while it works: the note goes into its
+   * running turn (it takes it at its next step), and is said in that turn's thread for the others.
+   * Its agent cannot take one mid-turn (or the turn just ended): the note waits for its next turn.
+   * With redirect, the turn stops first and the note starts the next one.
+   */
+  async steer(taskId: string, id: string, text: string, redirect = false): Promise<{ how: "steered" | "queued" | "redirected"; message: RoomMessage }> {
+    const a = this.agent(taskId, id);
+    const note = text?.trim();
+    if (!note) throw new HttpError(400, "a note needs words");
+    const s = this.session(a);
+    const working = s?.state === "running" || s?.state === "waiting_approval";
+    const thread = this.turnThread.get(a.id) ?? GENERAL;
+    if (!working || !a.sessionId) return { how: "queued", message: this.post(taskId, `@${a.handle} ${note}`, thread) };
+    if (redirect) {
+      this.deps.sessions.stop(a.sessionId);
+      return { how: "redirected", message: this.post(taskId, `@${a.handle} ${note}`, thread) };
+    }
+    if (!(await this.deps.sessions.steer(a.sessionId, note))) return { how: "queued", message: this.post(taskId, `@${a.handle} ${note}`, thread) };
+    // Said in the thread, without running anyone; the agent has it already, so it is not handed it again.
+    const message = this.add(taskId, { id: "you", name: "You", handle: null }, "message", `(to @${a.handle}, while it works) ${note}`, [], [], thread);
+    this.threads.markRead(a.id, [message.seq]);
+    return { how: "steered", message };
+  }
+
+  /** Answer a question an agent of this room asked you mid-turn. */
+  answer(taskId: string, questionId: string, answers: Record<string, string>): Question {
+    const sessions = new Set(this.agents(taskId).map((a) => a.sessionId));
+    const q = this.deps.sessions.questions().find((x) => x.id === questionId);
+    if (!q || !sessions.has(q.sessionId)) throw new HttpError(404, "no such question waiting in this room");
+    return this.deps.sessions.answer(questionId, answers);
   }
 
   /** What an agent's session recorded (its own steps: for you, never for the other agents). */
@@ -524,6 +672,11 @@ export class Rooms {
             .filter((p) => bySession.has(p.sessionId))
             .map((p) => ({ id: p.id, action: p.action, reason: p.reason, createdAt: p.createdAt, agentId: bySession.get(p.sessionId)! }))
         : [],
+      questions: this.deps.sessions
+        .questions()
+        .filter((q) => bySession.has(q.sessionId))
+        .map((q) => ({ id: q.id, questions: q.questions, createdAt: q.createdAt, agentId: bySession.get(q.sessionId)! })),
+      routing: this.deps.route ? this.routingOn(taskId) : null,
     };
   }
 
@@ -542,6 +695,18 @@ export class Rooms {
     this.ensure(taskId);
     this.db.query("update rooms set name = ? where task_id = ?").run(n || null, taskId);
     return this.status(taskId);
+  }
+
+  private routingOn(taskId: string): boolean {
+    const r = this.db.query("select routing from rooms where task_id = ?").get(taskId) as { routing: number } | null;
+    return Boolean(r?.routing);
+  }
+
+  /** Turn routing on or off for the room: off, a message that names nobody runs nobody. */
+  setRouting(taskId: string, on: boolean): { routing: boolean | null } {
+    this.ensure(taskId);
+    this.db.query("update rooms set routing = ? where task_id = ?").run(on ? 1 : 0, taskId);
+    return { routing: this.deps.route ? on : null };
   }
 
   /** Start the room over: its messages go, and every agent begins a new session. The agents (their profiles) stay. */
@@ -574,9 +739,10 @@ export class Rooms {
 
   /**
    * You, in a thread: the agents you name take a turn there; tabs you name are only marked (they
-   * read when you ask them); with none named it is said to the thread, and nobody runs.
+   * read when you ask them). With none named, the router picks who answers (maybe nobody) when the
+   * room routes and `route` is not false; otherwise it is said to the thread, and nobody runs.
    */
-  post(taskId: string, text: string, thread = GENERAL): RoomMessage {
+  post(taskId: string, text: string, thread = GENERAL, route = true): RoomMessage {
     this.ensure(taskId);
     if (!text?.trim()) throw new HttpError(400, "a message is required");
     this.threads.ensureGeneral(taskId);
@@ -587,11 +753,44 @@ export class Rooms {
     const list = named.map((h) => agents.find((a) => a.handle === h)).filter((a): a is RoomAgent => Boolean(a));
     // Tagged docs and files first (the agents are handed them with the message), then its turns;
     // PRs, issues and tasks show as chips once resolved (the agent's own run resolves them too).
+    const routed = !named.length && route && this.deps.route && this.routingOn(taskId);
     void this.tag(taskId, msg)
       .catch(problems.catch("reading what a room message tags"))
-      .finally(() => list.length && void this.dispatch(taskId, list, msg.seq));
+      .finally(() => {
+        if (routed) void this.routeMessage(taskId, msg).catch(problems.catch("routing a room message"));
+        else if (list.length) void this.dispatch(taskId, list, msg.seq);
+      });
     void this.tagMentions(msg).catch(problems.catch("resolving a room message's mentions"));
     return msg;
+  }
+
+  /** A message that named nobody: the router picks who answers it, said on it as a chip; they run as if named. */
+  private async routeMessage(taskId: string, msg: RoomMessage) {
+    const agents = this.agents(taskId);
+    if (!agents.length) return;
+    const t = this.threads.get(taskId, msg.thread);
+    const by = (m: RoomMessage) => (m.author === "you" ? "user" : m.authorHandle ? `@${m.authorHandle}` : "room");
+    const recent = (this.db.query("select * from room_messages where task_id = ? and thread = ? and seq < ? order by seq desc limit 8").all(taskId, msg.thread, msg.seq).map(toMessage) as RoomMessage[]).reverse().map((m) => ({ by: by(m), text: m.text }));
+    let route: { handles: string[]; why: string };
+    try {
+      route = await Promise.race([
+        this.deps.route!({
+          agents: agents.map((a) => ({ handle: a.handle, name: a.name, role: a.brief, access: a.access, working: this.busy(a) })),
+          thread: { title: t.title, description: t.description || null, rules: t.rules || null },
+          recent,
+          message: msg.text,
+        }),
+        Bun.sleep(25_000).then(() => Promise.reject(new Error("it took too long"))),
+      ]);
+    } catch (err) {
+      this.addRefs(msg.seq, [{ kind: "routed", agents: [], why: `could not route it (${err instanceof Error ? err.message : String(err)}): @-mention an agent`, failed: true }]);
+      return;
+    }
+    // The roster may have changed while it was asked.
+    const roster = this.agents(taskId);
+    const list = route.handles.map((h) => roster.find((a) => a.handle === h)).filter((a): a is RoomAgent => Boolean(a));
+    this.addRefs(msg.seq, [{ kind: "routed", agents: list.map((a) => a.handle), why: route.why }]);
+    if (list.length) await this.dispatch(taskId, list, msg.seq);
   }
 
   /** The docs and files a message tags, as its chips (a file must be in the task; a doc must exist). */
@@ -650,7 +849,9 @@ export class Rooms {
           );
         }
       }
-      if (lines.length) out.set(m.seq, `[The user tagged:]\n${lines.join("\n")}`);
+      const routed = m.refs.find((r): r is Extract<RoomRef, { kind: "routed" }> => r.kind === "routed" && r.agents.length > 0);
+      const parts = [lines.length ? `[The user tagged:]\n${lines.join("\n")}` : "", routed ? `[It named nobody: jin routed it to ${routed.agents.map((h) => `@${h}`).join(", ")}${routed.why ? ` (${routed.why})` : ""}.]` : ""].filter(Boolean);
+      if (parts.length) out.set(m.seq, parts.join("\n"));
     }
     return out;
   }
@@ -714,22 +915,31 @@ export class Rooms {
   }
 
   /** What an agent is handed: the thread's head (its rules first), and what it has not read there, final messages only. */
-  private prompt(a: RoomAgent, t: RoomThread, delta: RoomMessage[], more: number, first: boolean, tagged = new Map<number, string>()): string {
-    const said = (m: RoomMessage) => `${m.author === "you" ? "user" : m.author === a.id ? "you (earlier)" : `@${m.authorHandle}`}: ${m.text}${tagged.has(m.seq) ? `\n${tagged.get(m.seq)}` : ""}`;
+  private prompt(a: RoomAgent, t: RoomThread, delta: RoomMessage[], more: number, first: boolean, tagged = new Map<number, string>(), resumed = false): string {
+    // Another agent's message comes with what its turn did (its hand-off); your own and the user's do not need one.
+    const said = (m: RoomMessage) => {
+      const did = m.author !== "you" && m.author !== a.id ? handoff(m.authorHandle, m.refs) : "";
+      return `${m.author === "you" ? "user" : m.author === a.id ? "you (earlier)" : `@${m.authorHandle}`}: ${m.text}${tagged.has(m.seq) ? `\n${tagged.get(m.seq)}` : ""}${did ? `\n${did}` : ""}`;
+    };
     return [
       `[Agent room, thread ${threadHead(t)}]`,
       first ? "[This thread so far. Of the other participants you see final messages only.]" : "[New in this thread since you last read it. Of the other participants you see final messages only.]",
       more ? `(${more} more unread here; room_unread reads them.)` : "",
       ...delta.map(said),
-      `[The user mentioned you (@${a.handle}) in #${t.no}. Do what was asked of you, within the thread's rules; your final message is your reply in #${t.no}.]`,
+      resumed
+        ? `[jin restarted while you were in the middle of your turn in #${t.no}, and cut it off. Carry on with that work where you left off. Anything you were running then has stopped: check the state of the work (the files, the tests, what you started) before you go on. Your final message is your reply in #${t.no}.]`
+        : `[The user mentioned you (@${a.handle}) in #${t.no}. Do what was asked of you, within the thread's rules; your final message is your reply in #${t.no}.]`,
     ]
       .filter(Boolean)
       .join("\n\n");
   }
 
-  private async run(agentId: string, thread = GENERAL): Promise<boolean> {
+  private async run(agentId: string, thread = GENERAL, resumed = false): Promise<boolean> {
     const a = this.find(agentId);
     if (!a) return false;
+    this.turnThread.set(a.id, thread);
+    this.cutOff.delete(a.id);
+    this.db.query("update room_agents set turn_thread = ? where id = ?").run(thread, a.id);
     const { sessions } = this.deps;
     let session = this.session(a);
     const first = !session;
@@ -748,8 +958,10 @@ export class Rooms {
       const seqs = unread.posts.map((p) => p.seq);
       delta = seqs.length ? this.db.query(`select * from room_messages where seq in (${seqs.map(() => "?").join(",")}) order by seq`).all(...seqs).map(toMessage) : [];
     }
+    // The task's skills (/jin:<name>), as its terminal tabs get them; a few seconds at most.
+    if (first && this.deps.prepare) await Promise.race([this.deps.prepare(a.taskId).catch((err) => problems.add(`the task's skills for @${a.handle}`, err)), Bun.sleep(10_000)]);
     const pre = first && this.deps.preContext ? await Promise.race([this.deps.preContext(a.taskId).catch(() => ""), Bun.sleep(20_000).then(() => "")]) : "";
-    const prompt = [pre, this.prompt(a, t, delta, more, first, await this.tagged(delta))].filter(Boolean).join("\n\n");
+    const prompt = [pre, this.prompt(a, t, delta, more, first, await this.tagged(delta), resumed)].filter(Boolean).join("\n\n");
     this.db.query("update room_agents set last_seen = max(last_seen, ?) where id = ?").run(upto, a.id);
 
     this.turnRefs.set(a.id, []);
@@ -781,11 +993,25 @@ export class Rooms {
     const author = { id: a.id, name: a.name, handle: a.handle };
     const refs = this.turnRefs.get(a.id) ?? [];
     this.turnRefs.delete(a.id);
+    // The checks this turn ran (since its prompt), for its hand-off.
+    try {
+      const promptSeq = (this.db.query("select coalesce(max(seq), 0) as s from events where session_id = ? and kind = 'prompt'").get(sid) as { s: number }).s;
+      const ran = checksRan(sessions.events(sid, promptSeq - 1), promptSeq);
+      if (ran.length) refs.push({ kind: "ran", commands: ran });
+    } catch (err) {
+      problems.add(`the checks @${a.handle}'s turn ran`, err);
+    }
     for (const [repo, dir] of Object.entries(dirs)) {
       const was = before[repo];
       const is = was ? treeState(dir) : null;
       const files = was && is ? changedBetween(dir, was, is) : [];
       if (files.length) refs.push({ kind: "files", repo, count: files.length, files: files.slice(0, 30) });
+    }
+    // It waited on background work too long: that work ended with the turn.
+    const gaveUp = this.db.query("select payload from events where session_id = ? and kind = 'background.gaveup' and seq > (select coalesce(max(seq), 0) from events where session_id = ? and kind = 'prompt') order by seq desc limit 1").get(sid, sid) as { payload: string } | null;
+    if (gaveUp) {
+      const g = JSON.parse(gaveUp.payload) as { tasks?: { description: string }[]; minutes?: number };
+      this.note(a.taskId, `@${a.handle} waited ${g.minutes ?? "?"} min on background work (${(g.tasks ?? []).map((x) => x.description).join("; ").slice(0, 200)}) and stopped it with its turn.`, thread);
     }
     if (state !== "idle") {
       const failed = this.db.query("select payload from events where session_id = ? and kind = 'session.failed' order by seq desc limit 1").get(sid) as { payload: string } | null;
@@ -950,13 +1176,22 @@ export class Rooms {
     const a = this.bySession(session.id);
     if (!a) return undefined;
     const others = this.agents(a.taskId).filter((x) => x.id !== a.id);
+    let rules = "";
+    try {
+      rules = this.deps.taskRules?.(a.taskId) ?? "";
+    } catch (err) {
+      problems.add(`the task's rules for @${a.handle}`, err);
+    }
     return [
+      rules,
       `You are @${a.handle} (${a.name}), one of the agents in the room of task ${a.taskId}. The user directs the room; each agent has a role of its own.`,
       others.length ? `The others: ${others.map((x) => `@${x.handle} (${x.name}, ${x.access === "writer" ? "changes the code" : "read-only"})`).join(", ")}.` : "",
       `Your role: ${a.brief}`,
       "How the room works:",
       "- The room holds threads: #1 General, and threads the user opens, each with rules saying what may and may not be discussed in it. Keep to a thread's rules; when something belongs elsewhere, say so instead of discussing it there.",
-      "- You take a turn only when the user @-mentions you, in a thread. With it you are given that thread's messages you have not read: the user's, the other agents' final replies (never their reasoning or tool calls), and posts from terminal tabs the user added to the room.",
+      "- You take a turn only when the user @-mentions you in a thread, or writes there without naming anyone and jin routes the message to you. With it you are given that thread's messages you have not read: the user's, the other agents' final replies (never their reasoning or tool calls) each with what that turn did (files changed, docs, checks run and whether they passed), and posts from terminal tabs the user added to the room.",
+      "- The user may add a note while you work (steering): take it into account from your next step.",
+      `- Long commands (a test suite, a build) may run in the background: your turn lasts until they finish, and you are woken with each result, so finish the work then. Background work still running after ${Math.round(BACKGROUND_WAIT_MS / 60_000)} minutes with nothing else going on ends with your turn: stop what you no longer need (a dev server, a watcher) before you reply.`,
       "- Only your final message is posted, in that thread, and it is all the others see of your turn. Make it stand on its own: what you did or concluded, where (file paths, doc ids, commands and their results), and what is still open. Be brief; no preamble.",
       "- Do not take another agent's word for a fact you can check: read the files, the diff or the doc yourself.",
       `- ${UNTRUSTED}`,
@@ -1096,7 +1331,7 @@ export class Rooms {
         input: { query: z.string() },
         run: async (args) => search(taskId, String(args.query ?? "")),
       });
-    return [...docs, ...room, ...memory];
+    return [...docs, ...room, ...memory, ...(this.deps.taskTools?.(taskId) ?? [])];
   }
 
   /** A removed task's room goes with it. */
@@ -1123,14 +1358,18 @@ export function roomRoutes(router: Router, rooms: Rooms) {
   router
     .on("GET", "/api/tasks/:id/room", (_req, p, url) => json(rooms.state(p.id!, Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("thread") ?? GENERAL) || GENERAL)))
     .on("GET", "/api/tasks/:id/room/status", (_req, p) => json(rooms.status(p.id!)))
-    .on("PATCH", "/api/tasks/:id/room", async (req, p) => json(rooms.rename(p.id!, String((await body<{ name?: unknown }>(req)).name ?? ""))))
+    .on("PATCH", "/api/tasks/:id/room", async (req, p) => {
+      const b = await body<{ name?: unknown; routing?: unknown }>(req);
+      if (typeof b.routing === "boolean") return json(rooms.setRouting(p.id!, b.routing));
+      return json(rooms.rename(p.id!, String(b.name ?? "")));
+    })
     .on("DELETE", "/api/tasks/:id/room/messages", (_req, p) => {
       rooms.clear(p.id!);
       return json({ cleared: true });
     })
     .on("POST", "/api/tasks/:id/room/messages", async (req, p) => {
-      const b = await body<{ text: string; thread?: number }>(req);
-      return json(rooms.post(p.id!, b.text, Number(b.thread ?? GENERAL) || GENERAL), 201);
+      const b = await body<{ text: string; thread?: number; route?: boolean }>(req);
+      return json(rooms.post(p.id!, b.text, Number(b.thread ?? GENERAL) || GENERAL, b.route !== false), 201);
     })
     .on("DELETE", "/api/tasks/:id/room/messages/:seq", (_req, p) => {
       rooms.deleteMessage(p.id!, Number(p.seq));
@@ -1164,6 +1403,12 @@ export function roomRoutes(router: Router, rooms: Rooms) {
     })
     .on("POST", "/api/tasks/:id/room/agents/:aid/fresh", (_req, p) => json(rooms.fresh(p.id!, p.aid!)))
     .on("POST", "/api/tasks/:id/room/agents/:aid/stop", (_req, p) => json(rooms.stop(p.id!, p.aid!)))
+    .on("POST", "/api/tasks/:id/room/agents/:aid/continue", (_req, p) => json(rooms.continue(p.id!, p.aid!)))
+    .on("POST", "/api/tasks/:id/room/questions/:qid", async (req, p) => json(rooms.answer(p.id!, p.qid!, (await body<{ answers?: Record<string, string> }>(req)).answers ?? {})))
+    .on("POST", "/api/tasks/:id/room/agents/:aid/steer", async (req, p) => {
+      const b = await body<{ text?: string; redirect?: boolean }>(req);
+      return json(await rooms.steer(p.id!, p.aid!, String(b.text ?? ""), b.redirect === true));
+    })
     .on("GET", "/api/tasks/:id/room/agents/:aid/events", (_req, p, url) => {
       const events = rooms.agentEvents(p.id!, p.aid!, Number(url.searchParams.get("after") ?? 0));
       // ?for=chat: as a chat shows them (finished turns folded), for the room's live turn.

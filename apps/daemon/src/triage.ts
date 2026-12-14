@@ -185,9 +185,9 @@ export class StaleChecker {
 // ---------------------------------------------------------------- the small model
 
 /** One small-model call that must answer with JSON; null when it does not. */
-async function askJson(prompt: string, env: Record<string, string>): Promise<unknown> {
+export async function askJson(prompt: string, env: Record<string, string>, timeoutMs = 60_000): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let text = "";
     const q = query({ prompt, options: { model: TITLE_MODEL, maxTurns: 1, settingSources: [], tools: [], allowedTools: [], canUseTool: async () => ({ behavior: "deny", message: "no tools" }), env: { ...process.env, ...env } as Record<string, string>, abortController: controller } });

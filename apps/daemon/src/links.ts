@@ -229,6 +229,13 @@ export interface Reply {
   to: Pick<LinkComment, "by" | "text"> | null;
 }
 
+/** What an agent in a task reads with task_context: what the task follows, its PRs, and its journal (what every agent in it decided, did and found). */
+export async function taskContextText(deps: Parameters<typeof linkRoutes>[1], taskId: string): Promise<string> {
+  const c = deps.context;
+  if (!c) return "";
+  return [renderContext(c.task(taskId), deps.linksOf(taskId), c.prs(taskId), await deps.feedItems(), { trackers: deps.trackers }), await c.journal?.(taskId)].filter(Boolean).join("\n\n");
+}
+
 export function linkRoutes(
   router: Router,
   deps: {
@@ -253,12 +260,9 @@ export function linkRoutes(
   router
     // What Claude Code in a task asks for: jin-task context, or the task_context tool.
     .on("GET", "/api/terminals/:id/context", async (_req, p) => {
-      const c = deps.context;
-      const taskId = c?.taskOf(p.id!);
-      if (!c || !taskId) throw new HttpError(404, "this terminal is not in a task");
-      // With the task's journal: what every agent in it (other tabs, the room) decided, did and found.
-      const text = [renderContext(c.task(taskId), deps.linksOf(taskId), c.prs(taskId), await deps.feedItems(), { trackers: deps.trackers }), await c.journal?.(taskId)].filter(Boolean).join("\n\n");
-      return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
+      const taskId = deps.context?.taskOf(p.id!);
+      if (!taskId) throw new HttpError(404, "this terminal is not in a task");
+      return new Response(await taskContextText(deps, taskId), { headers: { "content-type": "text/plain; charset=utf-8" } });
     })
     .on("GET", "/api/tasks/:id/links", (_req, p) => json(deps.linksOf(p.id!)))
     .on("POST", "/api/tasks/:id/links", async (req, p) => {

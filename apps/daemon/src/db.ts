@@ -405,6 +405,10 @@ export const MIGRATIONS: string[] = [
     insert into room_fts (rowid, text) values (new.seq, new.text);
   end;
   `,
+  // A room routes a message of yours that names nobody to the agents a small model picks (on unless turned off).
+  `alter table rooms add column routing integer not null default 1;`,
+  // The thread an agent's last turn answered in (a turn a restart cut off carries on there).
+  `alter table room_agents add column turn_thread integer;`,
 ];
 
 export function openDb(home: string): Database {

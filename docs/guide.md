@@ -76,7 +76,34 @@ own steps) runs in the background; the task opens when it is ready.
   pre-context: what jin's long-term memory knows that bears on it.
 - **The room** is you and several agents, each with a role. An agent takes a turn only when you
   `@`-mention it (`@all` for everyone); it is given the room since its last turn and only what
-  the others said last. Tag docs, files, PRs and issues in a message to hand them over.
+  the others said last, each with its hand-off: the files that turn changed, the docs it made or
+  touched, and the checks it ran (tests, typecheck, lint, builds) and whether they passed, so it
+  reads the source instead of trusting a summary. Tag docs, files, PRs and issues in a message to
+  hand them over.
+- **Routing**: a message that names nobody goes to the agents a small model (Haiku) picks from
+  their roles, the thread and what was just said, in the order they should work; it may pick
+  nobody. A chip on the message says who and why. An `@` always wins, and the agents' own
+  messages are never routed, so no agent wakes another. **Auto-route** by Send turns it off for
+  the room; ⌥↵ (Alt+Enter) sends one message without routing it.
+- **Room agents are set up like agent tabs**: the task's rules and brief, what it follows (PRs,
+  issue, threads), the whole workspace readable, and the task's skills (`/jin:<name>`). They
+  attach pull requests and read the task's context with jin's tools (`attach_pr`,
+  `task_context`) instead of `jin-task`; splitting off a sub-task is yours.
+- **Steer a working agent** with the arrow on its live turn: a one-line note it takes at its
+  next step, as when you type while Claude Code works in a terminal (Claude, Codex and pi; an
+  agent that cannot take one mid-turn gets it as its next turn). The note is said in the thread
+  for the others. **Stop and redirect** stops the turn instead, and the note starts the next one.
+- **Long work in the background**: an agent (on Claude) that runs a test suite or a build in the
+  background keeps its turn until the work settles; it is woken with the result and answers then,
+  as Claude Code in a terminal is. Its state says what it is waiting on, and its hand-off counts a
+  background check as passed or failed only once it finishes. Background work alone gives up
+  after 30 minutes (`JIN_BACKGROUND_WAIT_MIN`), ending that work with the turn; the room says so.
+- **Questions mid-turn**: when an agent asks you something (Claude's AskUserQuestion), its turn
+  waits, the room says so in the thread, and a card above the composer offers its options or your
+  own words. A steer note answers it too. Stopping the turn leaves it unanswered.
+- **After a restart**: an agent jin cut off in the middle of a turn says so in its thread, and
+  **Continue** (beside it in the roster) carries the turn on there, telling it to check the state of
+  the work first. It does not carry on by itself, as a terminal tab does not.
 
 ### Threads in the room
 

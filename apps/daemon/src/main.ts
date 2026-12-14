@@ -19,9 +19,10 @@ import { fileRoutes } from "./files";
 import { Finder, finderRoutes } from "./finder";
 import { jobRoutes, TaskJobs } from "./jobs";
 import { reviewRoutes } from "./reviews";
-import { linkRoutes, ownLinks, type TaskLink, TaskLinks, watchRoutes, Watches } from "./links";
+import { linkRoutes, ownLinks, type TaskLink, TaskLinks, taskContextText, watchRoutes, Watches } from "./links";
 import { type Conversation, GH_COMMENT, GH_REPLY, GH_RESOLVE, GH_UNRESOLVE, githubRef, githubThreads, ISSUE_QUERY, LINEAR_QUERY, LINEAR_REPLY, LINEAR_RESOLVE, LINEAR_UNRESOLVE, linearThreads, PR_QUERY, quoteReply, validBody, validId } from "./comments";
-import { skillRoutes, Skills, tagsFor, writeTaskPlugin, type SkillBody } from "./skills";
+import { skillRoutes, Skills, tagsFor, taskSkills, writeTaskPlugin, type SkillBody } from "./skills";
+import { z } from "zod";
 import { localVersion, machineId, machineRoutes, Machines } from "./machines";
 import { forwardRoutes, Forwards } from "./forwards";
 import { historyRoutes } from "./history";
@@ -36,7 +37,7 @@ import { ChatSkills, chatSkillRoutes } from "./chat-skills";
 import { Composio, composioRoutes, type LiveEvent } from "./composio";
 import { NotionSync, notionSyncRoutes } from "./notion-sync";
 import { GithubWatch } from "./github-watch";
-import { claudeHarness, type Harness } from "./harness";
+import { claudeHarness, type Harness, type JinTool } from "./harness";
 import { CodexHarness } from "./harness/codex";
 import { PiHarness } from "./harness/pi";
 import { OpencodeHarness } from "./harness/opencode";
@@ -49,13 +50,14 @@ import { join } from "node:path";
 import { coreRoutes, guard, handle, type App } from "./server";
 import { Sessions, sessionRoutes, type StreamSocket } from "./sessions";
 import { Tasks, taskRoutes } from "./tasks";
-import { claudeLaunch, writeClaudeSettings, writeJinTaskCommand } from "./claude-cli";
+import { claudeLaunch, taskRules, writeClaudeSettings, writeJinTaskCommand } from "./claude-cli";
 import { codexLaunch } from "./codex-cli";
 import { agentHookRoutes } from "./agent-hooks";
 import { Agents, agentRoutes } from "./agents";
 import { Journal, type JournalEntry, journalRoutes, memoryText } from "./journal";
 import { SlackThreads } from "./involvement";
 import { haikuClassify, haikuJudge, scriptedClassify, scriptedJudge, SlackReads, StaleChecker, Triager } from "./triage";
+import { haikuRouter, scriptedRouter } from "./room-router";
 import { candidatesFor, haikuChooser, PreContext, preContextRoutes, scriptedChooser } from "./precontext";
 import { prRoutes, rollup, TaskPRs } from "./prs";
 import { liveNotifies, Notifier, notifyRoutes, watchForNotifications } from "./notify";
@@ -207,6 +209,41 @@ rooms = new Rooms({
   journal: { write: (taskId, by, e) => journal.write(taskId, by, e), contextText: (taskId) => journal.contextText(taskId) },
   memorySearch: async (taskId, query) => memoryText(await longTermSearch(tasks.get(taskId).workspace, query)),
   preContext: (taskId) => preContextText(taskId),
+  // What a terminal tab's Claude Code is told and can reach, for the room's agents too (made further down; reached when a turn runs).
+  prepare: (taskId) => prepareSkills(taskId),
+  taskRules: (taskId) => {
+    const t = tasks.get(taskId);
+    const ws = app.workspaces.find((w) => w.id === t.workspace);
+    return taskRules({ taskId, taskRoot: t.root, workspaceRoot: ws?.root, parent: t.parent, kind: t.kind, prs: t.prs, skills: taskSkills(config.home, taskId), links: linksOf(taskId), brief: briefOf(taskId), via: "tools" });
+  },
+  // A message that names nobody: a small model picks who answers (the scripted harness: by name).
+  route: process.env.JIN_HARNESS === "scripted" ? scriptedRouter : haikuRouter((): Record<string, string> => {
+    const dir = chatClaudeDir();
+    return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
+  }),
+  taskTools: (taskId): JinTool[] => [
+    {
+      name: "task_context",
+      description: "What this task follows (its PRs, Linear issue, Slack threads and channels, Notion pages) with the latest on each and how to read each in full, and its work journal. Call it when the work depends on a discussion, ticket or doc, and again later to see what changed.",
+      input: {},
+      run: () => taskContextText(linkDeps, taskId),
+    },
+    {
+      name: "attach_pr",
+      description: "Attach a pull request to this task, by its URL: do it as soon as you create one for this work, or push to or take over one. Answers \"attached to the task\".",
+      input: { url: z.string() },
+      run: async (args) => {
+        const pr = await prs.attach(taskId, String(args.url ?? ""), "claude");
+        return `attached to the task: ${pr.repo}#${pr.number}`;
+      },
+    },
+    {
+      name: "task_prs",
+      description: "The pull requests attached to this task, with their state.",
+      input: {},
+      run: async () => prs.list(taskId).map((p) => `${p.repo}#${p.number} ${p.title ?? ""} ${p.url} (${p.state ?? "open"}${p.draft ? ", draft" : ""})`).join("\n") || "none attached",
+    },
+  ],
 });
 roomRoutes(app.router, rooms);
 tasks.onRemoved((taskId) => rooms?.removeTask(taskId));
@@ -748,7 +785,7 @@ const linkComments = {
     else await within(ghGraphql(GH_COMMENT, { id: r.subject!, body: r.to ? quoteReply({ by: String(r.to.by), text: String(r.to.text) }, r.body) : r.body }), 20_000);
   },
 };
-linkRoutes(app.router, {
+const linkDeps: Parameters<typeof linkRoutes>[1] = {
   trackers,
   links: taskLinks,
   linksOf,
@@ -766,7 +803,8 @@ linkRoutes(app.router, {
     const home = homeLink();
     return home ? machines.call<FeedItem[]>(home.id, "GET", "/api/feed") : feed.list();
   },
-});
+};
+linkRoutes(app.router, linkDeps);
 // What the task's workspace tells its agent: where it starts, what to read, how to set up.
 const briefOf = (taskId: string) => {
   const t = tasks.get(taskId);

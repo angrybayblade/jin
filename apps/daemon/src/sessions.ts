@@ -5,13 +5,14 @@ import { type Mention, mentionContext, mentionLabels } from "./mentions";
 import { EFFORTS, type Effort, MODELS, readChoice } from "./models";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
+import { taskPluginDir } from "./skills";
 import { join, resolve, sep } from "node:path";
 import type { WorkspaceAdapter } from "./adapters";
 import { type ChatSkills, skillContext, skillRefs } from "./chat-skills";
 import { CHAT_KINDS, chatInstructions, isChatKind, type ChatKind, type SessionKind } from "./chats";
 import type { Config, WorkspaceConfig } from "./config";
 import { now } from "./db";
-import type { Harness, JinTool, ToolGate } from "./harness";
+import type { AskQuestion, Harness, JinTool, ToolGate } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
 import { evaluate } from "./policy";
 import type { Tasks } from "./tasks";
@@ -52,6 +53,14 @@ export interface SessionEvent {
   kind: string;
   payload: Record<string, any>;
   at: string;
+}
+
+/** An agent's questions for the user, waiting on their answers (held while its turn runs; a restart ends the turn). */
+export interface Question {
+  id: string;
+  sessionId: string;
+  questions: AskQuestion[];
+  createdAt: string;
 }
 
 export interface Approval {
@@ -242,12 +251,19 @@ export class Sessions {
   }
   private waiters = new Map<string, (approved: boolean) => void>();
   private running = new Map<string, AbortController>();
+  /** A running turn that takes notes from the user (steering): how to hand one over. */
+  private steers = new Map<string, (text: string) => Promise<boolean>>();
+  /** Questions agents wait on you for, with how to hand over the answers. */
+  private asked = new Map<string, Question & { answer: (answers: Record<string, string> | null) => void }>();
   private db: Database;
+  /** Sessions this start found in the middle of a turn: the restart cut them off (a stop you asked for is not among them). */
+  readonly cutOff: ReadonlySet<string>;
 
   constructor(private deps: SessionDeps) {
     this.db = deps.db;
     // Agent processes do not survive a daemon restart: what was in flight is interrupted
     // (and can be resumed with a new message); its open approvals can no longer be acted on.
+    this.cutOff = new Set((this.db.query("select id from sessions where state in ('running', 'waiting_approval')").all() as { id: string }[]).map((r) => r.id));
     this.db.query("update sessions set state = 'interrupted' where state in ('running', 'waiting_approval')").run();
     this.db.query("update approvals set state = 'expired', decided_at = ? where state = 'pending'").run(now());
   }
@@ -564,7 +580,12 @@ export class Sessions {
     // in is added (a chat from before chats started in the workspace keeps its folder, so it resumes).
     const root = inTask(session.kind) ? null : this.rootOf(session.workspace);
     const scratch = inTask(session.kind) ? null : this.scratch(session.kind);
-    const addDirs = [root, scratch].filter((d): d is string => Boolean(d) && d !== cwd);
+    // A room agent reads the whole workspace, and has the task's skills, as its terminal tabs do.
+    const room = session.kind === "room" && session.taskId ? session.taskId : null;
+    const wsRoot = room ? this.rootOf(session.workspace) : null;
+    const addDirs = [root, scratch, wsRoot].filter((d): d is string => Boolean(d) && d !== cwd);
+    const plugin = room ? taskPluginDir(this.deps.config.home, room) : null;
+    const plugins = plugin && existsSync(plugin) ? [plugin] : undefined;
     const env: Record<string, string> = workspace?.profile.claudeConfigDir ? { CLAUDE_CONFIG_DIR: workspace.profile.claudeConfigDir } : {};
     const controller = new AbortController();
     this.running.set(sessionId, controller);
@@ -590,6 +611,7 @@ export class Sessions {
         model,
         effort,
         addDirs,
+        plugins,
         instructions: [chatInstructions(session.kind, workspace, { root, scratch }), this.deps.chatNote?.(session)].filter(Boolean).join("\n\n") || undefined,
         // These desks work through the user's claude.ai connectors, which connect in the background.
         needsConnectors: ["desk", "gmail", "slack", "linear", "notion"].includes(session.kind),
@@ -602,6 +624,9 @@ export class Sessions {
         gate: this.gate(sessionId, session.workspace),
         emit: (kind, payload) => this.emit(sessionId, kind, payload),
         stream: (kind, payload) => this.publish(sessionId, kind, payload),
+        // A room agent's turn can be steered while it runs, as you would in its terminal, and its questions come to you.
+        steerable: session.kind === "room" ? (send) => void this.steers.set(sessionId, send) : undefined,
+        ask: session.kind === "room" ? (questions, signal) => this.ask(sessionId, questions, signal) : undefined,
         signal: controller.signal,
       });
       this.db.query("update sessions set harness_session_id = ? where id = ?").run(harnessSessionId, sessionId);
@@ -612,7 +637,71 @@ export class Sessions {
       this.emit(sessionId, "session.failed", { error: err instanceof Error ? err.message : String(err) });
     } finally {
       this.running.delete(sessionId);
+      this.steers.delete(sessionId);
     }
+  }
+
+  /**
+   * A note into the running turn (steering): the agent takes it at its next step, as when you type
+   * while Claude Code works in a terminal. False when the turn cannot take it (it is over, or its
+   * agent has no way); the caller then makes it the next turn.
+   */
+  async steer(sessionId: string, text: string): Promise<boolean> {
+    // It waits on your answer to a question: the note answers it, as a reply typed in its terminal would.
+    const q = [...this.asked.values()].find((x) => x.sessionId === sessionId);
+    if (q && text.trim()) {
+      this.answer(q.id, Object.fromEntries(q.questions.map((x) => [x.question, text.trim()])));
+      return true;
+    }
+    const send = this.steers.get(sessionId);
+    if (!send || !this.running.has(sessionId) || !text.trim()) return false;
+    const ok = await send(text.trim()).catch(() => false);
+    if (ok) this.emit(sessionId, "steer", { text: text.trim() });
+    return ok;
+  }
+
+  /** The questions agents wait on you for (oldest first). */
+  questions(): Question[] {
+    return [...this.asked.values()].map(({ answer: _, ...q }) => q).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /** Answer an agent's questions: by question text (an unanswered one is said to be so). */
+  answer(questionId: string, answers: Record<string, string>): Question {
+    const q = this.asked.get(questionId);
+    if (!q) throw new HttpError(404, "no such question waiting (its turn may have ended)");
+    const clean: Record<string, string> = {};
+    for (const x of q.questions) {
+      const a = String(answers?.[x.question] ?? "").trim().slice(0, 4000);
+      clean[x.question] = a || "(the user did not answer this one; use your judgment and say what you assumed)";
+    }
+    q.answer(clean);
+    const { answer: _, ...rest } = q;
+    return rest;
+  }
+
+  /** An agent asks you: it waits (its state says so) until you answer, or its turn is stopped. */
+  private ask(sessionId: string, questions: AskQuestion[], signal: AbortSignal): Promise<Record<string, string> | null> {
+    const id = randomUUID();
+    const list = questions.slice(0, 4).map((x) => ({
+      question: String(x.question ?? "").slice(0, 1000),
+      header: x.header ? String(x.header).slice(0, 40) : undefined,
+      options: (Array.isArray(x.options) ? x.options : []).slice(0, 6).map((o) => ({ label: String(o.label ?? "").slice(0, 200), description: o.description ? String(o.description).slice(0, 500) : undefined })),
+      multiSelect: Boolean(x.multiSelect),
+    }));
+    return new Promise((resolve) => {
+      const settle = (answers: Record<string, string> | null) => {
+        if (!this.asked.delete(id)) return;
+        signal.removeEventListener("abort", stopped);
+        if (this.running.has(sessionId)) this.setState(sessionId, "running");
+        this.emit(sessionId, "question.answered", { questionId: id, answers });
+        resolve(answers);
+      };
+      const stopped = () => settle(null);
+      this.asked.set(id, { id, sessionId, questions: list, createdAt: now(), answer: settle });
+      signal.addEventListener("abort", stopped, { once: true });
+      this.setState(sessionId, "waiting_approval");
+      this.emit(sessionId, "question.asked", { questionId: id, questions: list });
+    });
   }
 
   stop(sessionId: string): Session {
