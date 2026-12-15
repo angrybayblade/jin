@@ -46,33 +46,47 @@
   padding: var(--space-5);
   max-width: 520px;
 }
-/* At least the pane's height: the label column's border and the milestone lines run to its foot. */
+/* At least the pane's height (the milestone lines run to its foot) and width (the lanes run to its end). */
 .graph-plane {
   display: flex;
   align-items: stretch;
   width: max-content;
   min-width: 100%;
 }
+/* Each lane starts with its name, on the lane's own ground. The names stay in sight as the rows scroll under them. */
 .graph-lanes {
   position: sticky;
   left: 0;
   z-index: 1;
   flex: none;
+  max-width: 176px;
   background: var(--canvas);
-  border-right: 1px solid var(--line);
 }
 .graph-lane-label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-3) 0 var(--space-4);
+  --lane: var(--canvas);
+  position: relative;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  background: var(--lane);
   font-weight: var(--weight-secondary);
   color: var(--ink);
+}
+.graph-lane-label.is-odd {
+  --lane: var(--surface-subtle);
+}
+.graph-lane-label span {
+  display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+/* What scrolls under a name fades into its lane. */
+.graph-lane-label::after {
+  content: "";
+  position: absolute;
+  inset: 0 -16px 0 auto;
+  width: 16px;
+  background: linear-gradient(to right, var(--lane), transparent);
+  pointer-events: none;
 }
 .graph-lane-label.is-quiet {
   color: var(--muted);
@@ -80,7 +94,7 @@
 }
 .graph-svg {
   display: block;
-  flex: none;
+  flex: 1 0 auto;
   overflow: visible;
 }
 .graph-lane {

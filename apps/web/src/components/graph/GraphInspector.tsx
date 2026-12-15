@@ -42,7 +42,6 @@ const COL_W = 50;
 /** Above the first lane: room for the milestones' names, or just for an arc over its rows. */
 const TOP_NAMED = 30;
 const TOP_BARE = 12;
-const LABEL_W = 176;
 const R = 13;
 const NOT_JOURNALED = "Not journaled";
 
@@ -178,14 +177,14 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
             <p className="meta graph-empty">Nothing in this task&apos;s journal yet. Its agents record decisions, work, findings, milestones and pivots as they go, and each one shows here.</p>
           ) : (
             <div className="graph-plane" style={{ minHeight: `max(100%, ${height}px)` }}>
-              <div className="graph-lanes" style={{ width: LABEL_W }}>
+              <div className="graph-lanes" style={{ paddingTop: top }}>
                 {lanes.map((name, i) => (
-                  <div key={name} className={`graph-lane-label${name === NOT_JOURNALED ? " is-quiet" : ""}`} style={{ top: top + i * LANE_H, height: LANE_H }} title={name}>
-                    {name}
+                  <div key={name} className={`graph-lane-label${i % 2 ? " is-odd" : ""}${name === NOT_JOURNALED ? " is-quiet" : ""}`} style={{ height: LANE_H, lineHeight: `${LANE_H}px` }} title={name}>
+                    <span>{name}</span>
                   </div>
                 ))}
               </div>
-              <svg className={`graph-svg${picked ? " has-pick" : ""}`} width={width} role="img" aria-label="The task's journal as a graph">
+              <svg className={`graph-svg${picked ? " has-pick" : ""}`} style={{ minWidth: width }} role="img" aria-label="The task's journal as a graph">
                 <defs>
                   {["rests", "up", "down", "broken", "back"].map((k) => (
                     <marker key={k} id={`gi-arrow-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
@@ -194,7 +193,7 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
                   ))}
                 </defs>
                 {lanes.map((name, i) => (
-                  <rect key={name} className={`graph-lane${i % 2 ? " is-odd" : ""}`} x={0} y={top + i * LANE_H} width={width} height={LANE_H} />
+                  <rect key={name} className={`graph-lane${i % 2 ? " is-odd" : ""}`} x={0} y={top + i * LANE_H} width="100%" height={LANE_H} />
                 ))}
                 {off.map((b) => (
                   <g key={`off-${b.x1}`} className="graph-offband">
