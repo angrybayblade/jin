@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -95,9 +95,13 @@ export async function sendMessage(sessionId: string, prompt: string, choice: Run
 }
 
 /** The models and effort levels the composer offers. */
-export async function modelChoices(): Promise<ModelChoices> {
+/** The registry of harnesses and models: of the machine this page shows, of one named, or of the home (where jin's chats run). */
+export async function modelChoices(at: { home?: boolean; machine?: string } = {}): Promise<ModelChoices> {
   return failSafe(async () => {
-    return daemon<ModelChoices>("/api/models");
+    const r = await daemon<ModelChoices & { models?: ModelInfo[] }>("/api/models", { machine: at.home ? homeMachine() : at.machine });
+    if (r.harnesses) return r;
+    // A jin from before it listed every harness's models: Claude's.
+    return { harnesses: [{ id: "claude", label: "Claude Code", installed: true, version: null, problem: null, models: r.models ?? [] }], efforts: r.efforts, default: { harness: "claude", model: r.default.model } };
   });
 }
 
@@ -1542,10 +1546,13 @@ export async function renameRoom(taskId: string, name: string): Promise<RoomTabS
   }
 }
 
-/** Turn the room's routing on or off: on, a message that names nobody goes to the agents a small model picks. */
-export async function setRoomRouting(taskId: string, on: boolean): Promise<{ routing: boolean | null } | { error: string }> {
+/**
+ * How the room routes a message that names nobody: on or off, the model that picks (null: the small
+ * default) and your rules; what is not given stays.
+ */
+export async function setRoomRouting(taskId: string, routing: RoomRouting & { routing: boolean }): Promise<RoomRouting | { error: string }> {
   try {
-    return await daemon<{ routing: boolean | null }>(roomPath(taskId, ""), { method: "PATCH", json: { routing: on } });
+    return await daemon<RoomRouting>(roomPath(taskId, ""), { method: "PATCH", json: routing });
   } catch (err) {
     return fail(err);
   }

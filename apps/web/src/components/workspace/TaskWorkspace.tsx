@@ -10,6 +10,7 @@ import { docMenu } from "../docs/docMenu";
 import type { DocFull, Session, SessionEvent } from "@/lib/daemon";
 import { useArmedConfirm } from "@/lib/confirm";
 import { AGENT_LABEL, fromTerminal } from "@/lib/agent-state";
+import { harnessLabel } from "@/lib/harnesses";
 import { act } from "@/lib/notices";
 import type { AgentId, MachineAgents, TaskPR, TerminalInfo } from "@/lib/daemon";
 import { setActiveTerminal } from "@/lib/presence";
@@ -335,7 +336,7 @@ export function TaskWorkspace({
     };
   }, [machine]);
   const agentLabel = agents?.agents.find((a) => a.id === agents.default)?.label ?? "agent";
-  const labelOf = (t: TerminalInfo) => agents?.agents.find((a) => a.id === t.agent)?.label ?? (t.agent === "codex" ? "Codex" : t.agent === "pi" ? "pi" : t.agent === "opencode" ? "opencode" : "Claude Code");
+  const labelOf = (t: TerminalInfo) => agents?.agents.find((a) => a.id === t.agent)?.label ?? harnessLabel(t.agent);
   const create = useCallback(
     (kind: "agent" | "shell", agent?: AgentId) =>
       once(`${scope}:${kind}:${agent ?? ""}:new:${terms.filter((t) => t.kind === kind).length}`, () => openTerminal({ taskId, kind, ...(agent ? { agent } : {}) }))

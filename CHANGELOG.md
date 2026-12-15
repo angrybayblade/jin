@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Every coding agent's models, everywhere you pick one.** Room agents and the room's routing
+  offer the models of each coding agent the machine can run, as it lists them itself (Codex's
+  were missing, and a Claude model picked for an agent on Codex was silently ignored). One room
+  can mix Claude and Codex agents; pi and opencode now run the model and effort picked too.
+- **Routing settings.** The room's side panel says how a message that names nobody is routed, and
+  sets it up: on or off, the model that picks, and your own rules for who takes what.
+- **The room's agents collapse to a rail**, as the sidebar does.
+
 - **Moving the home moves everything.** Making a machine jin's home moves what the home holds
   from where it is now (the old home, not just this Mac): every chat, with Claude's memory of
   it, approvals, the desk, docs, long-term memory, and the settings behind the desk (Composio,

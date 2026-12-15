@@ -2,19 +2,38 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
-type Tip = { text: string; x: number; y: number };
+type Tip = { text: string; x: number; y: number; left?: boolean };
 
 const ITEM = ".sidebar :is(.nav-item, .sidebar-bottom button, .sidebar-bottom a, .sidebar-top button)";
 
+/** A room's agents collapsed to a rail: on the right of the page, so their names show to its left. */
+const ROOM_ITEM = ".room.is-roster .room-side :is(.room-agent-main, .room-side-toggle)";
+/** The rail's width in 18-room.css, with room to spare: wider than this, the roster is not collapsed. */
+const ROOM_RAIL_MAX = 60;
+
+/** The rail item under the pointer, if its rail is collapsed. */
+function itemAt(target: EventTarget | null): Element | null {
+  if (!(target instanceof Element)) return null;
+  if (document.documentElement.dataset.sidebar === "collapsed") {
+    const el = target.closest(ITEM);
+    if (el) return el;
+  }
+  const el = target.closest(ROOM_ITEM);
+  return el && el.closest(".room-side")!.clientWidth <= ROOM_RAIL_MAX ? el : null;
+}
+
 /** What a rail item is: its label (hidden in the rail), else its own title or aria-label. */
 function textOf(el: Element): string {
+  const agent = [...el.querySelectorAll(".room-agent-name, .room-agent-state")].map((n) => n.textContent?.replace(/\s+/g, " ").trim()).filter(Boolean).join(" · ");
+  if (agent) return agent;
   const label = el.querySelector(".nav-label")?.textContent?.replace(/\s+/g, " ").trim();
   return label || el.getAttribute("data-rail-title") || el.getAttribute("aria-label") || "";
 }
 
 /**
  * The collapsed sidebar shows only icons: hovering one shows its name to the right, at once,
- * in place of the system tooltips (which name the status mark, not the item).
+ * in place of the system tooltips (which name the status mark, not the item). A room's
+ * collapsed agents do the same, to the left.
  */
 export function RailTips() {
   const [tip, setTip] = useState<Tip | null>(null);
@@ -41,7 +60,7 @@ export function RailTips() {
       setTip(null);
     };
     const over = (e: PointerEvent) => {
-      const el = document.documentElement.dataset.sidebar === "collapsed" && e.target instanceof Element ? e.target.closest(ITEM) : null;
+      const el = itemAt(e.target);
       if (el === current) return;
       leave();
       if (!el) return;
@@ -50,6 +69,8 @@ export function RailTips() {
       if (!text) return restore(el);
       current = el;
       const r = el.getBoundingClientRect();
+      const room = el.closest(".room-side");
+      if (room) return setTip({ text, x: room.getBoundingClientRect().left - 6, y: r.top + r.height / 2, left: true });
       const side = document.querySelector(".sidebar")?.getBoundingClientRect().right ?? r.right;
       setTip({ text, x: side + 6, y: r.top + r.height / 2 });
     };
@@ -68,7 +89,7 @@ export function RailTips() {
   if (!tip) return null;
   // On the body: the sidebar's own layer sits under the panes.
   return createPortal(
-    <div className="rail-tip" role="tooltip" style={{ left: tip.x, top: tip.y }}>
+    <div className={`rail-tip${tip.left ? " is-left" : ""}`} role="tooltip" style={{ left: tip.x, top: tip.y }}>
       {tip.text}
     </div>,
     document.body,

@@ -422,6 +422,20 @@ export const MIGRATIONS: string[] = [
   update memory set parent = nullif(seq - 1, 0);
   create index memory_seq on memory (task_id, seq);
   `,
+  // How a room routes a message that names nobody: the model that picks (null: the small default), and your own rules.
+  `
+  alter table rooms add column routing_model text;
+  alter table rooms add column routing_rules text not null default '';
+  `,
+  // The harness a model belongs to, picked with it (null: the machine's default agent; routing: Claude).
+  // Every model picked before this was one of Claude's.
+  `
+  alter table room_agents add column harness text;
+  alter table rooms add column routing_harness text;
+  update room_agents set harness = 'claude' where model is not null;
+  update room_agents set session_id = null, last_seen = 0 where harness = 'claude' and session_id in (select id from sessions where harness <> 'claude');
+  update rooms set routing_harness = 'claude' where routing_model is not null;
+  `,
 ];
 
 export function openDb(home: string): Database {

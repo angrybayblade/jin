@@ -251,16 +251,35 @@ export interface Session {
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
-/** What the composer offers: Claude models, effort levels, and the model a new chat runs with. */
-export interface ModelChoices {
-  /** earlier: an earlier generation, still served; efforts: the levels it takes, when not all (none: no effort). */
-  models: { id: string; label: string; earlier?: boolean; efforts?: Effort[] }[];
-  efforts: Effort[];
-  default: { model: string };
+/** A model a harness can run. earlier: an earlier generation, still served; efforts: the levels it takes, when not all (none: no effort). */
+export interface ModelInfo {
+  id: string;
+  label: string;
+  earlier?: boolean;
+  efforts?: Effort[];
 }
 
-/** A model and effort sent with a message (kept by the chat for its next messages). */
+/** A coding agent on a machine with the models it lists itself (none: not installed, not signed in, or it did not say). */
+export interface HarnessInfo {
+  id: AgentId;
+  label: string;
+  installed: boolean;
+  version: string | null;
+  /** Why jin will not run it there, else null. */
+  problem: string | null;
+  models: ModelInfo[];
+}
+
+/** A machine's registry of harnesses and models, and what it runs with when nothing is picked (model: Claude's). */
+export interface ModelChoices {
+  harnesses: HarnessInfo[];
+  efforts: Effort[];
+  default: { harness: AgentId; model: string };
+}
+
+/** A model (of a harness) and effort sent with a message (kept by the chat for its next messages). */
 export interface RunChoice {
+  harness?: AgentId;
   model?: string;
   /** "default": the model's default effort. */
   effort?: Effort | "default";
@@ -418,7 +437,7 @@ export async function currentMachine(): Promise<string> {
 }
 
 /** What lives on the home (hub) rather than on the machine a task page shows. */
-const HOME_PATH = /^\/api\/(sessions|chats|approvals|feed|collect|desks|presence|notifications|composio|event-hooks|skills|chat-skills|mentions|models|docs|memory|login|views\/chat|views\/doc|views\/shell)(\/|\?|$)/;
+const HOME_PATH = /^\/api\/(sessions|chats|approvals|feed|collect|desks|presence|notifications|composio|event-hooks|skills|chat-skills|mentions|docs|memory|login|views\/chat|views\/doc|views\/shell)(\/|\?|$)/;
 function machineFor(path: string, init: { json?: unknown }): string | null {
   if (HOME_PATH.test(path)) return homeMachine();
   // A websocket ticket goes where its socket is: a chat's stream to the home.
@@ -865,6 +884,8 @@ export interface RoomAgent {
   name: string;
   brief: string;
   access: RoomAccess;
+  /** null: the machine's default agent, its default model. */
+  harness?: AgentId | null;
   model: string | null;
   effort: Effort | null;
   color: string;
@@ -962,7 +983,14 @@ export interface RoomState {
   questions?: RoomQuestion[];
   /** Whether a message that names nobody goes to the agents a small model picks (null: jin has no router). */
   routing?: boolean | null;
+  /** The harness and model that pick (null: Claude's small default), and your own rules for who takes what. */
+  routingHarness?: AgentId | null;
+  routingModel?: string | null;
+  routingRules?: string;
 }
+
+/** How a room routes a message that names nobody. */
+export type RoomRouting = Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingRules">;
 
 /** What you set on an agent's profile. */
 export interface RoomProfile {
@@ -970,7 +998,8 @@ export interface RoomProfile {
   name: string;
   brief: string;
   access: RoomAccess;
-  /** "": jin's default model. */
+  /** "": the machine's default agent, its default model. */
+  harness: AgentId | "";
   model: string;
   /** "default": the model's default effort. */
   effort: string;

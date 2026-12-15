@@ -2,11 +2,12 @@ import { Glob } from "bun";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentLaunch, LaunchContext } from "./agents";
+import { AGENT_LABEL, type AgentLaunch, type LaunchContext } from "./agents";
 import { CodexAppServer } from "./codex-app-server";
 import { taskRules } from "./claude-cli";
 import type { Config } from "./config";
 import { HttpError } from "./http";
+import { knownEfforts, type ModelInfo } from "./models";
 
 /**
  * Codex in a terminal tab. jin passes everything per launch with -c, so nothing is written
@@ -84,11 +85,39 @@ export function codexHasSession(sessionId: string, codexHome = process.env.CODEX
   return false;
 }
 
+/** Codex's models for this machine's sign-in (`model/list`), in its own order. */
+export async function codexModels(): Promise<ModelInfo[]> {
+  const server = new CodexAppServer([]);
+  const timer = setTimeout(() => server.close(), 15_000);
+  try {
+    await server.initialize();
+    const out: ModelInfo[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { data?: CodexModel[]; nextCursor?: string | null } = await server.request("model/list", { cursor });
+      for (const m of page.data ?? []) if (!m.hidden) out.push({ id: m.model, label: m.displayName || m.model, efforts: knownEfforts((m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort)) });
+      cursor = page.nextCursor ?? null;
+    } while (cursor);
+    return out;
+  } finally {
+    clearTimeout(timer);
+    server.close();
+  }
+}
+
+interface CodexModel {
+  model: string;
+  displayName?: string;
+  hidden?: boolean;
+  supportedReasoningEfforts?: { reasoningEffort: string }[];
+}
+
 export function codexLaunch(config: Config, binDir?: string, trust: typeof trustCodexHooks = trustCodexHooks): AgentLaunch {
   const hooks = codexHookFlags();
   const launch: AgentLaunch = {
     id: "codex",
-    label: "Codex",
+    label: AGENT_LABEL.codex,
+    models: codexModels,
     bin: "codex",
     canFork: false,
     argv: (ctx) => {

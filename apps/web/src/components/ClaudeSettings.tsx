@@ -3,6 +3,7 @@ import { Plus, X } from "lucide-react";
 import { useState } from "react";
 import { saveClaudeSettings } from "@/lib/actions";
 import type { ClaudeSettingsFile } from "@/lib/daemon";
+import { useHarnesses } from "@/lib/harnesses";
 import { Card, Env, isObj, List, type Obj, setIn, strs, Tri } from "@/components/SettingsFields";
 
 /**
@@ -19,7 +20,8 @@ const MODES = [
   { id: "dontAsk", label: "Don't ask" },
   { id: "bypassPermissions", label: "Bypass permissions" },
 ];
-const MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-4-5", "opus", "sonnet", "haiku"];
+/** Names Claude Code takes for the latest of each kind. */
+const ALIASES = ["opus", "sonnet", "haiku"];
 const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Notification", "Stop", "SubagentStop", "SessionStart", "SessionEnd", "PreCompact"];
 /** Events whose hooks take a matcher (a tool name or pattern). */
 const MATCHED = new Set(["PreToolUse", "PostToolUse", "PreCompact", "SessionStart", "Notification"]);
@@ -105,6 +107,7 @@ function Hooks({ hooks, onChange }: { hooks: Obj; onChange: (v: Obj) => void }) 
 
 /** The editor for one machine's file; `onSaved` hands back the file as written (the caller reloads with it). */
 export function ClaudeSettingsEditor({ initial, machine, name, onSaved }: { initial: ClaudeSettingsFile; machine: string; name: string; onSaved: (file: ClaudeSettingsFile) => void }) {
+  const models = useHarnesses({ machine }).harnesses.find((h) => h.id === "claude")?.models ?? [];
   const start = initial.settings ?? {};
   const [draft, setDraft] = useState<Obj>(start);
   const [raw, setRaw] = useState(initial.settings ? JSON.stringify(start, null, 2) : initial.text);
@@ -193,7 +196,7 @@ export function ClaudeSettingsEditor({ initial, machine, name, onSaved }: { init
                       <span>Model</span>
                       <input list="cs-models" value={String(draft.model ?? "")} placeholder="Claude Code's default" spellCheck={false} onChange={(e) => set(["model"], e.target.value.trim())} />
                       <datalist id="cs-models">
-                        {MODELS.map((m) => (
+                        {[...models.map((m) => m.id), ...ALIASES].map((m) => (
                           <option key={m} value={m} />
                         ))}
                       </datalist>

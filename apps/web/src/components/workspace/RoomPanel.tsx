@@ -1,14 +1,17 @@
 "use client";
-import { ArrowUp, AtSign, Check, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Route, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
+import { ArrowUp, AtSign, Check, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCcw, Route, RouteOff, SlidersHorizontal, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, modelChoices, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
-import type { ModelChoices, RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomThread, SessionEvent } from "@/lib/daemon";
+import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
+import type { RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomRouting, RoomThread, SessionEvent } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
 import { ApprovalRow, approvalCommand, approvalTitle } from "../Approvals";
 import { toItems, toTurns, Transcript, TurnView, type Turn } from "../Transcript";
 import { AGENT_LABEL, fromRoom } from "@/lib/agent-state";
 import { AgentGlob, globState } from "@/components/AgentGlob";
+import { ModelSelect } from "../ModelPicker";
+import { effortsOf, harnessLabel, modelLabel, useHarnesses } from "@/lib/harnesses";
+import { readLayout, updateLayout } from "@/lib/layout";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const busy = (a: RoomAgent) => a.state === "running" || a.state === "waiting_approval" || a.state === "queued";
@@ -25,7 +28,7 @@ function named(text: string, agents: RoomAgent[]): RoomAgent[] {
 
 const STATE = (s: RoomAgent["state"]) => AGENT_LABEL[fromRoom(s)];
 
-type Side = { view: "roster" } | { view: "edit"; id: string | null } | { view: "activity"; id: string } | { view: "thread"; no: number | null } | { view: "close"; no: number };
+type Side = { view: "roster" } | { view: "edit"; id: string | null } | { view: "activity"; id: string } | { view: "thread"; no: number | null } | { view: "close"; no: number } | { view: "routing" };
 
 /** An agent tab of the task that can be added to the room. */
 export type RoomTab = { id: string; title: string; agent: string | null };
@@ -98,7 +101,9 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   const [pinned, setPinned] = useState<RoomMessage[]>([]);
   const [approvals, setApprovals] = useState<RoomApproval[]>([]);
   const [questions, setQuestions] = useState<RoomQuestion[]>([]);
-  const [routing, setRouting] = useState<boolean | null>(null);
+  const [routes, setRoutes] = useState<RoomRouting>({ routing: null });
+  const routing = routes.routing ?? null;
+  const registry = useHarnesses();
   // A message of yours the router is still placing: read again from it until its chip is on it (or a while passed).
   const awaitRoute = useRef<{ seq: number; until: number } | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -127,7 +132,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     setPinned(r.pinned);
     setApprovals(r.approvals);
     setQuestions(r.questions ?? []);
-    setRouting(r.routing ?? null);
+    setRoutes({ routing: r.routing ?? null, routingHarness: r.routingHarness ?? null, routingModel: r.routingModel ?? null, routingRules: r.routingRules ?? "" });
     if (waiting && (r.messages.find((x) => x.seq === waiting.seq)?.refs ?? []).some((x) => x.kind === "routed")) awaitRoute.current = null;
     if (r.messages.length) {
       last.current = Math.max(last.current, r.lastSeq);
@@ -244,6 +249,8 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     void refresh();
   };
 
+  // The roster may be collapsed to a rail; a form or an agent's steps in its place keeps the full width.
+  const showsRoster = side.view === "roster" || (side.view === "activity" && !byId.get(side.id));
   const composer = useRef<{ insert: (handle: string) => void }>(null);
   const agentMenu = (a: RoomAgent): MenuItem[] => [
     { label: `Mention @${a.handle}`, icon: AtSign, run: () => composer.current?.insert(a.handle) },
@@ -257,7 +264,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   ];
 
   return (
-    <div className={`room has-threads ${side.view === "activity" ? "is-wide-side" : ""}`} style={{ "--threads-w": `${railW}px` } as React.CSSProperties}>
+    <div className={`room has-threads ${showsRoster ? "is-roster" : side.view === "activity" ? "is-wide-side" : ""}`} style={{ "--threads-w": `${railW}px` } as React.CSSProperties}>
       <div
         className="room-threads-resizer"
         role="separator"
@@ -463,14 +470,14 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             threadTitle={current?.title ?? "General"}
             routing={routing}
             onToggleRouting={async () => {
-              const r = await setRoomRouting(taskId, !routing);
+              const r = await setRoomRouting(taskId, { routing: !routing });
               if ("error" in r) return setError(r.error);
-              setRouting(r.routing);
+              setRoutes(r);
             }}
             onSend={async (text, route) => {
               const r = await postRoomMessage(taskId, text, thread, route);
               if ("error" in r) return setError(r.error), false;
-              if (route && routing && !named(text, agents).length && !members.some((m) => new RegExp(`(^|[^\\w@/.])@${m.handle}\\b`, "i").test(text))) awaitRoute.current = { seq: r.seq, until: Date.now() + 40_000 };
+              if (route && routing && !named(text, agents).length && !members.some((m) => new RegExp(`(^|[^\\w@/.])@${m.handle}\\b`, "i").test(text))) awaitRoute.current = { seq: r.seq, until: Date.now() + 60_000 };
               stick.current = true;
               await refresh();
               return true;
@@ -502,6 +509,8 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
           />
         ) : side.view === "edit" ? (
           <ProfileForm taskId={taskId} agent={side.id ? (byId.get(side.id) ?? null) : null} onDone={() => (setSide({ view: "roster" }), void refresh())} />
+        ) : side.view === "routing" ? (
+          <RoutingForm taskId={taskId} routes={routes} onDone={() => (setSide({ view: "roster" }), void refresh())} />
         ) : side.view === "activity" && byId.get(side.id) ? (
           <AgentActivity taskId={taskId} agent={byId.get(side.id)!} onClose={() => setSide({ view: "roster" })} />
         ) : (
@@ -513,6 +522,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
               <button type="button" className="nav-section-action" onClick={() => setSide({ view: "edit", id: null })} title="Add an agent" aria-label="Add an agent">
                 <Plus size={14} />
               </button>
+              <AgentsToggle />
             </div>
             <ul className="room-roster">
               {agents.map((a) => (
@@ -581,6 +591,26 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             ) : (
               <p className="meta room-tabs-empty">{addable.length ? "Add an agent tab with +: it reads and posts in threads through jin's room tools, when you ask it." : "Open an agent tab to add it here."}</p>
             )}
+            {routing !== null && (
+              <>
+                <div className="room-side-head">
+                  <span>
+                    Routing <span className="room-runs">when you @ nobody</span>
+                  </span>
+                  <button type="button" className="nav-section-action" onClick={() => setSide({ view: "routing" })} title="Set up routing: on or off, the model that picks, your own rules" aria-label="Set up routing">
+                    <SlidersHorizontal size={14} />
+                  </button>
+                </div>
+                <p className="meta room-tabs-empty">
+                  {!routing ? "Off: a message that names nobody runs nobody." : `${routes.routingModel ? modelLabel(registry, routes.routingHarness, routes.routingModel) : routes.routingHarness ? harnessLabel(routes.routingHarness) : "Haiku, a small model,"} picks who answers, from their roles and the thread${routes.routingRules ? ", by your rules:" : "."}`}
+                </p>
+                {routing && routes.routingRules && (
+                  <p className="meta room-tabs-empty room-routing-rules" title={routes.routingRules}>
+                    {routes.routingRules}
+                  </p>
+                )}
+              </>
+            )}
             {pinned.length > 0 && (
               <>
                 <div className="room-side-head">
@@ -602,6 +632,23 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
         )}
       </aside>
     </div>
+  );
+}
+
+/** Collapse the room's agents to a rail of their marks, as the sidebar does; remembered for every room. */
+function AgentsToggle() {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    const sync = () => setCollapsed(Boolean(readLayout().roomAgentsCollapsed));
+    sync();
+    window.addEventListener("jin-layout", sync);
+    return () => window.removeEventListener("jin-layout", sync);
+  }, []);
+  const label = collapsed ? "Expand the agents" : "Collapse the agents";
+  return (
+    <button type="button" className="nav-section-action room-side-toggle" onClick={() => updateLayout((l) => ({ ...l, roomAgentsCollapsed: !l.roomAgentsCollapsed }))} title={label} aria-label={label} aria-expanded={!collapsed}>
+      {collapsed ? <PanelRightOpen size={14} /> : <PanelRightClose size={14} />}
+    </button>
   );
 }
 
@@ -971,12 +1018,12 @@ function Composer({ taskId, agents, members = [], threadTitle = "General", routi
           <button
             type="button"
             className={`room-route-toggle ${routing ? "is-on" : ""}`}
+            aria-label="Auto-route"
             aria-pressed={routing}
             onClick={onToggleRouting}
-            title={routing ? "Routing is on: a message that names nobody goes to the agents a small model picks (⌥↵ only says it). Click to turn it off." : "Routing is off: a message that names nobody is only said in the thread. Click to have a small model pick who answers."}
+            title={routing ? "Auto-route is on: a message that names nobody goes to the agents a small model picks (⌥↵ only says it). Click to turn it off." : "Auto-route is off: a message that names nobody is only said in the thread. Click to have a small model pick who answers."}
           >
-            <Route size={12} />
-            <span>Auto-route</span>
+            {routing ? <Route size={16} /> : <RouteOff size={16} />}
           </button>
         )}
         <button type="submit" className="send-button" aria-label="Send" disabled={!draft.trim() || sending}>
@@ -1205,21 +1252,72 @@ function CloseForm({ taskId, thread, onDone }: { taskId: string; thread: RoomThr
 }
 
 /** An agent's profile: its handle, role, whether it changes the code, and what it runs with. */
+/** How the room routes a message that names nobody: on or off, the model that picks, and your own rules. */
+function RoutingForm({ taskId, routes, onDone }: { taskId: string; routes: RoomRouting; onDone: () => void }) {
+  const [on, setOn] = useState(Boolean(routes.routing));
+  const [by, setBy] = useState({ harness: routes.routingHarness ?? ("" as const), model: routes.routingModel ?? "" });
+  const [rules, setRules] = useState(routes.routingRules ?? "");
+  const choices = useHarnesses();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    const r = await setRoomRouting(taskId, { routing: on, routingHarness: by.harness || null, routingModel: by.model || null, routingRules: rules });
+    setSaving(false);
+    if ("error" in r) return setError(r.error);
+    onDone();
+  };
+  return (
+    <form className="room-profile" onSubmit={save}>
+      <div className="room-side-head">
+        <span>Routing</span>
+        <button type="button" className="nav-section-action" onClick={onDone} aria-label="Close" title="Close">
+          <X size={14} />
+        </button>
+      </div>
+      <label className="field">
+        <span>When you @ nobody</span>
+        <select value={on ? "on" : "off"} onChange={(e) => setOn(e.target.value === "on")}>
+          <option value="on">A model picks who answers</option>
+          <option value="off">Nobody runs (off)</option>
+        </select>
+      </label>
+      <label className="field">
+        <span>Model</span>
+        <ModelSelect choices={choices} harness={by.harness} model={by.model} none="Haiku (default)" disabled={!on} onPick={setBy} />
+      </label>
+      <label className="field">
+        <span>Rules</span>
+        <textarea value={rules} onChange={(e) => setRules(e.target.value)} rows={6} maxLength={2000} disabled={!on} placeholder={"API questions go to @engineer.\nAfter a change, @reviewer looks at it.\nNever pick @designer for bugs."} />
+      </label>
+      <p className="meta">Your rules win over its own judgement. An @ always wins, and ⌥↵ sends one message without routing it.</p>
+      {error && <p className="field-error">{error}</p>}
+      <div className="room-profile-actions">
+        <button type="button" className="button quiet" onClick={onDone}>
+          Cancel
+        </button>
+        <button type="submit" className="button primary" disabled={saving}>
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function ProfileForm({ taskId, agent, onDone }: { taskId: string; agent: RoomAgent | null; onDone: () => void }) {
   const [p, setP] = useState<RoomProfile>({
     handle: agent?.handle ?? "",
     name: agent?.name ?? "",
     brief: agent?.brief ?? "",
     access: agent?.access ?? "read-only",
+    harness: agent?.harness ?? "",
     model: agent?.model ?? "",
     effort: agent?.effort ?? "default",
   });
-  const [choices, setChoices] = useState<ModelChoices | null>(null);
+  const choices = useHarnesses();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    void modelChoices().then(setChoices, () => {});
-  }, []);
   const set = <K extends keyof RoomProfile>(k: K, v: RoomProfile[K]) => setP((x) => ({ ...x, [k]: v }));
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1259,39 +1357,19 @@ function ProfileForm({ taskId, agent, onDone }: { taskId: string; agent: RoomAge
       <div className="field-row">
         <label className="field">
           <span>Model</span>
-          <select value={p.model} onChange={(e) => set("model", e.target.value)}>
-            <option value="">jin's default</option>
-            {choices?.models
-              .filter((m) => !m.earlier)
-              .map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            {!!choices?.models.some((m) => m.earlier) && (
-              <optgroup label="Earlier models">
-                {choices.models
-                  .filter((m) => m.earlier)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-              </optgroup>
-            )}
-          </select>
+          <ModelSelect choices={choices} harness={p.harness} model={p.model} none={`Default (${harnessLabel(choices.default.harness)})`} onPick={(m) => setP((x) => ({ ...x, ...m }))} />
         </label>
         <label className="field">
           <span>Effort</span>
           <select value={p.effort} onChange={(e) => set("effort", e.target.value)}>
             <option value="default">default</option>
-            {choices?.efforts.map((x) => (
+            {choices.efforts.filter((x) => x === p.effort || effortsOf(choices, p.harness, p.model).includes(x)).map((x) => (
               <option key={x}>{x}</option>
             ))}
           </select>
         </label>
       </div>
-      {agent && <p className="meta">A changed role applies from its next turn.</p>}
+      {agent && <p className="meta">Changes apply from its next turn; on another coding agent it begins a new session.</p>}
       {error && <p className="field-error">{error}</p>}
       <div className="room-profile-actions">
         <button type="button" className="button quiet" onClick={onDone}>

@@ -2,9 +2,10 @@ import { Glob } from "bun";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { majors, type AgentLaunch } from "./agents";
+import { AGENT_LABEL, majors, shellOut, type AgentLaunch } from "./agents";
 import { taskRules } from "./claude-cli";
 import type { Config } from "./config";
+import type { ModelInfo } from "./models";
 
 /**
  * pi in a terminal tab. jin's extension (`hooks/pi-extension.ts`, passed with `-e`, so it loads
@@ -27,10 +28,24 @@ export function piHasSession(sessionId: string, agentDir = piAgentDir()): boolea
   return false;
 }
 
+/** `pi --list-models`: a table of the models its sign-ins give (a sentence, so none, when there are none). */
+export function readPiModels(out: string): ModelInfo[] {
+  const rows = out.split("\n").map((l) => l.trim().split(/\s{2,}/));
+  const head = rows.findIndex((r) => r[0] === "provider" && r[1] === "model");
+  if (head < 0) return [];
+  const thinking = rows[head]!.indexOf("thinking");
+  return rows.slice(head + 1).filter((r) => r.length > 1).map(([provider, model, ...rest]) => ({ id: `${provider}/${model}`, label: `${model} (${provider})`, ...(thinking > 1 && rest[thinking - 2] === "no" ? { efforts: [] } : {}) }));
+}
+
 export function piLaunch(config: Config, binDir?: string): AgentLaunch {
   const launch: AgentLaunch = {
     id: "pi",
-    label: "pi",
+    label: AGENT_LABEL.pi,
+    models: async () => {
+      const r = await shellOut('"$1" --list-models </dev/null', "pi", 15_000);
+      if (!r || r.code !== 0) throw new Error("`pi --list-models` did not answer");
+      return readPiModels(r.out);
+    },
     bin: "pi",
     canFork: false,
     // jin's extension uses pi's extension API as of 1.x; another major may load it differently.

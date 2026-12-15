@@ -150,6 +150,9 @@ html[data-sidebar="collapsed"] .sidebar-bottom :is(.button.icon-only, .machine-s
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
   pointer-events: none;
 }
+.rail-tip.is-left {
+  transform: translate(-100%, -50%);
+}
 /* The Activity panel never scrolls sideways (WebKit let it, by a long link or URL): every row
    shrinks to the panel, chips ellipsize, long words break. */
 .act-panel > * {

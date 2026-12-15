@@ -58,7 +58,7 @@ import { Journal, type JournalEntry, journalRoutes, memoryText } from "./journal
 import { forget, restore, snapshot } from "./checkpoints";
 import { SlackThreads } from "./involvement";
 import { haikuClassify, haikuJudge, scriptedClassify, scriptedJudge, SlackReads, StaleChecker, Triager } from "./triage";
-import { haikuRouter, scriptedRouter } from "./room-router";
+import { modelRouter, scriptedRouter } from "./room-router";
 import { candidatesFor, haikuChooser, PreContext, preContextRoutes, scriptedChooser } from "./precontext";
 import { prRoutes, rollup, TaskPRs } from "./prs";
 import { liveNotifies, Notifier, notifyRoutes, watchForNotifications } from "./notify";
@@ -153,14 +153,15 @@ const codexHarness = new CodexHarness({ home: config.home, tools: agentTools });
 const piHarness = new PiHarness({ home: config.home, tools: agentTools, ensure: () => agents.pick("pi") });
 const opencodeHarness = new OpencodeHarness({ home: config.home, tools: agentTools, ensure: () => agents.pick("opencode") });
 // Chats and room agents run on Claude through the Agent SDK; on a machine whose agent is Codex,
-// the work in a task (its chats, its room agents) runs on Codex. A resumed session keeps its own.
+// the work in a task (its chats, its room agents) runs on Codex, unless a room agent picked its
+// own (`id`). A resumed session keeps the one it started with.
 // jin's chat, desks and doc chats stay on Claude: they work through claude.ai's connectors.
 const harnessFor = ({ kind, id }: { kind: string; id?: string }): Harness => {
   if (process.env.JIN_HARNESS === "scripted") return claudeHarness();
   const which = id ?? (kind === "task" || kind === "room" ? agents.defaultId() : "claude");
   return which === "codex" ? codexHarness : which === "pi" ? piHarness : which === "opencode" ? opencodeHarness : claudeHarness();
 };
-const sessions = new Sessions({ db, config, tasks, adapters, workspaces: app.workspaces, harness: harnessFor, titler: process.env.JIN_HARNESS === "scripted" ? scriptedTitle : haikuTitle, mentions: (text) => mentions?.resolve(text) ?? Promise.resolve([]),
+const sessions = new Sessions({ db, config, tasks, adapters, workspaces: app.workspaces, harness: harnessFor, models: (id) => agents.models(id), titler: process.env.JIN_HARNESS === "scripted" ? scriptedTitle : haikuTitle, mentions: (text) => mentions?.resolve(text) ?? Promise.resolve([]),
   // The scripted harness (tests) has no Claude Code to ask.
   chatSkills: new ChatSkills(process.env.JIN_HARNESS === "scripted" ? async () => [] : undefined),
   kindTools: (s) => (s.kind === "room" ? (rooms?.toolsFor(s) ?? []) : s.kind === "jin" || s.kind === "desk" || s.kind === "doc" ? docTools(docs) : []),
@@ -223,11 +224,12 @@ rooms = new Rooms({
     const ws = app.workspaces.find((w) => w.id === t.workspace);
     return taskRules({ taskId, taskRoot: t.root, workspaceRoot: ws?.root, parent: t.parent, kind: t.kind, prs: t.prs, skills: taskSkills(config.home, taskId), links: linksOf(taskId), brief: briefOf(taskId), via: "tools" });
   },
-  // A message that names nobody: a small model picks who answers (the scripted harness: by name).
-  route: process.env.JIN_HARNESS === "scripted" ? scriptedRouter : haikuRouter((): Record<string, string> => {
+  // A message that names nobody: a model picks who answers, Haiku unless the room chose another (the scripted harness: by name).
+  route: process.env.JIN_HARNESS === "scripted" ? scriptedRouter : modelRouter((): Record<string, string> => {
     const dir = chatClaudeDir();
     return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
-  }),
+  }, { of: (id) => harnessFor({ kind: "room", id }), home: config.home }),
+  defaultHarness: () => agents.defaultId(),
   taskTools: (taskId): WorkspaceTool[] => [
     {
       name: "task_context",
@@ -293,7 +295,7 @@ const jinTaskBin = writeJinTaskCommand(config);
 // The coding agents a tab can run, and this machine's default (Settings, or the machine's card).
 const launches = { claude: claudeLaunch(config, writeClaudeSettings(config), jinTaskBin), codex: codexLaunch(config, jinTaskBin), pi: piLaunch(config, jinTaskBin), opencode: opencodeLaunch(config, jinTaskBin) };
 const agents = new Agents(db, launches);
-agentRoutes(app.router, agents);
+agentRoutes(app.router, agents, config.model);
 // A removed task's terminals close with it.
 tasks.onRemoved((taskId) => {
   for (const t of [...terminals.list({ taskId }), ...terminals.list({ taskId, archived: true })]) terminals.close(t.id);

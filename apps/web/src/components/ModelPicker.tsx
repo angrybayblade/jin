@@ -1,8 +1,8 @@
 "use client";
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
-import { modelChoices } from "@/lib/actions";
-import type { Effort, ModelChoices, RunChoice, Session } from "@/lib/daemon";
+import type { AgentId, Effort, ModelChoices, ModelInfo, RunChoice, Session } from "@/lib/daemon";
+import { effortsOf, harnessLabel, modelLabel, usable, useHarnesses } from "@/lib/harnesses";
 import { openContextMenu } from "./ContextMenu";
 
 /**
@@ -10,21 +10,8 @@ import { openContextMenu } from "./ContextMenu";
  * chat starts with the last one picked here (remembered in this browser), else jin's default.
  */
 
-const FALLBACK: ModelChoices = {
-  models: [
-    { id: "claude-opus-5-5", label: "Opus 5.5" },
-    { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
-    { id: "claude-haiku-5-5", label: "Haiku 5.5" },
-    { id: "claude-fable-5-2", label: "Fable 5.2" },
-  ],
-  efforts: ["low", "medium", "high", "xhigh", "max"],
-  default: { model: "claude-opus-5-5" },
-};
 const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const LAST = "jin.composer.choice";
-
-let loaded: Promise<ModelChoices> | null = null;
-const choices = () => (loaded ??= modelChoices().catch(() => ((loaded = null), FALLBACK)));
 
 type Picked = { model?: string; effort?: Effort };
 const remembered = (): Picked => {
@@ -42,12 +29,11 @@ const remember = (c: Picked) => {
 
 /** The choice for this chat, and the two buttons to change it. */
 export function useModelChoice(session: Session | null) {
-  const [list, setList] = useState<ModelChoices>(FALLBACK);
+  // jin's chats run on the home, on Claude Code; an open chat keeps the harness it started with.
+  const list = useHarnesses({ home: true });
+  const harness = (session?.harness ?? "claude") as AgentId;
   const [choice, setChoice] = useState<Picked>({});
 
-  useEffect(() => {
-    void choices().then(setList);
-  }, []);
   // An open chat shows what it runs with; a new one what was picked last.
   useEffect(() => {
     setChoice(session ? { model: session.model ?? undefined, effort: session.effort ?? undefined } : remembered());
@@ -58,28 +44,31 @@ export function useModelChoice(session: Session | null) {
     setChoice(next);
     remember(next);
   };
-  const model = choice.model ?? list.default.model;
-  const modelLabel = list.models.find((m) => m.id === model)?.label ?? model.replace(/^claude-/, "");
+  // A model picked for another harness is not this one's: its own default then.
+  const picked = choice.model && choice.model.startsWith("claude-") === (harness === "claude") ? choice.model : undefined;
+  const model = picked ?? (harness === "claude" ? list.default.model : undefined);
+  const label = model ? modelLabel(list, harness, model) : `${harnessLabel(harness)}'s default`;
+  const models = list.harnesses.find((h) => h.id === harness)?.models ?? [];
 
   const open = (e: React.MouseEvent<HTMLButtonElement>, items: ({ label: string; on: boolean; run: () => void } | { divider: true })[]) => {
     const r = e.currentTarget.getBoundingClientRect();
     openContextMenu({ clientX: r.left, clientY: r.top - 4, preventDefault: () => e.preventDefault() }, items.map((i) => ("divider" in i ? i : { label: i.label, icon: i.on ? Check : undefined, run: i.run })), { above: true });
   };
-  const modelItem = (m: ModelChoices["models"][number]) => ({ label: m.label, on: m.id === model, run: () => pick({ model: m.id }) });
-  const current = list.models.filter((m) => !m.earlier);
-  const earlier = list.models.filter((m) => m.earlier);
+  const modelItem = (m: ModelInfo) => ({ label: m.label, on: m.id === model, run: () => pick({ model: m.id }) });
+  const current = models.filter((m) => !m.earlier);
+  const earlier = models.filter((m) => m.earlier);
   // The levels this model takes (all, unless it says otherwise).
-  const efforts = list.models.find((m) => m.id === model)?.efforts ?? list.efforts;
+  const efforts = effortsOf(list, harness, model);
 
   const buttons = (
     <div className="model-picker">
       <button
         type="button"
         className="model-button"
-        aria-label={`Model: ${modelLabel}`}
+        aria-label={`Model: ${label}`}
         onClick={(e) => open(e, [...current.map(modelItem), ...(earlier.length ? [{ divider: true as const }, ...earlier.map(modelItem)] : [])])}
       >
-        {modelLabel}
+        {label}
         <ChevronDown size={12} />
       </button>
       <button
@@ -100,5 +89,41 @@ export function useModelChoice(session: Session | null) {
   );
 
   // Sent with each message: the chat keeps it for the ones after.
-  return { choice: { model, effort: choice.effort ?? "default" } satisfies RunChoice, buttons };
+  return { choice: { harness, model, effort: choice.effort ?? "default" } satisfies RunChoice, buttons };
+}
+
+/** Any harness's model, in a form: the registry's, by harness; what is picked is always among them. "" picks none: `none` says what runs then. */
+export function ModelSelect({ choices, harness, model, none, disabled, onPick }: { choices: ModelChoices; harness: AgentId | ""; model: string; none: string; disabled?: boolean; onPick: (p: { harness: AgentId | ""; model: string }) => void }) {
+  const value = harness ? `${harness} ${model}` : "";
+  const groups = usable(choices).flatMap((h) => {
+    const options = h.models.map((m) => ({ value: `${h.id} ${m.id}`, label: m.label, earlier: m.earlier }));
+    const earlier = options.filter((o) => o.earlier);
+    return [
+      { label: h.label, options: [{ value: `${h.id} `, label: `${h.label}'s default` }, ...options.filter((o) => !o.earlier)] },
+      ...(earlier.length ? [{ label: `${h.label}, earlier models`, options: earlier }] : []),
+    ];
+  });
+  const listed = !value || groups.some((g) => g.options.some((o) => o.value === value));
+  return (
+    <select
+      value={value}
+      disabled={disabled}
+      onChange={(e) => {
+        const at = e.target.value.indexOf(" ");
+        onPick(at < 0 ? { harness: "", model: "" } : { harness: e.target.value.slice(0, at) as AgentId, model: e.target.value.slice(at + 1) });
+      }}
+    >
+      <option value="">{none}</option>
+      {!listed && harness && <option value={value}>{model ? `${modelLabel(choices, harness, model)} (${harnessLabel(harness)})` : `${harnessLabel(harness)}'s default`}</option>}
+      {groups.map((g) => (
+        <optgroup key={g.label} label={g.label}>
+          {g.options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </select>
+  );
 }

@@ -9,7 +9,7 @@ import type { Harness, HarnessRun } from "./types";
  * sends every tool call to the session's gate and pi waits for the answer, so policy, the
  * session's rules (a read-only room agent) and approvals in jin hold exactly as for Claude.
  * jin's own tools reach pi as an MCP server (the same bridge Codex uses). pi uses its own
- * models and sign-ins.
+ * models (the one picked, else its default) and sign-ins.
  */
 
 const BRIDGE = join(import.meta.dir, "..", "hooks", "agent-tools-mcp.ts");
@@ -39,7 +39,7 @@ export class PiHarness implements Harness {
       ...(run.jinSessionId ? { JIN_SESSION_ID: run.jinSessionId } : {}),
       ...(registered ? { JIN_PI_MCP: JSON.stringify({ command: this.opts.execPath ?? process.execPath, args: [BRIDGE], env: { JIN_AGENT_TOOLS: registered.token, JIN_HOME: this.opts.home }, exposure: "direct" }) } : {}),
     };
-    const args = ["--mode", "rpc", "-e", PI_EXTENSION, ...(run.instructions ? ["--append-system-prompt", run.instructions] : []), ...(run.resume ? ["--session", run.resume] : [])];
+    const args = ["--mode", "rpc", "-e", PI_EXTENSION, ...(run.instructions ? ["--append-system-prompt", run.instructions] : []), ...(run.resume ? ["--session", run.resume] : []), ...(run.model ? ["--model", run.model] : []), ...(run.effort ? ["--thinking", run.effort] : [])];
     const shell = process.env.SHELL || "/bin/bash";
     const proc = Bun.spawn([shell, "-l", "-c", 'exec "$@"', "jin", "pi", ...args], { cwd: run.cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
     const write = (r: Record_) => {

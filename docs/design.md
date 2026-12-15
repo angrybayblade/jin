@@ -20,6 +20,7 @@ ideas and drops the multi-tenant machinery.
 | Coding | Claude Code's own TUI, in persistent terminals in the browser. Jin's rules reach it through Claude Code hooks. |
 | Chat | Jin's own chat and knowledge desks run on the Claude Agent SDK, with jin's tools and approvals. |
 | Model | `claude-opus-5-5` by default for both (`model:` in `~/.jin/config.yaml`). |
+| Harnesses and models | One registry (`agents.ts`, served at `GET /api/models`): each coding agent, whether it is installed and supported, and the models it lists itself (Claude Code has no such command, so `models.ts` holds its list). Everything that offers a model reads it (`lib/harnesses.ts` in the web app); a pick is a harness, a model and an effort. |
 | Credentials | Jin stores none. GitHub through the machine's `gh`; integrations through the user's Claude MCP servers; secrets through the workspace's own tooling. |
 | UI | Next.js (App Router) on Zero's design system; a Bun daemon owns every long-lived process. |
 | Repo | `angrybayblade/jin`, public. |

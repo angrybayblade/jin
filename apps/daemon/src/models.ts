@@ -1,3 +1,4 @@
+import { AGENT_IDS, AGENT_LABEL, type AgentId } from "./agents";
 import { HttpError } from "./http";
 
 /** Effort levels, lowest first; a model that lacks one runs at the nearest it has. */
@@ -14,8 +15,8 @@ export interface ModelInfo {
 }
 
 /**
- * The Claude models a chat or room agent can run with (picked in the composer): the current
- * generation first, then earlier ones Anthropic still serves. Mythos models are left out: only
+ * The Claude models a chat or room agent can run with (Claude Code has no command that lists them;
+ * the other harnesses' models come from their own CLIs, see Agents.models): the current generation first, then earlier ones Anthropic still serves. Mythos models are left out: only
  * verified organizations can use them.
  */
 export const MODELS: readonly ModelInfo[] = [
@@ -40,21 +41,39 @@ export function claudeModel(model: string | undefined): string | undefined {
   return model && /^(claude-|opus|sonnet|haiku|fable|default$)/.test(model) ? model : undefined;
 }
 
-/** The effort to run a model at: the one asked for, else the nearest the model takes (the lower on a tie); none when it takes none. */
-export function effortFor(model: string | undefined, effort: Effort | undefined): Effort | undefined {
+/** A model for this harness: the one given, unless it is another's (Claude Code's on Codex, say), then none: the harness's own default. */
+export function modelFor(harness: AgentId, model: string | undefined): string | undefined {
+  if (harness === "claude") return claudeModel(model);
+  // pi and opencode name a model provider/model; Codex by its id alone.
+  return !model || model.startsWith("claude-") || (harness !== "codex" && !model.includes("/")) ? undefined : model;
+}
+
+/** The effort to run a model at: the one asked for, else the nearest the model takes (the lower on a tie); none when it takes none. `models`: the harness's. */
+export function effortFor(model: string | undefined, effort: Effort | undefined, models: readonly ModelInfo[] = MODELS): Effort | undefined {
   if (!effort) return undefined;
-  const has = MODELS.find((m) => m.id === model)?.efforts;
+  const has = models.find((m) => m.id === model)?.efforts;
   if (!has || has.includes(effort)) return effort;
   if (!has.length) return undefined;
   const at = EFFORTS.indexOf(effort);
   return [...has].sort((a, b) => Math.abs(EFFORTS.indexOf(a) - at) - Math.abs(EFFORTS.indexOf(b) - at) || EFFORTS.indexOf(a) - EFFORTS.indexOf(b))[0];
 }
 
-/** A model and effort asked for with a message; unknown ones are refused, absent ones left as they are, effort "default" clears it. */
-export function readChoice(b: { model?: unknown; effort?: unknown }): { model?: string; effort?: Effort | null } {
-  const out: { model?: string; effort?: Effort | null } = {};
+/** The levels among a harness's own names that jin has too (Codex also has "ultra", opencode "minimal"). */
+export const knownEfforts = (names: readonly string[]): Effort[] => EFFORTS.filter((e) => names.includes(e));
+
+/**
+ * A harness, model and effort asked for; absent ones are left as they are, effort "default"
+ * clears it. A model goes with its harness: one of Claude's may come alone, any other names it.
+ */
+export function readChoice(b: { harness?: unknown; model?: unknown; effort?: unknown }): { harness?: AgentId; model?: string; effort?: Effort | null } {
+  const out: { harness?: AgentId; model?: string; effort?: Effort | null } = {};
+  if (b.harness != null && b.harness !== "") {
+    if (!(AGENT_IDS as readonly unknown[]).includes(b.harness)) throw new HttpError(400, `harness must be one of ${AGENT_IDS.join(", ")}`);
+    out.harness = b.harness as AgentId;
+  }
   if (b.model != null && b.model !== "") {
-    if (typeof b.model !== "string" || !/^claude-[\w.-]+$/.test(b.model)) throw new HttpError(400, "model must be a Claude model id");
+    if (typeof b.model !== "string" || b.model.length > 200 || !/^\w[\w.:/@-]*$/.test(b.model)) throw new HttpError(400, "model must be a model id");
+    if ((out.harness ?? "claude") === "claude" ? !/^claude-/.test(b.model) : /^claude-/.test(b.model)) throw new HttpError(400, out.harness ? `${b.model} is not one of ${AGENT_LABEL[out.harness]}'s models` : "model must be a Claude model id, or name its harness");
     out.model = b.model;
   }
   if (b.effort === "default") out.effort = null;

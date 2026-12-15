@@ -9,7 +9,7 @@ import type { Harness, HarnessRun } from "./types";
  * its session with `-s`. jin's plugin sends every tool call to the session's gate and opencode
  * waits for the answer, so policy, the session's rules (a read-only room agent) and approvals
  * in jin hold as for Claude. jin's own tools reach opencode as an MCP server (the bridge Codex
- * and pi use). opencode uses its own models and sign-ins.
+ * and pi use). opencode uses its own models (the one picked, else its default) and sign-ins.
  */
 
 const BRIDGE = join(import.meta.dir, "..", "hooks", "agent-tools-mcp.ts");
@@ -32,7 +32,7 @@ export class OpencodeHarness implements Harness {
       OPENCODE_CONFIG_CONTENT: opencodeConfig({ mcp, instructions }),
     };
     // --standalone: the shared background server would run the tools without jin's plugin.
-    const args = ["run", "--standalone", "--format", "json", ...(run.resume ? ["-s", run.resume] : []), run.prompt];
+    const args = ["run", "--standalone", "--format", "json", ...(run.resume ? ["-s", run.resume] : []), ...(run.model ? ["-m", run.model] : []), ...(run.effort ? ["--variant", run.effort] : []), run.prompt];
     const shell = process.env.SHELL || "/bin/bash";
     const proc = Bun.spawn([shell, "-l", "-c", 'exec "$@"', "jin", "opencode", ...args], { cwd: run.cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
     const abort = () => proc.kill("SIGINT");

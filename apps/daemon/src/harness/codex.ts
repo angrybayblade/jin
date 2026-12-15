@@ -24,9 +24,6 @@ export function innerCommand(command: string): string {
   return m ? m[1]!.replace(/'\\''/g, "'") : command;
 }
 
-/** Codex's effort names jin's: the ones Codex has pass through; the rest are left to the model. */
-const EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
-
 export class CodexHarness implements Harness {
   readonly id = "codex" as const;
   readonly adapter = "codex-app-server";
@@ -137,14 +134,14 @@ export class CodexHarness implements Harness {
         approvalPolicy: "on-request",
         sandbox: "workspace-write",
         ...(run.instructions ? { developerInstructions: run.instructions } : {}),
-        ...(run.model && !run.model.startsWith("claude-") ? { model: run.model } : {}),
+        ...(run.model ? { model: run.model } : {}),
       };
       const started = run.resume ? await server.request("thread/resume", { threadId: run.resume, ...thread }) : await server.request("thread/start", thread);
       threadId = started?.thread?.id ?? threadId;
       const turn = await server.request("turn/start", {
         threadId,
         input: [{ type: "text", text: run.prompt }],
-        ...(run.effort && EFFORTS.has(run.effort) ? { effort: run.effort } : {}),
+        ...(run.effort ? { effort: run.effort } : {}),
       });
       turnId = turn?.turn?.id ?? turnId;
       await turnDone;

@@ -32,8 +32,8 @@ const setup = (extra: Partial<RoomDeps> | ((db: ReturnType<typeof openDb>) => Pa
     kindTools: (s) => rooms!.toolsFor(s),
     toolBlock: (s, tool, input) => rooms!.blocked(s, tool, input),
     chatNote: (s) => rooms!.noteFor(s),
-    harness: () => ({
-      id: "claude",
+    harness: ({ id }) => ({
+      id: (id ?? "claude") as "claude",
       adapter: "test",
       run: async (r: HarnessRun) => {
         const who = /You are @([\w-]+)/.exec(r.instructions ?? "")![1]!;
@@ -683,9 +683,9 @@ test("routing: off for the room, off for a message, a pick of nobody, a failure,
   const { rooms, runs } = setup({ route: () => pick() });
   const seqOf = (text: string) => rooms.state("T-1").messages.find((m) => m.text === text)!;
 
-  expect(rooms.setRouting("T-1", false)).toEqual({ routing: false });
+  expect(rooms.setRouting("T-1", { on: false })).toEqual({ routing: false, routingHarness: null, routingModel: null, routingRules: "" });
   rooms.post("T-1", "a note, routing off");
-  rooms.setRouting("T-1", true);
+  rooms.setRouting("T-1", { on: true });
   rooms.post("T-1", "a note, not routed", undefined, false);
   pick = async () => ({ handles: [], why: "thinking out loud" });
   rooms.post("T-1", "hmm");
@@ -704,6 +704,47 @@ test("routing: off for the room, off for a message, a pick of nobody, a failure,
   await Bun.sleep(30);
   expect(plain.runs).toEqual([]);
   expect(plain.rooms.state("T-1").routing).toBe(null);
+});
+
+test("routing: the room's model and rules reach the router; setting one keeps the others, and an unknown model is refused", async () => {
+  const asked: RouteInput[] = [];
+  const { rooms } = setup({ route: async (input) => (asked.push(input), { handles: [], why: "" }) });
+  rooms.post("T-1", "before");
+  await Bun.sleep(30);
+  rooms.setRouting("T-1", { model: "claude-sonnet-5-5" });
+  expect(rooms.setRouting("T-1", { rules: "  API questions go to @engineer " })).toEqual({ routing: true, routingHarness: "claude", routingModel: "claude-sonnet-5-5", routingRules: "API questions go to @engineer" });
+  expect(() => rooms.setRouting("T-1", { on: false, model: "no such model!" })).toThrow();
+  expect(rooms.state("T-1")).toMatchObject({ routing: true, routingModel: "claude-sonnet-5-5" });
+  rooms.post("T-1", "after");
+  await Bun.sleep(30);
+  expect(asked.map((a) => [a.model, a.rules])).toEqual([[undefined, undefined], ["claude-sonnet-5-5", "API questions go to @engineer"]]);
+  expect(routePrompt(asked[1]!)).toContain("<routing-rules>\nAPI questions go to @engineer\n</routing-rules>");
+  expect(routePrompt(asked[0]!)).not.toContain("<routing-rules>");
+  expect(rooms.setRouting("T-1", { harness: "codex", model: "gpt-6.2-sol" })).toMatchObject({ routingHarness: "codex", routingModel: "gpt-6.2-sol" });
+  expect(() => rooms.setRouting("T-1", { harness: "codex", model: "claude-opus-5-5" })).toThrow("not one of Codex's models");
+  expect(rooms.setRouting("T-1", { model: null })).toMatchObject({ routingHarness: null, routingModel: null });
+});
+
+test("an agent runs on the harness its model belongs to; moved to another, it begins a new session there", async () => {
+  const { rooms, runs, settle } = setup();
+  const engineer = () => rooms.state("T-1").agents.find((a) => a.handle === "engineer")!;
+  const ran = () => runs.map((r) => [r.run.model, Boolean(r.run.resume)]);
+  rooms.post("T-1", "@engineer one");
+  await settle();
+  rooms.updateAgent("T-1", engineer().id, { harness: "codex", model: "gpt-6.2-sol" });
+  expect(engineer()).toMatchObject({ harness: "codex", model: "gpt-6.2-sol", sessionId: null });
+  rooms.post("T-1", "@engineer two");
+  await settle();
+  // Another model of the same harness keeps its session; the machine's default (Claude here) is a move.
+  rooms.updateAgent("T-1", engineer().id, { harness: "codex", model: "gpt-6.3-astra" });
+  rooms.post("T-1", "@engineer three");
+  await settle();
+  rooms.updateAgent("T-1", engineer().id, { harness: "", model: "" });
+  rooms.post("T-1", "@engineer four");
+  await settle();
+  expect(ran()).toEqual([["claude-test", false], ["gpt-6.2-sol", false], ["gpt-6.3-astra", true], ["claude-test", false]]);
+  expect(rooms.state("T-1").messages.filter((m) => /now runs on/.test(m.text)).map((m) => m.text)).toEqual(["@engineer now runs on Codex: its next turn begins a new session.", "@engineer now runs on Claude Code: its next turn begins a new session."]);
+  expect(() => rooms.updateAgent("T-1", engineer().id, { harness: "cursor" })).toThrow("harness must be one of");
 });
 
 test("routing: the agents' own messages are never routed", async () => {

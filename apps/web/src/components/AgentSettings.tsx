@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Card, Choice, isObj, List, Num, type Obj, setIn, strs, Text, Tri } from "@/components/SettingsFields";
 import { saveAgentSettings } from "@/lib/actions";
 import type { HarnessSettingsFile } from "@/lib/daemon";
+import { useHarnesses } from "@/lib/harnesses";
 
 /**
  * Codex's, pi's and opencode's own settings on a machine: forms for what people change most,
@@ -71,7 +72,7 @@ const without = (o: Obj, k: string) => Object.fromEntries(Object.entries(o).filt
 
 // ---- Codex: ~/.codex/config.toml
 
-function CodexForms({ draft, set }: { draft: Obj; set: Set }) {
+function CodexForms({ draft, set, models }: { draft: Obj; set: Set; models: string[] }) {
   const sww = isObj(draft.sandbox_workspace_write) ? draft.sandbox_workspace_write : {};
   const servers = isObj(draft.mcp_servers) ? draft.mcp_servers : {};
   const projects = isObj(draft.projects) ? draft.projects : {};
@@ -79,7 +80,7 @@ function CodexForms({ draft, set }: { draft: Obj; set: Set }) {
     <>
       <Card title="Model">
         <div className="cs-grid">
-          <Text label="Model" value={draft.model} onChange={(v) => set(["model"], v)} placeholder="Codex's default" />
+          <Text label="Model" value={draft.model} onChange={(v) => set(["model"], v)} placeholder="Codex's default" suggestions={models} />
           <Text label="Reasoning effort" value={draft.model_reasoning_effort} onChange={(v) => set(["model_reasoning_effort"], v)} placeholder="the model's default" suggestions={["minimal", "low", "medium", "high", "xhigh"]} />
           <Choice label="Reasoning summary" value={draft.model_reasoning_summary} options={["auto", "concise", "detailed", "none"]} onChange={(v) => set(["model_reasoning_summary"], v)} hint="auto" />
           <Choice label="Verbosity" value={draft.model_verbosity} options={["low", "medium", "high"]} onChange={(v) => set(["model_verbosity"], v)} hint="medium" />
@@ -164,7 +165,7 @@ function CodexForms({ draft, set }: { draft: Obj; set: Set }) {
 
 // ---- pi: ~/.pi/agent/settings.json
 
-function PiForms({ draft, set }: { draft: Obj; set: Set }) {
+function PiForms({ draft, set, models }: { draft: Obj; set: Set; models: string[] }) {
   const compaction = isObj(draft.compaction) ? draft.compaction : {};
   const retry = isObj(draft.retry) ? draft.retry : {};
   return (
@@ -172,7 +173,7 @@ function PiForms({ draft, set }: { draft: Obj; set: Set }) {
       <Card title="Model">
         <div className="cs-grid">
           <Text label="Provider" value={draft.defaultProvider} onChange={(v) => set(["defaultProvider"], v)} placeholder="picked automatically" mono suggestions={["anthropic", "openai", "openai-codex", "google", "openrouter"]} />
-          <Text label="Model" value={draft.defaultModel} onChange={(v) => set(["defaultModel"], v)} placeholder="picked automatically" mono />
+          <Text label="Model" value={draft.defaultModel} onChange={(v) => set(["defaultModel"], v)} placeholder="picked automatically" suggestions={models.map((m) => m.slice(m.indexOf("/") + 1))} mono />
           <Choice label="Thinking" value={draft.defaultThinkingLevel} options={["off", "minimal", "low", "medium", "high", "xhigh", "max"]} onChange={(v) => set(["defaultThinkingLevel"], v)} hint="medium" />
           <Tri label="Hide thinking in the transcript" value={draft.hideThinkingBlock} onChange={(v) => set(["hideThinkingBlock"], v)} hint="off" />
         </div>
@@ -274,7 +275,7 @@ function Rules({ rules, onChange }: { rules: Rule[]; onChange: (v: Rule[]) => vo
   );
 }
 
-function OpencodeForms({ draft, set }: { draft: Obj; set: Set }) {
+function OpencodeForms({ draft, set, models }: { draft: Obj; set: Set; models: string[] }) {
   const mcp = isObj(draft.mcp) ? draft.mcp : {};
   const servers = isObj(mcp.servers) ? mcp.servers : {};
   const rules = (Array.isArray(draft.permissions) ? draft.permissions : []).filter((r): r is Rule => isObj(r) && typeof r.action === "string" && typeof r.resource === "string" && typeof r.effect === "string");
@@ -282,8 +283,8 @@ function OpencodeForms({ draft, set }: { draft: Obj; set: Set }) {
     <>
       <Card title="Model">
         <div className="cs-grid">
-          <Text label="Model" value={typeof draft.model === "string" ? draft.model : undefined} onChange={(v) => set(["model"], v)} placeholder="provider/model" mono />
-          <Text label="Small model (titles and the like)" value={draft.small_model} onChange={(v) => set(["small_model"], v)} placeholder="provider/model" mono />
+          <Text label="Model" value={typeof draft.model === "string" ? draft.model : undefined} onChange={(v) => set(["model"], v)} placeholder="provider/model" suggestions={models} mono />
+          <Text label="Small model (titles and the like)" value={draft.small_model} onChange={(v) => set(["small_model"], v)} placeholder="provider/model" suggestions={models} mono />
           <Text label="Default agent" value={draft.default_agent} onChange={(v) => set(["default_agent"], v)} placeholder="build" mono />
         </div>
         <List label="Only these providers" items={strs(draft.enabled_providers)} onChange={(v) => set(["enabled_providers"], v)} placeholder="openai" />
@@ -359,6 +360,7 @@ export function AgentSettingsEditor({ initial, machine, name, label, onSaved }: 
   const textDirty = text !== initial.text;
   const dirty = formsDirty || textDirty;
   const Forms = FORMS[initial.agent];
+  const models = (useHarnesses({ machine }).harnesses.find((h) => h.id === initial.agent)?.models ?? []).map((m) => m.id);
 
   const set: Set = (path, value) => {
     setDraft((d) => setIn(d, path, value));
@@ -403,7 +405,7 @@ export function AgentSettingsEditor({ initial, machine, name, label, onSaved }: 
         <p className="machine-error">{initial.error} Fix it below, then save.</p>
       ) : (
         <fieldset className="cs-forms" disabled={textDirty} title={textDirty ? "You edited the file's text: save or discard it to use the forms" : undefined}>
-          <Forms draft={draft} set={set} />
+          <Forms draft={draft} set={set} models={models} />
         </fieldset>
       )}
 

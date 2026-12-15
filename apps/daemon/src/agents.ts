@@ -2,14 +2,21 @@ import type { Database } from "bun:sqlite";
 import type { AgentBrief, ReviewedPR, TaskKind } from "./adapters";
 import type { WorkspaceConfig } from "./config";
 import { body, HttpError, json, type Router } from "./http";
+import { claudeModel, EFFORTS, MODELS, type ModelInfo } from "./models";
+import { problems } from "./problems";
 
 /**
+ * The registry of coding agents (harnesses) and their models: everything that offers a choice of
+ * either (terminal tabs, room agents, routing, the composer, a machine's settings) reads it here.
+ *
  * The coding agents a terminal tab can run (Claude Code, Codex, pi, opencode), and which one this machine
  * starts by default. Each agent keeps its own setup and sign-in on the machine (~/.claude,
  * ~/.codex, ~/.pi, ~/.config/opencode); jin only adds its hooks, its tools and the task's rules when it launches one.
  */
 export type AgentId = "claude" | "codex" | "pi" | "opencode";
 export const AGENT_IDS: readonly AgentId[] = ["claude", "codex", "pi", "opencode"];
+/** As the user knows them. */
+export const AGENT_LABEL: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex", pi: "pi", opencode: "opencode" };
 
 /** Where an agent starts and what it is told: a task's folder, rules and context. */
 export interface LaunchContext {
@@ -41,6 +48,8 @@ export interface AgentLaunch {
    * know its tool calls are checked, so it is refused), else null. Absent: any version.
    */
   supports?(version: string | null): string | null;
+  /** The models it can run here, as it lists them itself (those this machine is signed in for); throws when it does not answer. */
+  models?(): Promise<readonly ModelInfo[]>;
   /** Before it starts (Codex: jin's hooks trusted); throws, with the reason, to refuse. */
   prepare?(ctx: LaunchContext): Promise<void>;
   /** What a task follows and what its workspace says, for its starting context (set once known). */
@@ -57,6 +66,11 @@ export interface AgentView {
   version: string | null;
   /** Why jin will not run it here (a version it has not checked), else null. */
   problem: string | null;
+}
+
+/** An agent with the models it can run (none: not installed, not signed in, or it did not say). */
+export interface HarnessView extends AgentView {
+  models: readonly ModelInfo[];
 }
 
 /** An agent found on the login shell's PATH, and the version it reports. */
@@ -78,9 +92,10 @@ export const majors =
   };
 
 const INSTALLED_FOR = 60_000; // ms a lookup is trusted
+const MODELS_FOR = 10 * 60_000; // ms a list of models is trusted
 
 /** Run a command through the login shell (its PATH is the one agents run with); give up after `ms`. */
-async function shellOut(script: string, bin: string, ms: number): Promise<{ code: number; out: string } | null> {
+export async function shellOut(script: string, bin: string, ms: number): Promise<{ code: number; out: string } | null> {
   const shell = process.env.SHELL || "/bin/bash";
   const proc = Bun.spawn([shell, "-l", "-c", script, "jin", bin], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
   // A child that keeps the output open (a tool that waits for input on --version) must not hold us up.
@@ -104,6 +119,7 @@ async function onPath(bin: string, withVersion: boolean): Promise<Found> {
 
 export class Agents {
   private seen = new Map<AgentId, Found & { at: number }>();
+  private listed = new Map<AgentId, { at: number; version: string | null; models: Promise<readonly ModelInfo[]> }>();
 
   constructor(
     private db: Database,
@@ -159,6 +175,27 @@ export class Agents {
     return Promise.all(this.all().map((a) => this.view(a.id)));
   }
 
+  /** The models an agent can run here, asked again every few minutes; none when it cannot say. */
+  async models(id: AgentId): Promise<readonly ModelInfo[]> {
+    const { installed, version, problem } = await this.view(id);
+    const list = this.launches[id].models;
+    if (!installed || problem || !list) return [];
+    const hit = this.listed.get(id);
+    if (hit && hit.version === version && Date.now() - hit.at < MODELS_FOR) return hit.models;
+    const models = list().catch((err) => {
+      problems.add(`listing ${this.launches[id].label}'s models`, err);
+      this.listed.delete(id); // asked again next time
+      return hit?.models ?? [];
+    });
+    this.listed.set(id, { at: Date.now(), version, models });
+    return models;
+  }
+
+  /** Every agent with its models: what a choice of model is made from. */
+  async registry(): Promise<HarnessView[]> {
+    return Promise.all(this.all().map(async (a) => ({ ...(await this.view(a.id)), models: await this.models(a.id) })));
+  }
+
   /** What a new agent tab or chat runs: the one asked for, else this machine's default; installed, and a version jin has checked. */
   async pick(id?: string | null): Promise<AgentLaunch> {
     const agent = this.launch(id || this.defaultId());
@@ -169,8 +206,11 @@ export class Agents {
   }
 }
 
-export function agentRoutes(router: Router, agents: Agents) {
+export function agentRoutes(router: Router, agents: Agents, defaultModel: string) {
   router
+    // The registry: what any choice of model is made from. `models` and `default.model` are Claude's
+    // (a new chat's, whatever agent's model config.yaml names), as a jin from before the other harnesses' models were listed reads them.
+    .on("GET", "/api/models", async () => json({ harnesses: await agents.registry(), efforts: EFFORTS, models: MODELS, default: { harness: agents.defaultId(), model: claudeModel(defaultModel) ?? MODELS[0]!.id } }))
     .on("GET", "/api/agents", async () => json({ default: agents.defaultId(), agents: await agents.list() }))
     .on("PUT", "/api/agents/default", async (req) => {
       const { id } = await body<{ id?: string }>(req);

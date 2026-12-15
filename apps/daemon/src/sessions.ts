@@ -2,7 +2,8 @@ import type { Database } from "bun:sqlite";
 import type { ServerWebSocket } from "bun";
 import type { Titler } from "./titles";
 import { type Mention, mentionContext, mentionLabels } from "./mentions";
-import { EFFORTS, type Effort, MODELS, readChoice } from "./models";
+import type { AgentId } from "./agents";
+import { type Effort, effortFor, modelFor, type ModelInfo, readChoice } from "./models";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { taskPluginDir } from "./skills";
@@ -42,6 +43,8 @@ export interface Session {
 
 /** A model and effort asked for with a message (kept for the chat's next messages). */
 export interface RunChoice {
+  /** What a new session runs on (absent: by its kind, and the machine's agent); one that is running keeps its own. */
+  harness?: AgentId;
   model?: string;
   /** null: back to the model's default effort. */
   effort?: Effort | null;
@@ -220,6 +223,8 @@ export interface SessionDeps {
   workspaces: WorkspaceConfig[];
   /** The harness a session runs on: a new one by its kind (and the machine's agent), a resumed one the one it started with. */
   harness: (s: { kind: SessionKind; id?: string }) => Harness;
+  /** A harness's models (the registry's), for the effort levels they take. */
+  models?: (harness: AgentId) => Promise<readonly ModelInfo[]>;
   /** Jin's orchestration tools, for jin's own chat. Set after construction (they need this manager). */
   workspaceTools?: () => WorkspaceTool[];
   /** More tools for a chat (a doc chat's, a room agent's), beside jin's. */
@@ -271,11 +276,6 @@ export class Sessions {
   /** Jin's orchestration tools need this manager, so they are provided after construction. */
   provideWorkspaceTools(tools: () => WorkspaceTool[]) {
     this.deps.workspaceTools = tools;
-  }
-
-  /** The model a chat runs with unless it picked one. */
-  get defaultModel(): string {
-    return this.deps.config.model;
   }
 
   get(id: string): Session {
@@ -473,7 +473,8 @@ export class Sessions {
 
   private create(s: { kind: SessionKind; taskId?: string; workspace?: string; title: string; cwd: string; id?: string }, prompt: string, choice: RunChoice = {}): Session {
     if (!prompt?.trim()) throw new HttpError(400, "prompt is required");
-    const harness = this.deps.harness({ kind: s.kind });
+    if (choice.harness && choice.harness !== "claude" && !inTask(s.kind)) throw new HttpError(400, "jin's chats run on Claude Code: they work through claude.ai's connectors");
+    const harness = this.deps.harness({ kind: s.kind, id: choice.harness });
     const id = s.id ?? randomUUID();
     this.db
       .query("insert into sessions (id, kind, task_id, workspace, title, cwd, harness, state, model, effort, created_at) values (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
@@ -565,6 +566,7 @@ export class Sessions {
     const session = this.get(sessionId);
     if (session.state === "running" || session.state === "waiting_approval") throw new HttpError(409, `session is ${session.state}`);
     if (!prompt?.trim()) throw new HttpError(400, "prompt is required");
+    if (choice.harness && choice.harness !== session.harness) throw new HttpError(409, `this chat runs on ${session.harness}, and keeps it: start a new one for ${choice.harness}`);
     if (choice.model) this.db.query("update sessions set model = ? where id = ?").run(choice.model, sessionId);
     if (choice.effort !== undefined) this.db.query("update sessions set effort = ? where id = ?").run(choice.effort, sessionId);
     this.setState(sessionId, "running");
@@ -590,9 +592,9 @@ export class Sessions {
     const controller = new AbortController();
     this.running.set(sessionId, controller);
     // Only the profile variable is recorded, never the rest of the environment.
-    const model = session.model ?? this.deps.config.model;
+    const model = modelFor(harness.id, session.model ?? undefined) ?? modelFor(harness.id, this.deps.config.model);
     const effort = session.effort ?? undefined;
-    this.emit(sessionId, "harness.started", { harness: harness.id, adapter: harness.adapter, cwd, env, resume: resume ?? null, model, effort: effort ?? null });
+    this.emit(sessionId, "harness.started", { harness: harness.id, adapter: harness.adapter, cwd, env, resume: resume ?? null, model: model ?? null, effort: effort ?? null });
     this.emit(sessionId, "prompt", { text: prompt });
     // @mentions: resolved (a few seconds at most), shown as chips, and told to the agent with the message.
     const mentioned = mentionLabels(prompt).length && this.deps.mentions ? await Promise.race([this.deps.mentions(prompt).catch(() => [] as Mention[]), Bun.sleep(8000).then(() => [] as Mention[])]) : [];
@@ -609,7 +611,7 @@ export class Sessions {
         env,
         resume,
         model,
-        effort,
+        effort: effort && effortFor(model, effort, (await this.deps.models?.(harness.id).catch(() => undefined)) ?? undefined),
         addDirs,
         plugins,
         instructions: [chatInstructions(session.kind, workspace, { root, scratch }), this.deps.chatNote?.(session)].filter(Boolean).join("\n\n") || undefined,
@@ -713,7 +715,7 @@ export class Sessions {
 export function sessionRoutes(router: Router, sessions: Sessions, adapters: Map<string, WorkspaceAdapter>) {
   router
     .on("POST", "/api/tasks/:id/sessions", async (req, p) => {
-      const b = await body<{ prompt: string; model?: string; effort?: string }>(req);
+      const b = await body<{ prompt: string; harness?: string; model?: string; effort?: string }>(req);
       return json(sessions.startTask(p.id!, b.prompt, readChoice(b)), 201);
     })
     .on("GET", "/api/tasks/:id/sessions", (_req, p) => json(sessions.list({ taskId: p.id! })))
@@ -728,7 +730,7 @@ export function sessionRoutes(router: Router, sessions: Sessions, adapters: Map<
       return json({ deleted: true });
     })
     .on("POST", "/api/chats", async (req) => {
-      const b = await body<{ kind: string; prompt: string; workspace?: string; title?: string; model?: string; effort?: string }>(req);
+      const b = await body<{ kind: string; prompt: string; workspace?: string; title?: string; harness?: string; model?: string; effort?: string }>(req);
       if (!isChatKind(b.kind)) throw new HttpError(400, `kind must be one of ${CHAT_KINDS.join(", ")}`);
       return json(sessions.startChat(b.kind, b.prompt, b.workspace, b.title, readChoice(b)), 201);
     })
@@ -742,11 +744,9 @@ export function sessionRoutes(router: Router, sessions: Sessions, adapters: Map<
       return json(url.searchParams.get("for") === "chat" ? forChat(events) : events);
     })
     .on("POST", "/api/sessions/:id/messages", async (req, p) => {
-      const b = await body<{ prompt: string; model?: string; effort?: string }>(req);
+      const b = await body<{ prompt: string; harness?: string; model?: string; effort?: string }>(req);
       return json(sessions.send(p.id!, b.prompt, readChoice(b)));
     })
-    // What the composer offers: the models and effort levels, and what a new chat runs with.
-    .on("GET", "/api/models", () => json({ models: MODELS, efforts: EFFORTS, default: { model: sessions.defaultModel } }))
     .on("POST", "/api/sessions/:id/stop", (_req, p) => json(sessions.stop(p.id!)))
     .on("GET", "/api/approvals", (_req, _p, url) => json(sessions.approvals(url.searchParams.get("state") ?? undefined)))
     .on("POST", "/api/approvals/:id", async (req, p) => {

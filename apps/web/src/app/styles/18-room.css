@@ -697,6 +697,13 @@ button.room-ref {
   padding: 2px 6px;
   font-size: 11.5px;
 }
+.room-routing-rules {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .room-form {
   display: grid;
   gap: var(--space-3);
@@ -748,6 +755,66 @@ button.room-ref {
   }
 }
 
+/* The agents collapsed to a rail, as the sidebar does: their marks, the tabs' after a short rule,
+   names on hover (RailTips). Only while the roster shows, and where it is a column of its own. */
+.room-side-head > :has(+ .room-side-toggle) {
+  margin-left: auto;
+}
+@container (max-width: 620px) {
+  .room-side-toggle {
+    display: none;
+  }
+}
+@container (min-width: 621px) {
+  html[data-room-agents="collapsed"] .room.has-threads.is-roster {
+    grid-template-columns: var(--threads-w, 200px) minmax(0, 1fr) 52px;
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-side {
+    align-items: center;
+    overflow-x: hidden;
+    padding-inline: 0;
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-side > .room-side-head {
+    flex: none;
+    padding: 0;
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-side > .room-side-head > :not(.room-side-toggle),
+  html[data-room-agents="collapsed"] .room.is-roster .room-side > :is(.room-pins, .room-tabs-empty),
+  html[data-room-agents="collapsed"] .room.is-roster .room-side > .room-side-head:not(:first-child, :has(+ .room-roster)),
+  html[data-room-agents="collapsed"] .room.is-roster :is(.room-agent-more, .room-agent-continue) {
+    display: none;
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-side > .room-side-head:not(:first-child) {
+    width: 20px;
+    min-height: 0;
+    margin: var(--space-2) 0;
+    border-top: 1px solid var(--line);
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-agent-main {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  html[data-room-agents="collapsed"] .room.is-roster .room-agent-main .agent-glob {
+    margin: 0;
+  }
+  /* Out of sight, still the button's name for a screen reader. */
+  html[data-room-agents="collapsed"] .room.is-roster .room-agent-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container (min-width: 621px) and (max-width: 900px) {
+  html[data-room-agents="collapsed"] .room.has-threads.is-roster {
+    grid-template-columns: minmax(0, 1fr) 52px;
+  }
+}
+
 /* A working agent: its live turn as a chat shows it ("Working for 12s", its steps, what it is
    writing); Watch and Stop stay in sight while it works. */
 .room-live .room-pin {
@@ -795,31 +862,32 @@ button.room-ref {
   margin: 0;
 }
 
-/* Routing: a message that names nobody goes to the agents a small model picks. The toggle sits by Send. */
+/* Routing: a message that names nobody goes to the agents a small model picks. The toggle sits by Send, its
+   size and shape: filled when on, a struck-out icon when off. */
 .room-route-toggle {
-  display: inline-flex;
+  display: grid;
   flex: none;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   margin-left: auto;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
-  font-family: inherit;
-  font-size: var(--type-meta);
   cursor: pointer;
 }
 .room-route-toggle:hover {
-  border-color: var(--line-strong);
+  background: var(--hover);
   color: var(--ink);
 }
 .room-route-toggle.is-on {
-  border-color: var(--line-strong);
-  background: var(--hover);
+  background: var(--surface-subtle);
   color: var(--ink);
+}
+.room-route-toggle + .send-button {
+  margin-left: calc(var(--space-2) - var(--space-3));
 }
 .room-ref.is-failed .meta {
   color: var(--state-failed);

@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentBrief, ReviewedPR, TaskKind } from "./adapters";
-import type { AgentLaunch } from "./agents";
+import { AGENT_LABEL, type AgentLaunch } from "./agents";
 import { taskPluginDir, taskSkills } from "./skills";
 import type { Config, WorkspaceConfig } from "./config";
+import { MODELS } from "./models";
 import { WORKSPACE_MCP, workspaceToolId } from "./workspace-tools";
 
 const HOOK = join(import.meta.dir, "hooks", "claude-hook.ts");
@@ -169,7 +170,8 @@ export function claudeLaunch(config: Config, settingsFile: string, binDir?: stri
   };
   const launch: AgentLaunch = {
     id: "claude",
-    label: "Claude Code",
+    models: async () => MODELS,
+    label: AGENT_LABEL.claude,
     bin: "claude",
     canFork: true,
     argv: (ctx) => [

@@ -8,6 +8,7 @@ import { UNTRUSTED } from "./chats";
 import { now } from "./db";
 import type { WorkspaceTool } from "./harness";
 import { body, HttpError, json, type Router } from "./http";
+import { AGENT_LABEL, type AgentId } from "./agents";
 import { type Effort, readChoice } from "./models";
 import { forChat, type Approval, type Question, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
 import type { Tasks } from "./tasks";
@@ -46,7 +47,8 @@ export interface RoomAgent {
   brief: string;
   /** A writer changes the task's worktrees; a read-only agent reads, runs checks and writes docs. */
   access: RoomAccess;
-  /** null: jin's default model, the model's default effort. */
+  /** What it runs on (null: the machine's default agent), the model there and its effort (null: their defaults). */
+  harness: AgentId | null;
   model: string | null;
   effort: Effort | null;
   color: string;
@@ -225,6 +227,10 @@ export interface RoomState {
   questions: (Pick<Question, "id" | "questions" | "createdAt"> & { agentId: string })[];
   /** Whether a message that names nobody is routed to the agents a small model picks (null: jin has no router here). */
   routing: boolean | null;
+  /** The harness and model that pick (null: Claude's small default), and your own rules for who takes what. */
+  routingHarness: AgentId | null;
+  routingModel: string | null;
+  routingRules: string;
 }
 
 const COLORS = ["violet", "blue", "amber", "green", "rose", "teal"] as const;
@@ -264,6 +270,9 @@ const RESERVED = new Set(["you", "user", "all", "everyone", "jin", "room"]);
 /** How many unread messages an agent is handed with its turn; room_unread reads the rest. */
 const MAX_DELTA = 40;
 
+/** The harness a choice names: a model given alone is one of Claude's (null: none picked). */
+const harnessOf = (c: { harness?: AgentId; model?: string }): AgentId | null => c.harness ?? (c.model ? "claude" : null);
+
 const toAgent = (r: any): RoomAgent => ({
   id: r.id,
   taskId: r.task_id,
@@ -271,6 +280,7 @@ const toAgent = (r: any): RoomAgent => ({
   name: r.name,
   brief: r.brief,
   access: r.access === "writer" ? "writer" : "read-only",
+  harness: r.harness ?? null,
   model: r.model ?? null,
   effort: r.effort ?? null,
   color: r.color,
@@ -341,6 +351,8 @@ export interface RoomDeps {
   taskTools?: (taskId: string) => WorkspaceTool[];
   /** Picks the agents for a message of yours that names nobody (a small model); absent: nobody runs. */
   route?: RoomRouter;
+  /** What an agent that picked no harness runs on: this machine's default agent. */
+  defaultHarness?: () => AgentId;
 }
 
 export class Rooms {
@@ -411,15 +423,15 @@ export class Rooms {
     this.db.transaction(() => {
       this.db.query("insert into rooms (task_id, created_at) values (?, ?)").run(taskId, now());
       this.threads.ensureGeneral(taskId);
-      ROOM_PRESETS.forEach((p, i) => this.insertAgent(taskId, { ...p, model: null, effort: null }, i));
+      ROOM_PRESETS.forEach((p, i) => this.insertAgent(taskId, { ...p, harness: null, model: null, effort: null }, i));
     })();
   }
 
-  private insertAgent(taskId: string, a: Pick<RoomAgent, "handle" | "name" | "brief" | "access" | "color" | "model" | "effort">, position: number): string {
+  private insertAgent(taskId: string, a: Pick<RoomAgent, "handle" | "name" | "brief" | "access" | "color" | "harness" | "model" | "effort">, position: number): string {
     const id = randomUUID();
     this.db
-      .query("insert into room_agents (id, task_id, handle, name, brief, access, model, effort, color, position, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, taskId, a.handle, a.name, a.brief, a.access, a.model, a.effort, a.color, position, now());
+      .query("insert into room_agents (id, task_id, handle, name, brief, access, harness, model, effort, color, position, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, taskId, a.handle, a.name, a.brief, a.access, a.harness, a.model, a.effort, a.color, position, now());
     return id;
   }
 
@@ -493,34 +505,45 @@ export class Rooms {
     if (p.access !== undefined && p.access !== "writer" && p.access !== "read-only") throw new HttpError(400, "access is writer or read-only");
   }
 
-  addAgent(taskId: string, p: { handle?: string; name?: string; brief?: string; access?: RoomAccess; model?: string; effort?: string; color?: string }): RoomAgentView {
+  addAgent(taskId: string, p: { handle?: string; name?: string; brief?: string; access?: RoomAccess; harness?: string; model?: string; effort?: string; color?: string }): RoomAgentView {
     this.ensure(taskId);
     const handle = (p.handle ?? "").trim().toLowerCase().replace(/^@/, "");
     const profile = { handle, name: p.name?.trim() || handle, brief: p.brief ?? "", access: p.access ?? ("read-only" as RoomAccess) };
     this.checkProfile(taskId, profile);
-    const choice = readChoice({ model: p.model, effort: p.effort });
+    const choice = readChoice(p);
     const all = this.agents(taskId);
     const color = (COLORS as readonly string[]).includes(p.color ?? "") ? p.color! : (COLORS.find((c) => !all.some((a) => a.color === c)) ?? COLORS[all.length % COLORS.length]!);
-    const id = this.insertAgent(taskId, { ...profile, color, model: choice.model ?? null, effort: choice.effort ?? null }, (all.at(-1)?.position ?? -1) + 1);
+    const id = this.insertAgent(taskId, { ...profile, color, harness: harnessOf(choice), model: choice.model ?? null, effort: choice.effort ?? null }, (all.at(-1)?.position ?? -1) + 1);
     return this.view(this.find(id)!);
   }
 
-  updateAgent(taskId: string, id: string, p: { handle?: string; name?: string; brief?: string; access?: RoomAccess; model?: string | null; effort?: string | null; color?: string }): RoomAgentView {
+  updateAgent(taskId: string, id: string, p: { handle?: string; name?: string; brief?: string; access?: RoomAccess; harness?: string | null; model?: string | null; effort?: string | null; color?: string }): RoomAgentView {
     const a = this.agent(taskId, id);
     const handle = p.handle === undefined ? undefined : p.handle.trim().toLowerCase().replace(/^@/, "");
     this.checkProfile(taskId, { ...p, handle } as Partial<RoomAgent>, id);
-    // "" or null: back to jin's default model, the model's default effort.
-    const choice = readChoice({ model: p.model ?? undefined, effort: p.effort ?? undefined });
+    // "" or null: back to the machine's default agent, its default model, the model's default effort.
+    const choice = readChoice(p);
     const next = {
       handle: handle ?? a.handle,
       name: p.name?.trim() ?? a.name,
       brief: p.brief ?? a.brief,
       access: p.access ?? a.access,
+      harness: p.harness === undefined && p.model === undefined ? a.harness : harnessOf(choice),
       model: p.model === undefined ? a.model : (choice.model ?? null),
       effort: p.effort === undefined ? a.effort : (choice.effort ?? null),
       color: p.color && (COLORS as readonly string[]).includes(p.color) ? p.color : a.color,
     };
-    this.db.query("update room_agents set handle = ?, name = ?, brief = ?, access = ?, model = ?, effort = ?, color = ? where id = ?").run(next.handle, next.name, next.brief, next.access, next.model, next.effort, next.color, id);
+    // A session stays on the harness it started on: moved to another, the agent begins a new one.
+    const on = this.session(a)?.harness;
+    const to = next.harness ?? this.deps.defaultHarness?.() ?? "claude";
+    const moved = next.harness !== a.harness && on !== undefined && on !== to;
+    if (moved && this.busy(a)) throw new HttpError(409, `@${a.handle} is working; stop it first, then move it to ${AGENT_LABEL[to]}`);
+    this.db.query("update room_agents set handle = ?, name = ?, brief = ?, access = ?, harness = ?, model = ?, effort = ?, color = ? where id = ?").run(next.handle, next.name, next.brief, next.access, next.harness, next.model, next.effort, next.color, id);
+    if (moved) {
+      this.retire(a);
+      this.db.query("update room_agents set session_id = null, last_seen = 0 where id = ?").run(id);
+      this.note(taskId, `@${next.handle} now runs on ${AGENT_LABEL[to]}: its next turn begins a new session.`);
+    }
     return this.view(this.find(id)!);
   }
 
@@ -676,7 +699,7 @@ export class Rooms {
         .questions()
         .filter((q) => bySession.has(q.sessionId))
         .map((q) => ({ id: q.id, questions: q.questions, createdAt: q.createdAt, agentId: bySession.get(q.sessionId)! })),
-      routing: this.deps.route ? this.routingOn(taskId) : null,
+      ...this.routing(taskId),
     };
   }
 
@@ -705,16 +728,19 @@ export class Rooms {
     return this.status(taskId);
   }
 
-  private routingOn(taskId: string): boolean {
-    const r = this.db.query("select routing from rooms where task_id = ?").get(taskId) as { routing: number } | null;
-    return Boolean(r?.routing);
+  private routing(taskId: string): Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingRules"> {
+    const r = this.db.query("select routing, routing_harness, routing_model, routing_rules from rooms where task_id = ?").get(taskId) as { routing: number; routing_harness: AgentId | null; routing_model: string | null; routing_rules: string } | null;
+    return { routing: this.deps.route ? Boolean(r?.routing) : null, routingHarness: r?.routing_harness ?? null, routingModel: r?.routing_model ?? null, routingRules: r?.routing_rules ?? "" };
   }
 
-  /** Turn routing on or off for the room: off, a message that names nobody runs nobody. */
-  setRouting(taskId: string, on: boolean): { routing: boolean | null } {
+  /** How the room routes; what is not given stays. Off, a message that names nobody runs nobody. */
+  setRouting(taskId: string, p: { on?: boolean; harness?: string | null; model?: string | null; rules?: string }) {
     this.ensure(taskId);
-    this.db.query("update rooms set routing = ? where task_id = ?").run(on ? 1 : 0, taskId);
-    return { routing: this.deps.route ? on : null };
+    const choice = readChoice(p);
+    if (p.on !== undefined) this.db.query("update rooms set routing = ? where task_id = ?").run(p.on ? 1 : 0, taskId);
+    if (p.harness !== undefined || p.model !== undefined) this.db.query("update rooms set routing_harness = ?, routing_model = ? where task_id = ?").run(harnessOf(choice), choice.model ?? null, taskId);
+    if (p.rules !== undefined) this.db.query("update rooms set routing_rules = ? where task_id = ?").run(p.rules.trim().slice(0, 2000), taskId);
+    return this.routing(taskId);
   }
 
   /** Start the room over: its messages go, and every agent begins a new session. The agents (their profiles) stay. */
@@ -761,7 +787,7 @@ export class Rooms {
     const list = named.map((h) => agents.find((a) => a.handle === h)).filter((a): a is RoomAgent => Boolean(a));
     // Tagged docs and files first (the agents are handed them with the message), then its turns;
     // PRs, issues and tasks show as chips once resolved (the agent's own run resolves them too).
-    const routed = !named.length && route && this.deps.route && this.routingOn(taskId);
+    const routed = !named.length && route && this.routing(taskId).routing;
     void this.tag(taskId, msg)
       .catch(problems.catch("reading what a room message tags"))
       .finally(() => {
@@ -779,6 +805,7 @@ export class Rooms {
     const t = this.threads.get(taskId, msg.thread);
     const by = (m: RoomMessage) => (m.author === "you" ? "user" : m.authorHandle ? `@${m.authorHandle}` : "room");
     const recent = (this.db.query("select * from room_messages where task_id = ? and thread = ? and seq < ? order by seq desc limit 8").all(taskId, msg.thread, msg.seq).map(toMessage) as RoomMessage[]).reverse().map((m) => ({ by: by(m), text: m.text }));
+    const { routingHarness, routingModel, routingRules } = this.routing(taskId);
     let route: { handles: string[]; why: string };
     try {
       route = await Promise.race([
@@ -787,8 +814,11 @@ export class Rooms {
           thread: { title: t.title, description: t.description || null, rules: t.rules || null },
           recent,
           message: msg.text,
+          rules: routingRules || undefined,
+          harness: routingHarness ?? undefined,
+          model: routingModel ?? undefined,
         }),
-        Bun.sleep(25_000).then(() => Promise.reject(new Error("it took too long"))),
+        Bun.sleep(45_000).then(() => Promise.reject(new Error("it took too long"))),
       ]);
     } catch (err) {
       this.addRefs(msg.seq, [{ kind: "routed", agents: [], why: `could not route it (${err instanceof Error ? err.message : String(err)}): @-mention an agent`, failed: true }]);
@@ -983,7 +1013,7 @@ export class Rooms {
       if (!session) {
         // The agent names its session before it starts, so the session's first run finds its role.
         this.db.query("update room_agents set session_id = ? where id = ?").run(sid, a.id);
-        session = sessions.startRoom(a.taskId, prompt, `@${a.handle}`, { model: a.model ?? undefined, effort: a.effort ?? undefined }, sid);
+        session = sessions.startRoom(a.taskId, prompt, `@${a.handle}`, { harness: a.harness ?? undefined, model: a.model ?? undefined, effort: a.effort ?? undefined }, sid);
       } else {
         // The profile's model and effort apply to every turn (null: the defaults).
         this.db.query("update sessions set model = ?, effort = ? where id = ?").run(a.model, a.effort, sid);
@@ -1387,13 +1417,21 @@ export class Rooms {
 const text = (t: string) => new Response(t, { headers: { "content-type": "text/plain; charset=utf-8" } });
 
 export function roomRoutes(router: Router, rooms: Rooms) {
-  type Profile = { handle?: string; name?: string; brief?: string; access?: RoomAccess; model?: string; effort?: string; color?: string };
+  type Profile = { handle?: string; name?: string; brief?: string; access?: RoomAccess; harness?: string; model?: string; effort?: string; color?: string };
   router
     .on("GET", "/api/tasks/:id/room", (_req, p, url) => json(rooms.state(p.id!, Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("thread") ?? GENERAL) || GENERAL)))
     .on("GET", "/api/tasks/:id/room/status", (_req, p) => json(rooms.status(p.id!)))
     .on("PATCH", "/api/tasks/:id/room", async (req, p) => {
-      const b = await body<{ name?: unknown; routing?: unknown }>(req);
-      if (typeof b.routing === "boolean") return json(rooms.setRouting(p.id!, b.routing));
+      const b = await body<{ name?: unknown; routing?: unknown; routingHarness?: unknown; routingModel?: unknown; routingRules?: unknown }>(req);
+      if (b.routing !== undefined || b.routingHarness !== undefined || b.routingModel !== undefined || b.routingRules !== undefined)
+        return json(
+          rooms.setRouting(p.id!, {
+            on: typeof b.routing === "boolean" ? b.routing : undefined,
+            harness: b.routingHarness === undefined ? undefined : String(b.routingHarness ?? "") || null,
+            model: b.routingModel === undefined ? undefined : String(b.routingModel ?? "") || null,
+            rules: b.routingRules === undefined ? undefined : String(b.routingRules ?? ""),
+          }),
+        );
       return json(rooms.rename(p.id!, String(b.name ?? "")));
     })
     .on("DELETE", "/api/tasks/:id/room/messages", (_req, p) => {

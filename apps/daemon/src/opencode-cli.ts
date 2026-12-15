@@ -2,9 +2,10 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { majors, type AgentLaunch } from "./agents";
+import { AGENT_LABEL, majors, shellOut, type AgentLaunch } from "./agents";
 import { taskRules } from "./claude-cli";
 import type { Config } from "./config";
+import { knownEfforts, type ModelInfo } from "./models";
 
 /**
  * opencode 2 in a terminal tab. Everything jin adds goes in OPENCODE_CONFIG_CONTENT for that
@@ -60,10 +61,28 @@ export function opencodeHasSession(sessionId: string, dataDir = join(process.env
   }
 }
 
+/** `opencode models --verbose`: each model's provider/id on a line, then what it knows of it as JSON (its effort levels are its variants). */
+export function readOpencodeModels(out: string): ModelInfo[] {
+  return [...out.matchAll(/^(\S+\/\S+)\n(\{\n[\s\S]*?\n\})$/gm)].map(([, id, json]) => {
+    let m: { name?: string; variants?: Record<string, unknown> } = {};
+    try {
+      m = JSON.parse(json!);
+    } catch {
+      // its id is enough to run it
+    }
+    return { id: id!, label: m.name || id!, efforts: knownEfforts(Object.keys(m.variants ?? {})) };
+  });
+}
+
 export function opencodeLaunch(config: Config, binDir?: string): AgentLaunch {
   const launch: AgentLaunch = {
     id: "opencode",
-    label: "opencode",
+    label: AGENT_LABEL.opencode,
+    models: async () => {
+      const r = await shellOut('"$1" models --verbose </dev/null', "opencode", 15_000);
+      if (!r || r.code !== 0) throw new Error("`opencode models` did not answer");
+      return readOpencodeModels(r.out);
+    },
     bin: "opencode",
     canFork: false,
     // jin's plugin uses opencode 2's plugin API (opencode 1 loads plugins differently).

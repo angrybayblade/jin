@@ -84,7 +84,16 @@ own steps) runs in the background; the task opens when it is ready.
   their roles, the thread and what was just said, in the order they should work; it may pick
   nobody. A chip on the message says who and why. An `@` always wins, and the agents' own
   messages are never routed, so no agent wakes another. **Auto-route** by Send turns it off for
-  the room; ⌥↵ (Alt+Enter) sends one message without routing it.
+  the room; ⌥↵ (Alt+Enter) sends one message without routing it. **Routing** in the agents' panel
+  sets it up for the room: on or off, the model that picks (Haiku unless you choose another,
+  Codex's included), and
+  your own rules for who takes what ("API questions go to @engineer"), which win over its judgement.
+- The agents' panel collapses to a rail of their marks, like the sidebar; hover one for its name and
+  state, click it to mention the agent, right-click for its menu.
+- **Each agent's model**, in its profile, is any the machine's coding agents list: Claude Code's,
+  Codex's (and pi's and opencode's once signed in), so one room can mix them. It runs on the one
+  its model belongs to; unset, on the machine's default. Moved to another coding agent, it begins
+  a new session.
 - **Room agents are set up like agent tabs**: the task's rules and brief, what it follows (PRs,
   issue, threads), the whole workspace readable, and the task's skills (`/jin:<name>`). They
   attach pull requests and read the task's context with jin's tools (`attach_pr`,

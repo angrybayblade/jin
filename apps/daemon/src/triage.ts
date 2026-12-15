@@ -1,5 +1,8 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import type { Feed, FeedItem, ItemTriage } from "./feed";
+import type { Harness } from "./harness/types";
 import { TITLE_MODEL } from "./titles";
 
 /**
@@ -184,21 +187,44 @@ export class StaleChecker {
 
 // ---------------------------------------------------------------- the small model
 
-/** One small-model call that must answer with JSON; null when it does not. */
-export async function askJson(prompt: string, env: Record<string, string>, timeoutMs = 60_000): Promise<unknown> {
+/** One small-model call (or the model given) that must answer with JSON; throws when it does not. */
+export async function askJson(prompt: string, env: Record<string, string>, timeoutMs = 60_000, model = TITLE_MODEL): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let text = "";
-    const q = query({ prompt, options: { model: TITLE_MODEL, maxTurns: 1, settingSources: [], tools: [], allowedTools: [], canUseTool: async () => ({ behavior: "deny", message: "no tools" }), env: { ...process.env, ...env } as Record<string, string>, abortController: controller } });
+    const q = query({ prompt, options: { model, maxTurns: 1, settingSources: [], tools: [], allowedTools: [], canUseTool: async () => ({ behavior: "deny", message: "no tools" }), env: { ...process.env, ...env } as Record<string, string>, abortController: controller } });
     for await (const m of q) if (m.type === "result" && m.subtype === "success") text = m.result;
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start < 0 || end < start) throw new Error("the model gave no JSON");
-    return JSON.parse(text.slice(start, end + 1));
+    return jsonIn(text);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The JSON object in what a model said. */
+function jsonIn(text: string): unknown {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("the model gave no JSON");
+  return JSON.parse(text.slice(start, end + 1));
+}
+
+/** The same of any other harness: one turn in an empty folder, every tool refused, at low effort where that is known to exist. */
+export async function askHarness(harness: Harness, prompt: string, o: { home: string; model?: string; timeoutMs?: number }): Promise<unknown> {
+  const cwd = join(o.home, "ask");
+  mkdirSync(cwd, { recursive: true });
+  let text = "";
+  await harness.run({
+    prompt,
+    cwd,
+    env: {},
+    model: o.model,
+    effort: harness.id === "codex" ? "low" : undefined,
+    gate: async () => ({ allow: false, reason: "answer without tools" }),
+    emit: (kind, p) => void (kind === "message" && (text = String(p.text ?? ""))),
+    signal: AbortSignal.timeout(o.timeoutMs ?? 40_000),
+  });
+  return jsonIn(text);
 }
 
 const TRIAGE =

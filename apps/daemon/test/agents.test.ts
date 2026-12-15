@@ -72,3 +72,28 @@ test("an agent at a version jin has not checked is refused: as the default, and 
   expect(versionOf("opencode v2.3.0\n")).toBe("2.3.0");
   expect(versionOf("codex-cli 0.169.0")).toBe("0.169.0");
 });
+
+test("the registry: every agent with the models it lists itself; none when it is missing, unsupported or fails, and it is asked again", async () => {
+  const db = openDb(mkdtempSync(join(tmpdir(), "jin-agents-m-")));
+  let asked = 0;
+  let fail = true;
+  const stub = (id: "claude" | "codex" | "pi" | "opencode", models: AgentLaunch["models"], supports?: (v: string | null) => string | null): AgentLaunch => ({ id, label: id, bin: id, canFork: false, argv: () => [id], env: () => ({}), hasSession: () => false, models, supports });
+  const agents = new Agents(
+    db,
+    {
+      claude: stub("claude", async () => (asked++, [{ id: "claude-a", label: "A" }])),
+      codex: stub("codex", async () => {
+        if (fail) throw new Error("signed out");
+        return [{ id: "gpt", label: "GPT" }];
+      }),
+      pi: stub("pi", async () => [{ id: "x/y", label: "Y" }], () => "too new"),
+      opencode: stub("opencode", async () => [{ id: "o/z", label: "Z" }]),
+    },
+    async (bin) => ({ installed: bin !== "opencode", version: "1.0.0" }),
+  );
+  const ids = async () => (await agents.registry()).map((h) => [h.id, h.models.map((m) => m.id)]);
+  expect(await ids()).toEqual([["claude", ["claude-a"]], ["codex", []], ["pi", []], ["opencode", []]]);
+  fail = false;
+  expect(await ids()).toEqual([["claude", ["claude-a"]], ["codex", ["gpt"]], ["pi", []], ["opencode", []]]);
+  expect(asked).toBe(1);
+});

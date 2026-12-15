@@ -649,7 +649,7 @@ export function docRoutes(router: Router, docs: Docs, ask: DocAsk | null, onDele
     // Ask jin in the doc's chat (started on first use).
     .on("POST", "/api/docs/:id/ask", async (req, p) => {
       if (!ask) throw new HttpError(501, "jin's chats are not on this machine");
-      const b = await body<{ prompt: string; model?: string; effort?: string }>(req);
+      const b = await body<{ prompt: string; harness?: string; model?: string; effort?: string }>(req);
       if (!b.prompt?.trim()) throw new HttpError(400, "prompt is required");
       return json(ask.ask(docId(p), b.prompt, readChoice(b)), 201);
     });
