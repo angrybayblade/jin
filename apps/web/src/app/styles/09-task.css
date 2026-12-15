@@ -12,14 +12,14 @@
 }
 /* Compact tabs: small pills centred in the bar, not full-height blocks. */
 .task-bar {
-  gap: 4px;
+  gap: 6px;
   padding-left: var(--space-2);
   align-items: center;
 }
 .task-tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -268,6 +268,7 @@
 }
 .chat-tabs {
   align-items: center;
+  gap: 6px;
 }
 .chat-tabs .chat-tab {
   height: 24px;
