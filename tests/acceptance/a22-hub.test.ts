@@ -70,7 +70,7 @@ test("A22 a machine becomes jin's home: what the home holds moves there, this ji
   mkdirSync(stubs, { recursive: true });
   const passOn = 'D=$(dirname "$0"); PATH=$(echo "$PATH" | tr ":" "\\n" | grep -vx "$D" | paste -sd: -); exec "$(basename "$0")" "$@"';
   writeFileSync(join(stubs, "gh"), `#!/bin/sh\nif [ "$1 $2" = "auth status" ]; then exit 0; fi\nif [ "$1 $2" = "api user" ]; then echo tester; exit 0; fi\n${passOn}\n`);
-  writeFileSync(join(stubs, "claude"), `#!/bin/sh\nif [ "$1 $2" = "auth status" ]; then echo '{"loggedIn": true, "email": "t@example.com"}'; exit 0; fi\n${passOn}\n`);
+  writeFileSync(join(stubs, "claude"), `#!/bin/sh\nif [ "$1 $2" = "auth --help" ]; then echo "Usage: claude auth [options] [command]"; exit 0; fi\nif [ "$1 $2" = "auth status" ]; then echo '{"loggedIn": true, "email": "t@example.com"}'; exit 0; fi\n${passOn}\n`);
   for (const f of ["gh", "claude"]) chmodSync(join(stubs, f), 0o755);
 
   // Home: this jin's chats and the desk's files move first, then the tunnel reopens with a reverse
