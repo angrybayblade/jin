@@ -33,6 +33,11 @@ button {
   font: inherit;
   color: inherit;
 }
+/* Browsers pad a button 1px 6px, which pushes the icon of a small one off its centre (and off its
+   hover highlight). A button around an icon starts from none; what needs padding sets its own. */
+:where(button:has(> svg:only-child)) {
+  padding: 0;
+}
 .meta {
   margin: 0;
   color: var(--muted);

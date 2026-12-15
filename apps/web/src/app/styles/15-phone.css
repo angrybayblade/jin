@@ -267,6 +267,7 @@
   .button,
   .model-button,
   .send-button,
+  .room-route-toggle,
   .work-toggle,
   .lane-more,
   .machines-item,
@@ -274,8 +275,13 @@
     min-height: var(--m-target);
   }
   .button,
-  .send-button {
+  .send-button,
+  .room-route-toggle {
     min-width: var(--m-target);
+  }
+  /* Wider than what it holds: an icon stays in the middle. */
+  .button {
+    justify-content: center;
   }
   input:not([type="checkbox"], [type="radio"], [type="range"]),
   select {
