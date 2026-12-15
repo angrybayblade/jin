@@ -130,6 +130,8 @@ export interface AuthState {
   /** Installing it from jin: the last lines it printed, and that it was just installed (so it asks you to sign in). */
   installLog?: string[];
   installed?: boolean;
+  /** It is there, but too old for jin to sign it in (`error` says so): installing it again updates it. */
+  outdated?: boolean;
 }
 
 export interface MachineView extends Omit<MachineRecord, "token" | "hubKey"> {
@@ -145,6 +147,8 @@ export interface MachineView extends Omit<MachineRecord, "token" | "hubKey"> {
   /** The kinds of workspace jin can set up there. */
   providers: ProviderView[];
   auth: (AuthState & ToolView)[];
+  /** Asking the machine who is signed in (it takes seconds). */
+  checkingAuth: boolean;
   /** Its ports reached here (`localhost:<local>` → its `localhost:<remote>`). */
   forwards: ForwardView[];
   /** What moved over when it last became the home. */
@@ -303,12 +307,16 @@ function toolView(tool: AuthTool): ToolView {
 
 export const signInCommand = (tool: AuthTool): string => (tool === "gh" ? "gh auth login --hostname github.com --git-protocol https --web" : tool === "claude" ? "claude auth login" : tool === "codex" ? "codex login --device-auth" : tool === "opencode" ? "opencode auth login openai --method chatgpt-headless --standalone" : (providerTools().find((t) => t.id === tool)?.signIn?.command ?? ""));
 
-/** `gh yes angrybayblade` / `claude no` / `<tool> missing`, one per line, from the status probe. */
-export function readAuthStatus(out: string): Partial<Record<AuthTool, { state: AuthState["state"]; account: string | null }>> {
-  const res: Partial<Record<AuthTool, { state: AuthState["state"]; account: string | null }>> = {};
+export type AuthStatus = Pick<AuthState, "state" | "account"> & Partial<Pick<AuthState, "outdated" | "error">>;
+
+/** `gh yes angrybayblade` / `claude no` / `<tool> missing` / `claude old 2.1.19`, one per line, from the status probe. */
+export function readAuthStatus(out: string): Partial<Record<AuthTool, AuthStatus>> {
+  const res: Partial<Record<AuthTool, AuthStatus>> = {};
   for (const line of stripAnsi(out).split("\n")) {
-    const m = line.trim().match(/^([\w-]+) (yes|no|missing)(?: (.+))?$/);
-    if (m && authTools().includes(m[1]!)) res[m[1] as AuthTool] = { state: m[2] === "yes" ? "signed-in" : m[2] === "no" ? "signed-out" : "missing", account: m[3]?.trim() || null };
+    const m = line.trim().match(/^([\w-]+) (yes|no|missing|old)(?: (.+))?$/);
+    if (!m || !authTools().includes(m[1]!)) continue;
+    if (m[2] === "old") res[m[1] as AuthTool] = { state: "missing", account: null, outdated: true, error: `${describeTool(m[1] as AuthTool).label}${m[3] ? ` ${m[3].trim()}` : ""} is too old for jin to sign in or to tell who is signed in; update it` };
+    else res[m[1] as AuthTool] = { state: m[2] === "yes" ? "signed-in" : m[2] === "no" ? "signed-out" : "missing", account: m[3]?.trim() || null };
   }
   return res;
 }
@@ -456,8 +464,11 @@ ${PATH_LINE}
 lim() { "$@" </dev/null & p=$!; ( sleep 20; kill -9 $p 2>/dev/null ) >/dev/null 2>&1 & w=$!; wait $p 2>/dev/null; r=$?; kill $w 2>/dev/null; return $r; }
 if command -v gh >/dev/null; then if lim gh auth status >/dev/null 2>&1; then echo "gh yes $(lim gh api user -q .login 2>/dev/null)"; else echo "gh no"; fi; else echo "gh missing"; fi
 if command -v claude >/dev/null; then
+  # One from before \`claude auth\` takes "auth status" as a prompt and runs a turn on it: never ask it that.
+  if ! lim claude auth --help 2>/dev/null | grep -q 'Usage: claude auth'; then echo "claude old $(lim claude --version 2>/dev/null | awk '{print $1; exit}')"; else
   s=$(lim claude auth status 2>/dev/null || true)
   if echo "$s" | grep -q '"loggedIn": *true'; then echo "claude yes $(echo "$s" | sed -n 's/.*"email": *"\\([^"]*\\)".*/\\1/p' | head -1)"; else echo "claude no"; fi
+  fi
 else echo "claude missing"; fi
 if command -v codex >/dev/null; then
   s=$(lim codex login status 2>&1 || true)
@@ -570,6 +581,8 @@ export class Machines {
   private tunnels = new Map<string, Tunnel>();
   private auth = new Map<string, Map<AuthTool, AuthState>>();
   private signIns = new Map<string, SignIn>();
+  /** Sign-in checks on their way, by machine: asking again joins the one running. */
+  private checks = new Map<string, Promise<void>>();
   private health: ReturnType<typeof setInterval> | null = null;
   private relay: ReturnType<typeof setInterval> | null = null;
   /** This jin, as a hub sees it when this machine attaches to its home. */
@@ -637,6 +650,7 @@ export class Machines {
       workspaceCandidates: this.candidates.get(id) ?? null,
       providers: providerViews(),
       auth: authTools().map((t) => ({ ...this.authOf(id, t), ...describeTool(t) })),
+      checkingAuth: this.checks.has(id),
       forwards: this.forwards?.list(id) ?? [],
       lastMove: this.lastMove.get(id) ?? null,
     };
@@ -1483,14 +1497,24 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
   }
 
   /** Ask the machine who is signed in to gh, Claude Code and Doppler. `installed`: the tool just installed, read again although it still says "installing". */
-  async checkAuth(id: string, installed?: AuthTool) {
+  checkAuth(id: string, installed?: AuthTool): Promise<void> {
+    const running = this.checks.get(id);
+    if (running && !installed) return running;
+    const check: Promise<void> = this.readAuth(id, installed).finally(() => {
+      if (this.checks.get(id) === check) this.checks.delete(id);
+    });
+    this.checks.set(id, check);
+    return check;
+  }
+
+  private async readAuth(id: string, installed?: AuthTool) {
     const m = this.record(id);
     const { out } = await this.ssh(m.host, AUTH_STATUS_SCRIPT(), () => {});
     const found = readAuthStatus(out);
-    for (const [tool, s] of Object.entries(found) as [AuthTool, { state: AuthState["state"]; account: string | null }][]) {
+    for (const [tool, s] of Object.entries(found) as [AuthTool, AuthStatus][]) {
       if (this.signIns.has(`${id}:${tool}`)) continue; // a sign-in in progress keeps its link and code
       if (this.authOf(id, tool).state === "installing" && tool !== installed) continue;
-      this.setAuth(id, tool, { state: s.state, account: s.account, url: null, code: null, needsCode: false, error: null });
+      this.setAuth(id, tool, { outdated: false, error: null, ...s, url: null, code: null, needsCode: false });
     }
   }
 
@@ -1513,7 +1537,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
         // Still "installing" until it is read again: the page follows it until then.
         await this.checkAuth(id, tool).catch(() => {});
         const there = this.authOf(id, tool).state !== "missing" && this.authOf(id, tool).state !== "installing";
-        this.setAuth(id, tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
+        this.setAuth(id, tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 && this.authOf(id, tool).outdated ? this.authOf(id, tool).error : code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
       })
       .catch((err) => this.setAuth(id, tool, { state: "missing", error: String(err instanceof Error ? err.message : err) }));
   }
@@ -1674,9 +1698,12 @@ export function machineRoutes(router: Router, machines: Machines) {
       void machines.setup(p.id!).catch(problems.catch(`setting up ${p.id}`));
       return json(machines.view(p.id!), 202);
     })
-    .on("POST", "/api/machines/:id/auth", async (_req, p) => {
-      await machines.checkAuth(p.id!);
-      return json(machines.view(p.id!));
+    // Answered at once, the check goes on (the view says so): it asks over ssh, and a page that
+    // waited on it could do nothing else meanwhile (the web app's actions run one at a time).
+    .on("POST", "/api/machines/:id/auth", (_req, p) => {
+      machines.record(p.id!);
+      void machines.checkAuth(p.id!).catch(problems.catch(`checking sign-ins on ${p.id}`));
+      return json(machines.view(p.id!), 202);
     })
     .on("POST", "/api/machines/:id/auth/:tool", (_req, p) => {
       machines.signIn(p.id!, tool(p.tool));

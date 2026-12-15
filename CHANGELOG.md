@@ -13,6 +13,10 @@
   sets it up: on or off, the model that picks (in fast mode
   where it has one), and your own rules for who takes what.
 - **The room's agents collapse to a rail**, as the sidebar does.
+- **Fixed: a machine's sign-in check could freeze its page.** The page waited for the check, and
+  nothing else on it worked until the machine had answered. A Claude Code there from before
+  `claude auth` made that worse (it ran the question as a prompt) and never showed as signed in;
+  its row now offers an update.
 
 - **Moving the home moves everything.** Making a machine jin's home moves what the home holds
   from where it is now (the old home, not just this Mac): every chat, with Claude's memory of

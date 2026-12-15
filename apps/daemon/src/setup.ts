@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { type Detected, detectionScript, installPlan, isWorkspaceAt, provider, PROVIDERS, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
 import { type Config, type WorkspaceConfig, workspaceFile } from "./config";
 import { body, HttpError, json, type Router } from "./http";
-import { AUTH_STATUS_SCRIPT, type AuthState, type AuthTool, authTools, type ToolView, defaultSpawn, describeTool, driveSignIn, installScript, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
+import { AUTH_STATUS_SCRIPT, type AuthState, type AuthStatus, type AuthTool, authTools, type ToolView, defaultSpawn, describeTool, driveSignIn, installScript, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
 
 /** What jin needs on this machine before it is useful, and how far along it is. */
 export interface SetupView {
@@ -16,6 +16,8 @@ export interface SetupView {
   /** The kinds of workspace jin can use, and which it can install. */
   providers: ProviderView[];
   auth: (AuthState & ToolView)[];
+  /** Asking the tools who is signed in (it takes seconds). */
+  checkingAuth: boolean;
   install: Step | null;
   /** A workspace, and gh and Claude Code signed in. */
   ready: boolean;
@@ -98,23 +100,37 @@ export class LocalSetup {
       candidates: this.candidates(),
       providers: providerViews(),
       auth,
+      checkingAuth: this.check !== null,
       install: this.installStep,
       ready: this.workspaces.length > 0 && signedIn("gh") && signedIn("claude"),
     };
   }
 
-  /** Ask gh, Claude Code and the workspaces' tools who is signed in. */
-  /** `installed`: the tool just installed, read again although it still says "installing". */
-  async checkAuth(installed?: AuthTool) {
+  /** The sign-in check on its way: asking again joins it. */
+  private check: Promise<void> | null = null;
+
+  /**
+   * Ask gh, Claude Code and the workspaces' tools who is signed in.
+   * `installed`: the tool just installed, read again although it still says "installing".
+   */
+  checkAuth(installed?: AuthTool): Promise<void> {
+    if (this.check && !installed) return this.check;
+    const check: Promise<void> = this.readAuth(installed).finally(() => {
+      if (this.check === check) this.check = null;
+    });
+    return (this.check = check);
+  }
+
+  private async readAuth(installed?: AuthTool) {
     // As an argument, not on stdin: no tool it runs can read the script, or wait for input.
     const proc = this.spawn(["bash", "-c", AUTH_STATUS_SCRIPT()], { stdin: "ignore" });
     // Whatever happens to a tool, the check ends: after a minute it goes on with no answer (signed out).
     const out = await Promise.race([new Response(proc.stdout).text(), Bun.sleep(60_000).then(() => (proc.kill(), ""))]);
     this.checked = true;
-    for (const [tool, s] of Object.entries(readAuthStatus(out)) as [AuthTool, { state: AuthState["state"]; account: string | null }][]) {
+    for (const [tool, s] of Object.entries(readAuthStatus(out)) as [AuthTool, AuthStatus][]) {
       if (this.signIns.has(tool)) continue;
       if (this.authOf(tool).state === "installing" && tool !== installed) continue;
-      this.setAuth(tool, { state: s.state, account: s.account, url: null, code: null, needsCode: false, error: null });
+      this.setAuth(tool, { outdated: false, error: null, ...s, url: null, code: null, needsCode: false });
     }
   }
 
@@ -141,7 +157,7 @@ export class LocalSetup {
       // Still "installing" until it is read again: the page follows it until then.
       await this.checkAuth(tool).catch(() => {});
       const there = this.authOf(tool).state !== "missing" && this.authOf(tool).state !== "installing";
-      this.setAuth(tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
+      this.setAuth(tool, there ? { installed: true, error: null } : { state: "missing", error: code === 0 && this.authOf(tool).outdated ? this.authOf(tool).error : code === 0 ? `${describeTool(tool).label} installed but is not on the PATH; see the log` : `installing ${describeTool(tool).label} failed; see the log` });
     })();
   }
 
@@ -243,9 +259,10 @@ const tool = (t: string | undefined): AuthTool => {
 export function setupRoutes(router: Router, setup: LocalSetup) {
   router
     .on("GET", "/api/setup", async () => json(await setup.view()))
+    // Answered at once, the check goes on (the view says so).
     .on("POST", "/api/setup/auth", async () => {
-      await setup.checkAuth();
-      return json(await setup.view());
+      void setup.checkAuth().catch(problems.catch("checking sign-ins"));
+      return json(await setup.view(), 202);
     })
     .on("POST", "/api/setup/auth/:tool", async (_req, p) => {
       setup.signIn(tool(p.tool));

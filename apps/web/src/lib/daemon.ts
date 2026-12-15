@@ -579,6 +579,8 @@ export interface MachineAuth {
   /** Installing it from jin: the last lines it printed, and that it was just installed (so it asks you to sign in). */
   installLog?: string[];
   installed?: boolean;
+  /** It is there, but too old for jin to sign it in (`error` says so): installing it again updates it. */
+  outdated?: boolean;
 }
 
 /** A remote machine, as this machine's daemon sees it (never its token). */
@@ -608,6 +610,8 @@ export interface Machine {
   /** Its ports reached on this machine (`localhost:<localPort>` → its `localhost:<remotePort>`). */
   forwards?: PortForward[];
   /** What moved over when it last became the home. */
+  /** Asking the machine who is signed in. */
+  checkingAuth?: boolean;
   lastMove?: { at: string; from: string; moved: HomeMoved } | null;
   /** Isolated (the kill switch): when, or null. */
   isolated?: string | null;
@@ -744,6 +748,8 @@ export interface SetupState {
   candidates: DetectedWorkspace[];
   providers: WorkspaceProviderView[];
   auth: MachineAuth[];
+  /** Asking the tools who is signed in. */
+  checkingAuth?: boolean;
   install: MachineStep | null;
   ready: boolean;
 }

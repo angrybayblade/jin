@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { readDetections } from "../src/adapters";
-import { daemonScript, describeTool, installScript, machineId, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost } from "../src/machines";
+import { AUTH_STATUS_SCRIPT, daemonScript, describeTool, installScript, machineId, machineRoutes, Machines, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost } from "../src/machines";
 import { machineSetup } from "../src/config";
+import { Router } from "../src/http";
 
 test("a machine's id comes from its host, and never collides", () => {
   expect(machineId("tmp-jin.exe.xyz")).toBe("tmp-jin");
@@ -184,4 +188,50 @@ test("gh installs from GitHub's release into ~/.local/bin, with no root; Codex h
   expect(installScript("codex")).toBeNull();
   expect(describeTool("gh").installable).toBe(true);
   expect(describeTool("pi").installable).toBe(false);
+});
+
+test("a Claude Code from before `claude auth` is never asked \"auth status\" (it would run a turn on it), and asks for an update", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jin-auth-"));
+  const bin = join(home, ".local", "bin");
+  mkdirSync(bin, { recursive: true });
+  const asked = join(home, "asked");
+  const claude = (auth: boolean) =>
+    writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$*" >> ${asked}\ncase "$*" in\n"auth --help") echo "Usage: claude ${auth ? "auth [options]" : "[options] [command] [prompt]"}" ;;\n--version) echo "2.1.19 (Claude Code)" ;;\n"auth status") echo '{ "loggedIn": true, "email": "me@example.com" }' ;;\nesac\n`, { mode: 0o755 });
+  const check = async () => {
+    const p = Bun.spawn(["bash", "-c", AUTH_STATUS_SCRIPT()], { env: { HOME: home, PATH: "/usr/bin:/bin" }, stdout: "pipe", stderr: "ignore" });
+    return readAuthStatus(await new Response(p.stdout).text()).claude;
+  };
+  claude(false);
+  expect(await check()).toEqual({ state: "missing", account: null, outdated: true, error: "Claude Code 2.1.19 is too old for jin to sign in or to tell who is signed in; update it" });
+  expect(readFileSync(asked, "utf8")).not.toContain("auth status");
+  claude(true);
+  expect(await check()).toEqual({ state: "signed-in", account: "me@example.com" });
+});
+
+test("checking sign-ins answers at once, and asking again meanwhile joins the check running", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jin-auth-"));
+  mkdirSync(join(home, "machines"));
+  writeFileSync(join(home, "machines", "box.json"), JSON.stringify({ id: "box", host: "box", label: "box", remotePort: 7317, localPort: null, token: "t", createdAt: "2026-12-15T00:00:00Z", version: null, workspace: null, system: null }));
+  let answer!: () => void;
+  const slow = new Promise<void>((r) => (answer = r));
+  let ran = 0;
+  const spawn = (() => {
+    ran++;
+    return { stdin: null, stdout: new ReadableStream({ async start(c) { await slow; c.enqueue(new TextEncoder().encode("claude yes me@example.com\n")); c.close(); } }), stderr: new Response("").body, exited: slow.then(() => 0), kill() {} };
+  }) as never;
+  const machines = new Machines({ home, machines: { port: 7317, home: ".jin" } } as never, [], spawn);
+  const router = new Router();
+  machineRoutes(router, machines);
+  const ask = async () => {
+    const path = "/api/machines/box/auth";
+    const { handler, params } = router.match("POST", path)!;
+    return handler(new Request(`http://x${path}`, { method: "POST" }), params, new URL(`http://x${path}`));
+  };
+  const first = (await (await ask()).json()) as { checkingAuth: boolean };
+  expect(first.checkingAuth).toBe(true);
+  await ask();
+  expect(ran).toBe(1);
+  answer();
+  for (let i = 0; i < 100 && machines.view("box").checkingAuth; i++) await Bun.sleep(5);
+  expect(machines.view("box").auth.find((a) => a.tool === "claude")).toMatchObject({ state: "signed-in", account: "me@example.com" });
 });
