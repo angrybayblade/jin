@@ -814,7 +814,7 @@ export interface JournalEntry {
   id: string;
   session: string | null;
   concern: string | null;
-  kind: "decision" | "done" | "found" | "change" | "summary";
+  kind: "decision" | "done" | "found" | "milestone" | "pivot" | "change" | "summary";
   text: string;
   why: string | null;
   refs: JournalRef[];
@@ -822,6 +822,17 @@ export interface JournalEntry {
   level?: "task" | "global";
   status?: "active" | "superseded" | "dropped";
   supersedes?: string | null;
+  /** The journal as a graph: the row's number in its task (#seq), the rows it rests on (ids). */
+  seq?: number;
+  dependsOn?: string[];
+  /** Where the code was when it was written: repo → a commit jin pinned (refs/jin/checkpoints/<task>/<seq>). */
+  code?: Record<string, string> | null;
+  /** The row before it on its path (#n-1, or the checkpoint a row going back went back to). */
+  parent?: number | null;
+  /** The replaced or dropped rows it rests on directly (ids): to revisit. */
+  stale?: string[];
+  /** Left behind on a path the task went back from (its code changes are gone). */
+  off?: true;
   taskId?: string;
   workspace?: string | null;
   /** On the home: the machine a kept row's task ran on. */

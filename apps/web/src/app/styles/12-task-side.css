@@ -912,3 +912,17 @@ details[open] > .act-head .fg-chevron {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.jr-graph {
+  justify-self: start;
+  margin-bottom: var(--space-2);
+}
+.jr-flag.is-stale {
+  color: var(--state-failed);
+  background: var(--state-failed-tint);
+}
+.jr-entry.is-milestone .jr-kind {
+  color: var(--state-done);
+}
+.jr-entry.is-pivot .jr-kind {
+  color: var(--state-running);
+}

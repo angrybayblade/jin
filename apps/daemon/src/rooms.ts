@@ -12,7 +12,7 @@ import { type Effort, readChoice } from "./models";
 import { forChat, type Approval, type Question, type Session, type SessionEvent, type Sessions, type SessionState } from "./sessions";
 import type { Tasks } from "./tasks";
 import { MENTION, type Mention } from "./mentions";
-import { JOURNAL_KINDS, type Journal } from "./journal";
+import { BRANCH_TOOL, JOURNAL_KINDS, JOURNAL_TOOL, type Journal, type WriteArgs } from "./journal";
 import type { RoomRouter } from "./room-router";
 import { BACKGROUND_WAIT_MS } from "./harness/hold";
 import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, tabReader, threadHead, type ThreadView } from "./room-threads";
@@ -328,7 +328,7 @@ export interface RoomDeps {
   /** A terminal tab: its task, title and agent (to add it to the room, and to know who posts). */
   terminal?: (id: string) => { taskId: string | null; title: string; agent: string | null } | null;
   /** The task's journal (its memory rows), shared with its terminal tabs: agents write and read it. */
-  journal?: Pick<Journal, "write" | "contextText">;
+  journal?: Pick<Journal, "write" | "pinned" | "contextText" | "rowText" | "branch">;
   /** Long-term memory of the task's workspace, as text (from the home when there is one). */
   memorySearch?: (taskId: string, query: string) => Promise<string>;
   /** The task's pre-context: what jin picked from long-term memory for it, as text ("" if nothing). */
@@ -687,6 +687,14 @@ export class Rooms {
     const views = this.agents(taskId).map((a) => this.view(a));
     const lastSeq = (this.db.query("select coalesce(max(seq), 0) as n from room_messages where task_id = ? and kind = 'message'").get(taskId) as { n: number }).n;
     return { working: views.filter((a) => a.state === "running" || a.state === "queued").length, waiting: views.filter((a) => a.state === "waiting_approval").length, lastSeq, name: row.name };
+  }
+
+  /** The room's agents mid-turn (running, queued or waiting on an approval), as @handles. */
+  working(taskId: string): string[] {
+    return this.agents(taskId)
+      .map((a) => this.view(a))
+      .filter((a) => a.state === "running" || a.state === "queued" || a.state === "waiting_approval")
+      .map((a) => `@${a.handle}`);
   }
 
   /** Name the room (its tab's title); an empty name goes back to "Room". */
@@ -1198,7 +1206,7 @@ export class Rooms {
       "- Naming another participant (@handle) in your reply does not run them: the user decides who goes next. You may say who should pick something up.",
       "- Your tools for the room and the task are the workspace tools (mcp__workspace__*); below they go by their short names.",
       "- room_threads, room_unread, room_recent and room_search read the room's threads; room_post posts in another thread.",
-      "- The task's journal is shared by every agent in the task, its terminal tabs too: record your decisions (with why) and findings with journal; task_journal reads what all of them recorded. memory_search reads what earlier tasks in this workspace kept long-term: use it before deciding something that may have been decided before.",
+      "- The task's journal is shared by every agent in the task, its terminal tabs too: record your decisions (with why) and findings with journal; task_journal reads what all of them recorded, and task_journal {row: n} one row in full (its history, what rests on it, the code at it). When a decision turns out wrong, branch_from {row: n} starts a new path from an earlier row, keeping the files or putting them back (the user approves that); to bring back one replaced choice and keep the later work, restate it with journal and supersedes. memory_search reads what earlier tasks in this workspace kept long-term: use it before deciding something that may have been decided before.",
       a.access === "writer"
         ? "- You may change the code in this task's worktrees."
         : "- You are read-only here: read the code and run checks and tests, but never change, create or delete files in the worktrees, by any means (your file edits are refused; do not work around that with the shell). Changes to the code are the writer's job: describe them.",
@@ -1311,16 +1319,40 @@ export class Rooms {
       ? [
           {
             name: "journal",
-            description:
-              "Record one line in this task's work journal, which the user and every other agent in the task (its terminal tabs too) read: a decision (with why), work done, or a finding, under a short concern label (reuse existing labels). To replace an earlier entry (a decision changed, a finding corrected), pass its id as supersedes. Replies \"ok\".",
-            input: { concern: z.string(), kind: z.enum(JOURNAL_KINDS as [string, ...string[]]), text: z.string(), why: z.string().optional(), supersedes: z.string().optional() },
-            run: async (args) => journal.write(taskId, { terminalId: null, session: `@${a.handle}` }, args as { concern: string; kind: string; text: string; why?: string; supersedes?: string }).reply,
+            description: JOURNAL_TOOL,
+            input: {
+              concern: z.string(),
+              kind: z.enum(JOURNAL_KINDS as [string, ...string[]]),
+              text: z.string(),
+              why: z.string().optional(),
+              depends_on: z.array(z.union([z.number(), z.string()])).optional().describe("the rows this one rests on, by #n (e.g. [3, 7])"),
+              supersedes: z.union([z.number(), z.string()]).optional().describe("the row this one replaces, by #n"),
+            },
+            run: async (args) => {
+              const r = journal.write(taskId, { terminalId: null, session: `@${a.handle}` }, args as WriteArgs);
+              await journal.pinned(taskId);
+              return r.reply;
+            },
           },
           {
             name: "task_journal",
-            description: "Read this task's work journal: the decisions, work done and findings of every agent in the task (its terminal tabs, this room, its subtasks), by concern, with who wrote each and its id.",
-            input: {},
-            run: async () => [await this.deps.preContext?.(taskId).catch(() => ""), journal.contextText(taskId)].filter(Boolean).join("\n\n"),
+            description: "Read this task's work journal: where the work stands (the latest milestone and what came after it, rows resting on replaced ones, which rows were replaced), then the decisions, work done, findings, milestones and pivots of every agent in the task (its terminal tabs, this room, its subtasks), by concern, each numbered #n with what it rests on and who wrote it. With row: that one row in full, replaced or left behind ones too: its history (what it replaced, what replaced it, why), what it rests on, what rests on it all the way down, and the code at it (a commit per repo, to compare with or take files back from).",
+            input: { row: z.union([z.number(), z.string()]).optional().describe("a row's number (#n): read it in full") },
+            run: async (args) =>
+              (args as { row?: number | string }).row !== undefined ? journal.rowText(taskId, (args as { row: number | string }).row) : [await this.deps.preContext?.(taskId).catch(() => ""), journal.contextText(taskId)].filter(Boolean).join("\n\n"),
+          },
+          {
+            name: "branch_from",
+            description: BRANCH_TOOL,
+            input: {
+              row: z.union([z.number(), z.string()]).describe("the earlier row to start from, by #n"),
+              why: z.string().describe("why this path, one line (every agent reads it)"),
+              files: z.enum(["keep", "restore"]).optional().describe('"keep" (default) or "restore" (the files as they were at the row; the user approves)'),
+            },
+            run: async (args) => {
+              const a2 = args as { row: number | string; why: string; files?: string };
+              return (await journal.branch(taskId, a2.row, { why: a2.why, restore: a2.files === "restore", by: { terminalId: null, session: `@${a.handle}` } })).reply;
+            },
           },
         ]
       : [];

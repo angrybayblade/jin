@@ -144,6 +144,15 @@ export class Tasks {
   }
 
   private removedHooks: ((id: string) => void)[] = [];
+  private removingHooks: ((task: Task) => Promise<(() => unknown) | void>)[] = [];
+  /**
+   * Run just before a task's worktrees go, while they are still there: what it returns runs once
+   * they are gone (e.g. finding the checkpoints a task pinned in its repos, then deleting them).
+   * A hook that fails does not stop the removal.
+   */
+  onRemoving(fn: (task: Task) => Promise<(() => unknown) | void>) {
+    this.removingHooks.push(fn);
+  }
   /** Run when a task is removed (its terminals close). */
   onRemoved(fn: (id: string) => void) {
     this.removedHooks.push(fn);
@@ -263,6 +272,7 @@ export class Tasks {
   async remove(id: string, opts: { discard?: boolean } = {}): Promise<Task> {
     const task = this.get(id);
     if (task.state === "removed") return task;
+    const after = await Promise.all(this.removingHooks.map((fn) => fn(task).catch(() => undefined)));
     try {
       await this.adapter(task.workspace).removeTask(id, opts.discard ? { discard: true } : undefined);
     } catch (err) {
@@ -277,6 +287,7 @@ export class Tasks {
       )
       .run(id, task.workspace, task.type, task.slug, JSON.stringify(task.repos), JSON.stringify({ root: task.root, repos: task.dirs }), task.createdAt);
     for (const fn of this.removedHooks) fn(id);
+    for (const fn of after) if (fn) void Promise.resolve().then(fn).catch(() => {});
     return { ...task, state: "removed" };
   }
 }

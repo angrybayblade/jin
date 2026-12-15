@@ -111,8 +111,8 @@ test("a Codex tab starts only once jin's hooks are trusted, sandboxed, with the 
   expect(flags.filter((f) => f.startsWith("hooks.PreToolUse=") && f.includes("codex-hook.ts"))).toHaveLength(1);
   expect(argv.join(" ")).toContain("-s workspace-write -a on-request");
   expect(flags).toContain("sandbox_workspace_write.network_access=false");
-  expect(flags.some((f) => f.startsWith("mcp_servers.jin.command=") && f.includes("jin-task"))).toBe(true);
-  expect(flags).toContain('mcp_servers.jin.default_tools_approval_mode="approve"');
+  expect(flags.some((f) => f.startsWith("mcp_servers.workspace.command=") && f.includes("jin-task"))).toBe(true);
+  expect(flags).toContain('mcp_servers.workspace.default_tools_approval_mode="approve"');
   const rules = flags.find((f) => f.startsWith("developer_instructions="))!;
   expect(rules).toContain("jin task CX-1");
   expect(rules).toContain("request escalated permissions");

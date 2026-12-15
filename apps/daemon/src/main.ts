@@ -55,6 +55,7 @@ import { codexLaunch } from "./codex-cli";
 import { agentHookRoutes } from "./agent-hooks";
 import { Agents, agentRoutes } from "./agents";
 import { Journal, type JournalEntry, journalRoutes, memoryText } from "./journal";
+import { forget, restore, snapshot } from "./checkpoints";
 import { SlackThreads } from "./involvement";
 import { haikuClassify, haikuJudge, scriptedClassify, scriptedJudge, SlackReads, StaleChecker, Triager } from "./triage";
 import { haikuRouter, scriptedRouter } from "./room-router";
@@ -206,7 +207,13 @@ rooms = new Rooms({
   },
   mentions: (text) => mentions?.resolve(text) ?? Promise.resolve([]),
   // The task's journal, shared with its terminal tabs (made further down; reached when a turn runs).
-  journal: { write: (taskId, by, e) => journal.write(taskId, by, e), contextText: (taskId) => journal.contextText(taskId) },
+  journal: {
+    write: (taskId, by, e) => journal.write(taskId, by, e),
+    pinned: (taskId) => journal.pinned(taskId),
+    contextText: (taskId) => journal.contextText(taskId),
+    rowText: (taskId, ref) => journal.rowText(taskId, ref),
+    branch: (taskId, from, opts) => journal.branch(taskId, from, opts),
+  },
   memorySearch: async (taskId, query) => memoryText(await longTermSearch(tasks.get(taskId).workspace, query)),
   preContext: (taskId) => preContextText(taskId),
   // What a terminal tab's Claude Code is told and can reach, for the room's agents too (made further down; reached when a turn runs).
@@ -367,7 +374,28 @@ const journal = new Journal(db, (terminalId) => {
       return null;
     }
   },
+  // Each row is a checkpoint: where the task's code is when it is written (a task gone or not ready: none).
+  snapshot: async (taskId, seq, previous) => {
+    const t = tasks.get(taskId);
+    return t.state === "ready" ? snapshot(taskId, seq, t.dirs, previous) : null;
+  },
+  // Going back to a checkpoint (you, from the graph): the task's worktrees get its files.
+  restore: async (taskId, seq, code) => {
+    const t = tasks.get(taskId);
+    if (t.state !== "ready") throw new HttpError(409, `${taskId} is removed`);
+    return restore(taskId, seq, t.dirs, code);
+  },
+  // Agents mid-turn would write over the files going back: the room's, and agent tabs at work.
+  busy: (taskId): string[] => [
+    ...(rooms?.working(taskId) ?? []),
+    ...terminals
+      .list({ taskId })
+      .filter((t) => t.kind === "agent" && (t.status === "working" || t.status === "waiting" || t.status === "starting"))
+      .map((t) => t.title),
+  ],
 });
+// A removed task's checkpoints go with it (found while its worktrees are there, deleted once they are gone).
+tasks.onRemoving((task) => forget(task.id, task.dirs));
 // Rows from before memory had workspaces (live tasks come from their workspace, not jin's own table).
 journal.fillWorkspaces();
 // A task's pre-context: what jin picks for it from long-term memory (the home's), as links.
@@ -423,6 +451,13 @@ journalRoutes(app.router, journal, {
     try {
       const t = terminals.get(terminalId);
       return t.taskId ? { taskId: t.taskId, workspace: tasks.get(t.taskId).workspace } : null;
+    } catch {
+      return null;
+    }
+  },
+  titleOfTerminal: (terminalId) => {
+    try {
+      return terminals.get(terminalId).title;
     } catch {
       return null;
     }

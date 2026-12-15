@@ -409,6 +409,19 @@ export const MIGRATIONS: string[] = [
   `alter table rooms add column routing integer not null default 1;`,
   // The thread an agent's last turn answered in (a turn a restart cut off carries on there).
   `alter table room_agents add column turn_thread integer;`,
+  // The journal as a graph: each row is a checkpoint, numbered in its task (#n, what agents and
+  // you refer to); the rows it rests on (depends_on, ids); and where the code was when it was
+  // written (code: repo → a commit jin pinned under refs/jin/checkpoints/<task>/<n>). parent: the
+  // row before it on its path (#n-1, except a row going back to an earlier checkpoint).
+  `
+  alter table memory add column seq integer;
+  alter table memory add column depends_on text not null default '[]';
+  alter table memory add column code text;
+  alter table memory add column parent integer;
+  update memory set seq = (select count(*) from memory m2 where m2.task_id = memory.task_id and (m2.at < memory.at or (m2.at = memory.at and m2.rowid <= memory.rowid)));
+  update memory set parent = nullif(seq - 1, 0);
+  create index memory_seq on memory (task_id, seq);
+  `,
 ];
 
 export function openDb(home: string): Database {

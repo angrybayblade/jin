@@ -54,6 +54,13 @@
   that bears on it (picked by a small model, shown under "From earlier tasks" in its journal),
   and agents search the rest with `memory_search`. A **Memory** page (machine menu) lists,
   searches, rewords and forgets what was kept. Replaced and dropped journal entries stay, marked.
+- **A task's decisions as a graph, and going back on them.** Journal rows are numbered, name what
+  they rest on, and gain two kinds: milestones and pivots. **Open as a graph** in the journal shows them by
+  concern over time, with what was replaced and what to revisit because of it. Every row is a
+  checkpoint of the task's code, uncommitted files included: you or an agent can start a new path
+  from an earlier row, keeping the files or putting them back as they were (an agent asks you
+  first). Nothing is lost: the rows after it stay, marked as left behind, and the files are pinned
+  before they go back.
 - **Tag context in a task's room.** `@` in the room offers, besides the agents, the task's PRs,
   issues and tasks, jin docs and the files in its worktree. Your message shows what you tagged
   (chips open the file, doc or PR), and the agents are handed it: a doc's text, a file's path, a

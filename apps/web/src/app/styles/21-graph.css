@@ -1,0 +1,608 @@
+/* ------------------------------------------------------------------ a task's journal as a graph */
+/* Lanes per concern, a column per row; picked row: what it rests on in ink, what rests on it in copper. */
+.graph-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.graph-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.graph-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--secondary);
+  font-size: var(--type-meta);
+  cursor: pointer;
+  user-select: none;
+}
+.graph-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  flex: 1;
+  min-height: 0;
+}
+.graph-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.graph-scroll {
+  flex: 1;
+  overflow: auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
+}
+.graph-empty {
+  padding: var(--space-5);
+  max-width: 520px;
+}
+/* At least the pane's height: the label column's border and the milestone lines run to its foot. */
+.graph-plane {
+  display: flex;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+}
+.graph-lanes {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  background: var(--canvas);
+  border-right: 1px solid var(--line);
+}
+.graph-lane-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  font-weight: var(--weight-secondary);
+  color: var(--ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.graph-lane-label.is-quiet {
+  color: var(--muted);
+  font-weight: normal;
+}
+.graph-svg {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+.graph-lane {
+  fill: transparent;
+}
+.graph-lane.is-odd {
+  fill: var(--surface-subtle);
+}
+.graph-milestone line {
+  stroke: var(--state-done);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+  opacity: 0.55;
+}
+.graph-milestone text {
+  fill: var(--state-done);
+  font-size: 11px;
+  font-weight: var(--weight-secondary);
+}
+.graph-milestone.is-dim {
+  opacity: 0.35;
+}
+
+/* Edges: rests on (arrow), replaced by (dashed), and from a replaced row to one still resting on it (red). */
+.graph-edge {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1.25;
+  transition: opacity var(--motion-fast, 120ms);
+}
+.graph-edge.is-replaces {
+  stroke: var(--muted);
+  stroke-dasharray: 4 3;
+}
+.graph-edge.is-broken {
+  stroke: var(--state-failed);
+  stroke-dasharray: 2 3;
+}
+.graph-edge.is-up {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.graph-edge.is-down {
+  stroke: var(--state-running);
+  stroke-width: 2;
+}
+.graph-edge.is-dim {
+  opacity: 0.15;
+}
+.graph-arrow.is-rests {
+  fill: var(--line-strong);
+}
+.graph-arrow.is-up {
+  fill: var(--ink);
+}
+.graph-arrow.is-down {
+  fill: var(--state-running);
+}
+.graph-arrow.is-broken {
+  fill: var(--state-failed);
+}
+/* Going back to a checkpoint: an arc from it to the row going back, and the path left behind. */
+.graph-edge.is-back {
+  stroke: var(--state-waiting);
+  stroke-width: 1.75;
+  stroke-dasharray: 6 3;
+}
+.graph-arrow.is-back {
+  fill: var(--state-waiting);
+}
+.graph-offband rect {
+  fill: var(--state-waiting-tint);
+  opacity: 0.45;
+}
+.graph-offband text {
+  fill: var(--state-waiting);
+  font-size: 11px;
+}
+.graph-node.is-off {
+  opacity: 0.4;
+}
+.graph-node.is-off.is-picked,
+.graph-node.is-off:hover {
+  opacity: 0.85;
+}
+
+/* Nodes: shape and colour by kind; replaced ones hollow and faint; stale ones ringed in red. */
+.graph-node {
+  cursor: pointer;
+  transition: opacity var(--motion-fast, 120ms);
+}
+.graph-shape {
+  fill: var(--surface);
+  stroke: var(--secondary);
+  stroke-width: 1.5;
+}
+.graph-icon {
+  color: var(--secondary);
+  pointer-events: none;
+}
+.graph-seq {
+  fill: var(--muted);
+  font-size: 10px;
+  text-anchor: middle;
+  font-family: var(--font-code);
+  pointer-events: none;
+}
+.graph-node.is-decision .graph-shape {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+.graph-node.is-decision .graph-icon {
+  color: var(--canvas);
+}
+.graph-node.is-found .graph-shape {
+  stroke: var(--state-waiting);
+  fill: var(--state-waiting-tint);
+}
+.graph-node.is-found .graph-icon {
+  color: var(--state-waiting);
+}
+.graph-node.is-done .graph-shape {
+  stroke: var(--state-done);
+  fill: var(--state-done-tint);
+}
+.graph-node.is-done .graph-icon {
+  color: var(--state-done);
+}
+.graph-node.is-milestone .graph-shape {
+  fill: var(--state-done);
+  stroke: var(--state-done);
+}
+.graph-node.is-milestone .graph-icon {
+  color: var(--canvas);
+}
+.graph-node.is-pivot .graph-shape {
+  fill: var(--state-running);
+  stroke: var(--state-running);
+}
+.graph-node.is-pivot .graph-icon {
+  color: var(--canvas);
+}
+.graph-node.is-change .graph-shape {
+  fill: var(--line-strong);
+  stroke: none;
+}
+.graph-node.is-superseded .graph-shape,
+.graph-node.is-dropped .graph-shape {
+  fill: var(--canvas);
+  stroke: var(--muted);
+  stroke-dasharray: 3 2;
+}
+.graph-node.is-superseded .graph-icon,
+.graph-node.is-dropped .graph-icon {
+  color: var(--muted);
+}
+.graph-node.is-superseded,
+.graph-node.is-dropped {
+  opacity: 0.7;
+}
+.graph-node.is-stale .graph-shape {
+  stroke: var(--state-failed);
+  stroke-width: 2.5;
+}
+.graph-stale-dot {
+  fill: var(--state-failed);
+  stroke: var(--canvas);
+  stroke-width: 1.5;
+}
+.graph-node:hover .graph-shape {
+  stroke-width: 2.5;
+}
+.graph-node.is-picked .graph-shape {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+.graph-node.is-up .graph-seq,
+.graph-node.is-picked .graph-seq {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.graph-node.is-down .graph-seq {
+  fill: var(--state-running);
+  font-weight: 600;
+}
+.graph-node.is-down:not(.is-decision):not(.is-milestone):not(.is-pivot) .graph-shape {
+  stroke: var(--state-running);
+}
+.graph-node.is-dim {
+  opacity: 0.22;
+}
+
+/* The inspector. */
+.graph-inspector {
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+  overflow-y: auto;
+  min-height: 0;
+}
+.gi {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+.gi-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.gi-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: var(--weight-primary);
+}
+.gi-kind.is-found {
+  color: var(--state-waiting);
+}
+.gi-kind.is-done,
+.gi-kind.is-milestone {
+  color: var(--state-done);
+}
+.gi-kind.is-pivot {
+  color: var(--state-running);
+}
+.gi-seq {
+  font-family: var(--font-code);
+  color: var(--muted);
+}
+.gi-chip {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--state-blocked-tint);
+  color: var(--state-blocked);
+}
+.gi-chip.is-kept {
+  background: var(--success-tint);
+  color: var(--success);
+}
+.gi-close {
+  margin-left: auto;
+}
+.gi-text {
+  margin: 0;
+  font-size: var(--type-primary);
+  color: var(--ink);
+}
+.gi-why {
+  margin: 0;
+  color: var(--secondary);
+  border-left: 2px solid var(--line-strong);
+  padding-left: var(--space-2);
+}
+.gi-alert {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--state-failed-tint);
+  color: var(--state-failed);
+}
+.gi-alert > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.gi-alert > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--ink);
+}
+.gi-section {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+.gi-section h3 {
+  margin: 0 0 2px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: var(--weight-secondary);
+}
+.gi-row {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.gi-row:hover {
+  background: var(--hover);
+}
+.gi-row-icon {
+  color: var(--secondary);
+}
+.gi-row-seq {
+  font-family: var(--font-code);
+  color: var(--muted);
+  font-size: 11px;
+}
+.gi-row-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.gi-row-note {
+  color: var(--muted);
+  font-size: 11px;
+}
+.gi-row.is-superseded .gi-row-text,
+.gi-row.is-dropped .gi-row-text {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.gi-row.is-stale .gi-row-seq {
+  color: var(--state-failed);
+}
+.gi-refs,
+.gi-code {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.gi-refs li {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--type-meta);
+}
+.gi-ref-type {
+  color: var(--muted);
+  font-size: 11px;
+}
+.gi-code li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gi-repo {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The legend under the graph: every mark, drawn as the graph draws it. */
+.graph-legend {
+  flex: none;
+  display: grid;
+  gap: 4px;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.graph-legend-group {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+}
+.graph-legend-group h3 {
+  margin: 6px 0 0;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: var(--weight-secondary);
+}
+.graph-legend-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 0 var(--space-4);
+}
+.graph-legend-group li {
+  display: grid;
+  grid-template-columns: 36px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: var(--type-meta);
+}
+.graph-legend-key {
+  display: flex;
+  justify-content: center;
+}
+.graph-legend-label {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.graph-legend-hint {
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.graph-key-svg {
+  flex: none;
+  overflow: visible;
+}
+.graph-key-svg .graph-node {
+  cursor: default;
+}
+
+/* Going back to a checkpoint, from the inspector. */
+.gi-chip.is-off {
+  background: var(--state-waiting-tint);
+  color: var(--state-waiting);
+}
+.gi-row.is-off .gi-row-text {
+  color: var(--muted);
+}
+.gi-goback-open {
+  justify-self: start;
+  margin-top: var(--space-2);
+}
+.gi-goback {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+}
+.gi-goback p {
+  margin: 0;
+}
+.gi-goback textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+.gi-goback-error {
+  color: var(--state-failed);
+}
+.gi-goback-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.gi-goback-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2);
+  align-items: start;
+  font-size: var(--type-meta);
+  color: var(--secondary);
+}
+.gi-goback-choice strong {
+  color: var(--ink);
+  font-weight: var(--weight-secondary);
+}
+.gi-goback-choice input {
+  margin-top: 3px;
+}
+
+/*
+ * A node's row at a glance, while the pointer is on it: what it is, what it says, then its ties
+ * under a hairline, labels and values in two columns. It never takes the pointer itself.
+ */
+.graph-card {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  min-width: 220px;
+  transform: translateX(-50%);
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.3);
+  font-size: var(--type-meta);
+  line-height: 1.45;
+  pointer-events: none;
+}
+.graph-card p {
+  margin: 0;
+}
+.graph-card-when {
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.graph-card-body {
+  display: grid;
+  gap: 4px;
+  color: var(--ink);
+}
+.graph-card-why {
+  color: var(--secondary);
+}
+.graph-card-ties {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.graph-card-ties > div {
+  display: contents;
+}
+.graph-card-ties dt {
+  color: var(--muted);
+}
+.graph-card-ties dd {
+  margin: 0;
+  color: var(--ink);
+}
+.graph-card-ties .is-stale :is(dt, dd) {
+  color: var(--state-failed);
+}

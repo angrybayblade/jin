@@ -433,7 +433,8 @@ export async function testNotification(): Promise<{ sent: boolean; skipped: stri
 
 export async function reportPresence(p: { path: string; chat: string | null; terminal: string | null; focused: boolean }): Promise<void> {
   // To the home (its notices) and, with a home set, to this machine too (its own Claude Code sessions).
-  await Promise.all([daemon("/api/presence", { method: "POST", json: p }), homeMachine() !== "local" ? daemon("/api/presence", { method: "POST", json: p, machine: "local" }).catch(() => {}) : null]);
+  // A machine that is not answering misses it: the page says so elsewhere, and reports again as you move.
+  await Promise.all([daemon("/api/presence", { method: "POST", json: p }).catch(() => {}), homeMachine() !== "local" ? daemon("/api/presence", { method: "POST", json: p, machine: "local" }).catch(() => {}) : null]);
 }
 
 // ---------------------------------------------------------------- pull requests attached to tasks
@@ -1077,6 +1078,16 @@ export async function getJournal(taskId: string): Promise<JournalView | { error:
       return { error: `jin on ${machine === "local" ? "this machine" : machine} is older and has no journal yet. Update jin there (Machines → Update jin).` };
     }
     return { error: message };
+  }
+}
+
+/** You, starting a new path in a task's journal from row `from`: its files put back as they were there (restore) or kept. Null, or why not. */
+export async function branchJournal(taskId: string, from: number, why: string, restore: boolean): Promise<{ error: string } | null> {
+  try {
+    await daemon(`/api/tasks/${encodeURIComponent(taskId)}/journal/branch`, { method: "POST", json: { from, why, restore } });
+    return null;
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
   }
 }
 

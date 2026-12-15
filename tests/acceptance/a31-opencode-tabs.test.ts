@@ -52,7 +52,7 @@ test("an opencode tab starts with jin's plugin, every tool on ask, jin's tools a
   expect(argv).toEqual(["--standalone", "--prompt", "fix the bug"]);
   const c = JSON.parse(config!);
   expect(c.plugins).toEqual([expect.stringMatching(/opencode-plugin$/)]);
-  expect(c.mcp.servers.jin).toMatchObject({ type: "local", command: [expect.stringContaining("jin-task"), "mcp"], environment: { JIN_TERMINAL_ID: t.id } });
+  expect(c.mcp.servers.workspace).toMatchObject({ type: "local", command: [expect.stringContaining("jin-task"), "mcp"], environment: { JIN_TERMINAL_ID: t.id } });
   expect(readFileSync(c.instructions[0], "utf8")).toContain("jin task OC-1");
 });
 

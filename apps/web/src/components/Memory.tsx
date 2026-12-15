@@ -1,5 +1,5 @@
 "use client";
-import { BookMarked, CheckCircle2, Hash, Lightbulb, Pencil, Search, Split, X } from "lucide-react";
+import { BookMarked, CheckCircle2, Flag, Hash, Lightbulb, Pencil, Search, Shuffle, Split, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Empty } from "@/components/States";
 import { PickCard, PickRow, SettingsPage, SidePanel } from "@/components/SettingsPage";
@@ -12,7 +12,7 @@ import type { JournalEntry } from "@/lib/daemon";
  * read it, reword a row, or forget one.
  */
 
-const KIND = { decision: { Icon: Split, label: "Decision" }, found: { Icon: Lightbulb, label: "Learned" }, done: { Icon: CheckCircle2, label: "Done" }, summary: { Icon: BookMarked, label: "Task summary" }, change: { Icon: Pencil, label: "Change" } } as const;
+const KIND = { decision: { Icon: Split, label: "Decision" }, found: { Icon: Lightbulb, label: "Learned" }, done: { Icon: CheckCircle2, label: "Done" }, summary: { Icon: BookMarked, label: "Task summary" }, change: { Icon: Pencil, label: "Change" }, milestone: { Icon: Flag, label: "Milestone" }, pivot: { Icon: Shuffle, label: "Pivot" } } as const;
 
 /** One memory in the side panel: all of it, why, what it points to, where it came from; reword or forget it. */
 function MemoryPanel({ e, onChange }: { e: JournalEntry; onChange: (next: JournalEntry | null) => void }) {

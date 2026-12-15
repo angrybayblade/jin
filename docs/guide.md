@@ -125,7 +125,13 @@ reading a thread is handed its rules first.
 ### The side panel
 
 - **Files**: the task's files, with an editor and diffs.
-- **Journal**: what the task's agents decided, did and found, grouped by concern.
+- **Journal**: what the task's agents decided, did and found, grouped by concern. **Open as a
+  graph** shows it in time order, a lane per concern: what each row rests on, what replaced it, and
+  what to revisit because it rests on something since replaced. Hover a row for its details; pick
+  it to see what a change to it reaches. Each row is also a checkpoint of the code, uncommitted
+  files included. **New path** from a row keeps the files or puts them back as they were
+  then (how they are now is pinned first); the rows after it are left behind, faded, not deleted.
+  Agents can do the same, and ask you before any file goes back.
 - **Activity**: what the task follows: its PRs and issue (linked by themselves) and Slack threads,
   channels, Notion pages and docs you link. Open a PR or an issue to read its threads: review
   threads with their file and line, conversation comments and reviews' verdicts; a Linear

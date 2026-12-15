@@ -26,6 +26,7 @@
 @import "./styles/18-room.css"; /* A task's agent room */
 @import "./styles/19-errors.css"; /* Errors, notices, problems, transcripts */
 @import "./styles/20-states.css"; /* Loading, empty and failed views */
+@import "./styles/21-graph.css"; /* A task's journal as a graph, and its inspector */
 
 /* Claude Code's settings inside a machine's page: the file and its save bar, above the forms. */
 .cs-bar {

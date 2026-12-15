@@ -8,7 +8,7 @@
 //   jin-task context           the task's context: its PRs, what it follows (Slack threads and
 //                              channels, Notion pages, its Linear issue) and the latest on each
 //   jin-task doc <id>          a jin doc (a spec, an RFC) the task links, as markdown
-//   jin-task mcp               the "workspace" MCP server for coding agents (stdio): `journal`, `task_context`, `read_doc`, `memory_search`
+//   jin-task mcp               the "workspace" MCP server for coding agents (stdio): `journal`, `task_journal`, `branch_from`, `task_context`, `read_doc`, `memory_search`
 // The terminal names the task (JIN_TERMINAL_ID, set by jin); the daemon's token is in JIN_HOME.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -157,21 +157,26 @@ if (cmd === "mcp") {
 
 /**
  * jin's MCP server over stdio (newline-delimited JSON-RPC), started by Claude Code in a task:
- * one tool, `journal`, that records a decision, finished work or a finding under a concern.
- * Replies are a word or two, so the journal costs Claude Code almost no context.
+ * `journal`, that records a decision, finished work or a finding under a concern (replies are
+ * a word or two, so it costs almost no context); `task_journal` and `branch_from`, to walk the
+ * journal as a graph and start a new path from an earlier row; and the task's context, docs,
+ * memory and room.
  */
 async function serveMcp() {
+  // (Its description is journal.ts's JOURNAL_TOOL, plus what a tab records for itself; this script loads nothing from jin.)
   const TOOL = {
     name: "journal",
     description:
-      "Record one line in the task's work journal, which the user and the task's other agents read: a decision (with why), work done, or a finding, under a short concern label (reuse existing labels). Files, commits and tests are recorded automatically. Call it alongside your next tool call; it replies \"ok\".",
+      "Record one line in the task's work journal, which the user and the task's other agents read. Each row is a checkpoint, numbered #n: a decision (with why), work done, a finding, a milestone the work reached (\"spec agreed\", \"tests green\") or a pivot (a change of direction, with why). File it under a short concern label (reuse existing labels). depends_on: the rows it rests on, by #n (the finding a decision follows from, the decision a piece of work carries out), so a later change to them flags this one. supersedes: the row it replaces. Files, commits and tests are recorded automatically. Call it alongside your next tool call; it replies \"ok #n\", and names the rows to revisit when you replace one others rest on.",
     inputSchema: {
       type: "object",
       properties: {
         concern: { type: "string", description: 'short label for one area of the work, e.g. "rate limiter"' },
-        kind: { type: "string", enum: ["decision", "done", "found"] },
+        kind: { type: "string", enum: ["decision", "done", "found", "milestone", "pivot"] },
         text: { type: "string", description: "one line" },
-        why: { type: "string", description: "for decisions: the reason, one line" },
+        why: { type: "string", description: "for decisions and pivots: the reason, one line" },
+        depends_on: { type: "array", items: { type: "integer" }, description: "the rows this one rests on, by number (e.g. [3, 7])" },
+        supersedes: { type: "integer", description: "the row this one replaces, by number" },
       },
       required: ["concern", "kind", "text"],
     },
@@ -181,6 +186,27 @@ async function serveMcp() {
     description:
       "The task's context as it is now: its pull requests (state, checks, review), what it follows (its Linear issue, Slack threads and channels, Notion pages, each with how to read it in full) and the latest on each, one line per event. Call it when the work depends on a discussion, a ticket or a doc, or to see what changed; then read only what you need in full with the Slack, Linear, Notion tools or gh.",
     inputSchema: { type: "object", properties: {} },
+  };
+  // The journal as a graph: one row in full, and a new path from an earlier one (journal.ts BRANCH_TOOL's text).
+  const ROW_TOOL = {
+    name: "task_journal",
+    description:
+      "Read one row of the task's work journal in full, by its number (#n), replaced or left-behind rows too: its history (what it replaced, what replaced it, why), what it rests on, what rests on it all the way down, and the code at it (a commit per repo, to compare with or take files back from). task_context has the whole journal.",
+    inputSchema: { type: "object", properties: { row: { type: "integer", description: "the row's number" } }, required: ["row"] },
+  };
+  const BRANCH_TOOL = {
+    name: "branch_from",
+    description:
+      "Start a new path in this task from an earlier row of its journal (#n): to backtrack on a decision, or to try another way from a point that worked. A pivot row records it; the rows after #n on the current path are left behind (kept, marked; what they found may still hold), and every agent reads where the task went. files: \"keep\" (default) leaves the files as they are, for you to rework (task_journal gives the commit to compare with or take files back from); \"restore\" puts the task's files back as they were at #n (the user approves it first; how they are now is pinned, so nothing is lost; other agents must not be mid-turn). To revive a replaced choice, branch from it (it counts again on the new path; everything after it is left behind) or, to keep the later work, restate it with journal and supersedes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        row: { type: "integer", description: "the earlier row to start from" },
+        why: { type: "string", description: "why this path, one line (every agent reads it)" },
+        files: { type: "string", enum: ["keep", "restore"], description: '"keep" (default) or "restore" (the files as they were at the row; the user approves)' },
+      },
+      required: ["row", "why"],
+    },
   };
   const DOC_TOOL = {
     name: "read_doc",
@@ -211,17 +237,42 @@ async function serveMcp() {
       return { error: `could not reach jin: ${(e as Error).message}` };
     }
   };
+  const rowText = async (row: string): Promise<{ ok: string } | { error: string }> => {
+    try {
+      const res = await fetch(`http://${daemon.host}:${daemon.port}/api/terminals/${terminal}/journal/row?row=${encodeURIComponent(row)}`, { headers: { authorization: `Bearer ${daemon.token}` } });
+      const text = await res.text();
+      if (!res.ok) return { error: (JSON.parse(text || "{}") as { error?: string }).error ?? `jin answered ${res.status}` };
+      return { ok: text };
+    } catch (e) {
+      return { error: `could not reach jin: ${(e as Error).message}` };
+    }
+  };
+  const branchFrom = async (args: unknown): Promise<{ ok: string } | { error: string }> => {
+    try {
+      const res = await fetch(`http://${daemon.host}:${daemon.port}/api/terminals/${terminal}/journal/branch`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${daemon.token}`, "content-type": "application/json" },
+        body: JSON.stringify(args),
+      });
+      const j = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
+      return res.ok ? { ok: j.reply ?? "ok" } : { error: j.error ?? `jin answered ${res.status}` };
+    } catch (e) {
+      return { error: `could not reach jin: ${(e as Error).message}` };
+    }
+  };
   const send = (msg: unknown) => process.stdout.write(`${JSON.stringify(msg)}\n`);
   const answer = async (m: { id?: number | string; method?: string; params?: any }) => {
     if (m.id === undefined) return; // a notification
     if (m.method === "initialize") return send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "workspace", version: "1" } } });
     if (m.method === "ping") return send({ jsonrpc: "2.0", id: m.id, result: {} });
-    if (m.method === "tools/list") return send({ jsonrpc: "2.0", id: m.id, result: { tools: [TOOL, CONTEXT_TOOL, DOC_TOOL, MEMORY_TOOL, ...ROOM_TOOLS] } });
+    if (m.method === "tools/list") return send({ jsonrpc: "2.0", id: m.id, result: { tools: [TOOL, ROW_TOOL, BRANCH_TOOL, CONTEXT_TOOL, DOC_TOOL, MEMORY_TOOL, ...ROOM_TOOLS] } });
     if (m.method === "tools/call") {
       const text = await (async () => {
         if (m.params?.name === "task_context") return context();
         if (m.params?.name === "read_doc") return readDoc(String(m.params?.arguments?.docId ?? ""));
         if (m.params?.name === "memory_search") return memorySearch(String(m.params?.arguments?.query ?? ""));
+        if (m.params?.name === "task_journal") return rowText(String(m.params?.arguments?.row ?? ""));
+        if (m.params?.name === "branch_from") return branchFrom(m.params?.arguments ?? {});
         const inRoom = roomCall(String(m.params?.name ?? ""), m.params?.arguments ?? {});
         if (inRoom) return inRoom;
         if (m.params?.name !== "journal") return { error: `unknown tool ${m.params?.name}` };

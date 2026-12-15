@@ -164,6 +164,8 @@ export function evaluate(tool: string, input: Record<string, unknown>, rules: Po
   // Except removing a task: its worktrees and branches go, so you say yes first.
   // Only jin's own names: a user's own server may also be called "workspace" (see workspace-tools.ts).
   if (tool === workspaceToolId("remove_task")) return { decision: "ask", reason: "removes the task's worktrees and local branches" };
+  // And putting a task's files back as they were at an earlier row: they change under you.
+  if (tool === workspaceToolId("branch_from") && input.files === "restore") return { decision: "ask", reason: `puts the task's files back as they were at #${String(input.row ?? "?").replace(/^#/, "")} (how they are now is pinned first)` };
   const own = tool.startsWith(workspaceToolId("")) ? tool.slice(workspaceToolId("").length) : null;
   if (own && WORKSPACE_TOOLS.has(own)) return { decision: "allow", reason: "jin's own tool" };
   if (OUTWARD_TOOL.test(tool)) return { decision: "ask", reason: `${tool} sends or changes something outside this machine` };

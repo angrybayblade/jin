@@ -12,7 +12,7 @@ let terminalId: string;
 beforeAll(async () => {
   env = setupEnv();
   // A stand-in for Claude Code: records how jin launched it, then waits.
-  writeFileSync(join(env.bin, "claude"), `#!/bin/sh\n[ "$1" = auth ] && exit 1\n[ "$1" = --version ] && echo "2.0.0 (Claude Code)" && exit 0\nprintf '%s\\n' "$@" > "${env.home}/claude-args.txt"\nexec sleep 600\n`);
+  writeFileSync(join(env.bin, "claude"), `#!/bin/sh\n[ "$1" = auth ] && exit 1\n[ "$1" = --version ] && echo "2.0.0 (Claude Code)" && exit 0\nprintf '%s\\n' "$@" > "${env.home}/claude-args.tmp"\n# Moved into place whole: a test waiting for the file never reads half of it.\nmv "${env.home}/claude-args.tmp" "${env.home}/claude-args.txt"\nexec sleep 600\n`);
   chmodSync(join(env.bin, "claude"), 0o755);
   d = await startDaemon(env);
   await d.json("/api/workspaces/composio/tasks", { method: "POST", json: { id: "PR-1", repos: ["platform"], slug: "attach prs" } });
@@ -104,7 +104,7 @@ test("A20 Claude Code journals its work through jin's MCP tool; the hooks add wh
   };
   expect((await rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result.serverInfo.name).toBe("workspace");
   mcp.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
-  expect((await rpc(2, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["journal", "task_context", "read_doc", "memory_search", "room_threads", "room_unread", "room_recent", "room_search", "room_post"]);
+  expect((await rpc(2, "tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual(["journal", "task_journal", "branch_from", "task_context", "read_doc", "memory_search", "room_threads", "room_unread", "room_recent", "room_search", "room_post"]);
   expect(args).toContain("mcp__workspace__room_unread");
   // The room's tools: refused until the user adds this tab to the room; then it reads and posts.
   const out = await rpc(10, "tools/call", { name: "room_threads", arguments: {} });
@@ -130,7 +130,10 @@ test("A20 Claude Code journals its work through jin's MCP tool; the hooks add wh
   // A new turn, a decision, then an edit the hook sees.
   await d.json("/api/hooks/claude", { method: "POST", json: { event: "UserPromptSubmit", terminalId, input: {} } });
   const call = await rpc(3, "tools/call", { name: "journal", arguments: { concern: "rate limiter", kind: "decision", text: "Retry on 429 with backoff", why: "Retry-After is unreliable" } });
-  expect(call.result.content[0].text).toBe("ok");
+  expect(call.result.content[0].text).toBe("ok #1");
+  // The journal as a graph: one row in full, through the same server.
+  const row = await rpc(30, "tools/call", { name: "task_journal", arguments: { row: 1 } });
+  expect(row.result.content[0].text).toContain("#1 decision: Retry on 429 with backoff (why: Retry-After is unreliable)");
   const bad = await rpc(4, "tools/call", { name: "journal", arguments: { concern: "x", kind: "nope", text: "y" } });
   expect(bad.result.isError).toBe(true);
   await d.json("/api/hooks/claude", { method: "POST", json: { event: "PostToolUse", terminalId, input: { tool_name: "Edit", tool_input: { file_path: join(env.workspace, "tasks", "PR-1", "platform", "limiter.py") } } } });

@@ -1,6 +1,8 @@
 "use client";
 import { Empty, Failed, Loading } from "@/components/States";
-import { BookMarked, CheckCircle2, ChevronRight, FileText, FlaskConical, GitCommitHorizontal, Hash, Lightbulb, PenLine, Plus, RefreshCw, Split, X } from "lucide-react";
+import { BookMarked, CheckCircle2, ChevronRight, FileText, Flag, FlaskConical, GitCommitHorizontal, Hash, Lightbulb, Network, PenLine, Plus, RefreshCw, Shuffle, Split, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { addPreContext, getJournal, getPreContext, listMemory, refreshPreContext, removePreContext } from "@/lib/actions";
 import type { JournalEntry, JournalView, PreContextPick } from "@/lib/daemon";
@@ -9,6 +11,8 @@ const KIND = {
   decision: { Icon: Split, label: "Decision" },
   done: { Icon: CheckCircle2, label: "Done" },
   found: { Icon: Lightbulb, label: "Found" },
+  milestone: { Icon: Flag, label: "Milestone" },
+  pivot: { Icon: Shuffle, label: "Pivot" },
   change: { Icon: PenLine, label: "Changed" },
   summary: { Icon: BookMarked, label: "Summary" },
 } as const;
@@ -27,6 +31,11 @@ function Entry({ e, showSession, onOpen }: { e: JournalEntry; showSession: boole
       <div className="jr-body">
         <span className="jr-text">{e.text}</span>
         {status !== "active" && <span className="jr-flag" title={status === "superseded" ? "A later entry replaced this one" : "Dropped when the task was wrapped up"}>{status === "superseded" ? "replaced" : "dropped"}</span>}
+        {status === "active" && e.stale?.length ? (
+          <span className="jr-flag is-stale" title="It rests on an entry that was since replaced: revisit it">
+            revisit
+          </span>
+        ) : null}
         {e.level === "global" && status === "active" && (
           <span className="jr-flag is-kept" title="Kept in long-term memory: agents in later tasks of this workspace find it">
             kept
@@ -49,6 +58,7 @@ function Entry({ e, showSession, onOpen }: { e: JournalEntry; showSession: boole
           </div>
         )}
         <span className="jr-meta" title={new Date(e.at).toLocaleString()}>
+          {e.seq ? `#${e.seq} · ` : ""}
           {ago(e.at)}
           {showSession && e.session ? ` · ${e.session}` : ""}
         </span>
@@ -154,6 +164,16 @@ function FromEarlier({ taskId }: { taskId: string }) {
   );
 }
 
+/** The task's journal as a graph (a page of its own: the graph needs the width). */
+function GraphLink() {
+  const path = usePathname().replace(/\/$/, "");
+  return (
+    <Link className="button quiet small jr-graph" href={`${path}/graph`} title="Every checkpoint, what rests on what, and what to revisit">
+      <Network size={12} /> Open as a graph
+    </Link>
+  );
+}
+
 /** What Claude Code decided, did and found in this task, by concern; the hooks add files, commits and tests. */
 export function JournalPanel({ taskId, onOpen }: { taskId: string; onOpen: (path: string) => void }) {
   const [view, setView] = useState<JournalView | null>(null);
@@ -190,6 +210,7 @@ export function JournalPanel({ taskId, onOpen }: { taskId: string; onOpen: (path
   const latest = view.concerns.reduce<string | null>((a, c) => (!a || c.lastAt > (view.concerns.find((x) => x.name === a)?.lastAt ?? "") ? c.name : a), null);
   return (
     <div className="journal" data-scroll="y">
+      <GraphLink />
       <FromEarlier taskId={taskId} />
       {view.concerns.map((c) => (
         <details key={c.name} className="jr-concern" open={c.name === latest || view.concerns.length <= 3}>

@@ -270,6 +270,16 @@ One table, `memory`, holds every memory artifact; a task's journal is its rows.
   task's rows with the `journal` tool: decisions with why, work done, findings. A row that
   replaces another names it (`supersedes`); the old one stays, marked. Every agent reads all of
   the task's rows (`task_context` for tabs, `task_journal` in the room).
+- **As a graph:** rows are numbered per task (`seq`, #n) and name what they rest on
+  (`depends_on`). Whether a row is stale (it rests on a replaced one) or left behind (off the
+  path back from the latest row, by `parent`) is worked out on read, never stored.
+- **Checkpoints:** each row pins the worktrees' files as a commit per repo, made through a
+  throwaway index, under `refs/jin/checkpoints/<task>/<n>`; the refs go with the task. The
+  `journal` tool answers once they are pinned, so a row never holds the edit that follows it.
+- **Backtracking:** `task_journal {row}` reads one row in full; `branch_from {row}` starts a new
+  path from it with a pivot row. `files: "restore"` also puts the files back: the policy asks you,
+  the files as they are get pinned first (`<n>-before`), and it is refused while another agent in
+  the task is mid-turn. HEAD, the branch and the index are never touched.
 - **Promoting:** only jin does it, when a task is done: the merge cleanup's first step, or
   **Wrap up** on any task (reviews, scratch tasks, abandoned work). It reads the task's rows
   and its records (`task_memory`), and raises to long-term only what no record holds (the

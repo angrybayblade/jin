@@ -52,6 +52,7 @@ export const WORKSPACE_TOOLS: ReadonlySet<string> = new Set([
   "room_post",
   "journal",
   "task_journal",
+  "branch_from",
   "attach_pr",
   "task_prs",
 ]);

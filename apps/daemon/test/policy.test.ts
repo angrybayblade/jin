@@ -143,6 +143,9 @@ describe("the workspace tools", () => {
   test("jin's own are allowed, removing a task asks; another server's tool by the same server name is gated like any MCP tool", () => {
     expect(evaluate(workspaceToolId("room_post"), {}).decision).toBe("allow");
     expect(evaluate(workspaceToolId("remove_task"), {}).decision).toBe("ask");
+    // A new path keeping the files writes a journal row; putting them back changes them under you.
+    expect(evaluate(workspaceToolId("branch_from"), { row: 4, files: "keep" }).decision).toBe("allow");
+    expect(evaluate(workspaceToolId("branch_from"), { row: 4, files: "restore" })).toEqual({ decision: "ask", reason: "puts the task's files back as they were at #4 (how they are now is pinned first)" });
     expect(evaluate("mcp__workspace__send_email", {}).decision).toBe("ask");
     expect(evaluate("mcp__workspace__get_calendar", {}).decision).toBe("allow");
   });
