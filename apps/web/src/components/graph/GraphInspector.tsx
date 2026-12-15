@@ -39,7 +39,9 @@ const KIND = {
 
 const LANE_H = 64;
 const COL_W = 50;
-const TOP = 44;
+/** Above the first lane: room for the milestones' names, or just for an arc over its rows. */
+const TOP_NAMED = 30;
+const TOP_BARE = 12;
 const LABEL_W = 176;
 const R = 13;
 const NOT_JOURNALED = "Not journaled";
@@ -89,7 +91,7 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
   }, [all]);
   const replacedBy = useMemo(() => new Map(all.filter((e) => e.supersedes).map((e) => [e.supersedes!, e.id])), [all]);
 
-  const { nodes, edges, lanes, off, width, height } = useMemo(() => {
+  const { nodes, edges, lanes, off, top, width, height } = useMemo(() => {
     const shown = all
       .filter((e) => e.kind !== "summary")
       .filter((e) => showReplaced || (e.status ?? "active") === "active")
@@ -97,9 +99,10 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
       .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.at.localeCompare(b.at));
     const lanes = view.concerns.map((c) => c.name).filter((name) => shown.some((e) => e.concern === name));
     if (shown.some((e) => !e.concern)) lanes.push(NOT_JOURNALED);
+    const top = shown.some((e) => e.kind === "milestone") ? TOP_NAMED : TOP_BARE;
     const nodes: Node[] = shown.map((e, i) => {
       const lane = lanes.indexOf(e.concern ?? NOT_JOURNALED);
-      return { ...e, lane, x: i * COL_W + COL_W / 2 + 12, y: TOP + lane * LANE_H + LANE_H / 2 };
+      return { ...e, lane, x: i * COL_W + COL_W / 2 + 12, y: top + lane * LANE_H + LANE_H / 2 };
     });
     const here = new Set(nodes.map((n) => n.id));
     const bySeq = new Map(nodes.map((n) => [n.seq, n]));
@@ -118,7 +121,7 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
       if (last && nodes[i - 1]?.off) last.x2 = n.x + COL_W / 2;
       else off.push({ x1: n.x - COL_W / 2, x2: n.x + COL_W / 2 });
     });
-    return { nodes, edges, lanes, off, width: nodes.length * COL_W + 72, height: TOP + lanes.length * LANE_H + 16 };
+    return { nodes, edges, lanes, off, top, width: nodes.length * COL_W + 72, height: top + lanes.length * LANE_H + 16 };
   }, [all, view.concerns, showReplaced, showChanges]);
 
   const at = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
@@ -177,7 +180,7 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
             <div className="graph-plane" style={{ minHeight: `max(100%, ${height}px)` }}>
               <div className="graph-lanes" style={{ width: LABEL_W }}>
                 {lanes.map((name, i) => (
-                  <div key={name} className={`graph-lane-label${name === NOT_JOURNALED ? " is-quiet" : ""}`} style={{ top: TOP + i * LANE_H, height: LANE_H }} title={name}>
+                  <div key={name} className={`graph-lane-label${name === NOT_JOURNALED ? " is-quiet" : ""}`} style={{ top: top + i * LANE_H, height: LANE_H }} title={name}>
                     {name}
                   </div>
                 ))}
@@ -191,11 +194,11 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
                   ))}
                 </defs>
                 {lanes.map((name, i) => (
-                  <rect key={name} className={`graph-lane${i % 2 ? " is-odd" : ""}`} x={0} y={TOP + i * LANE_H} width={width} height={LANE_H} />
+                  <rect key={name} className={`graph-lane${i % 2 ? " is-odd" : ""}`} x={0} y={top + i * LANE_H} width={width} height={LANE_H} />
                 ))}
                 {off.map((b) => (
                   <g key={`off-${b.x1}`} className="graph-offband">
-                    <rect x={b.x1} y={TOP} width={b.x2 - b.x1} height={height - TOP - 16} />
+                    <rect x={b.x1} y={top} width={b.x2 - b.x1} height={height - top - 16} />
                     <text x={b.x1 + 4} y={height - 4}>
                       left behind
                     </text>
@@ -203,8 +206,8 @@ export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFil
                 ))}
                 {milestones.map((m) => (
                   <g key={`m-${m.id}`} className={`graph-milestone${related(m.id) ? "" : " is-dim"}`}>
-                    <line x1={m.x} x2={m.x} y1={TOP - 8} y2="100%" />
-                    <text x={m.x + 6} y={TOP - 14}>
+                    <line x1={m.x} x2={m.x} y1={top - 8} y2="100%" />
+                    <text x={m.x + 6} y={top - 14}>
                       {m.text.length > 28 ? `${m.text.slice(0, 27)}…` : m.text}
                     </text>
                   </g>
