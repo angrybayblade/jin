@@ -1,14 +1,13 @@
 "use client";
-import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Failed, Loading } from "@/components/States";
 import { branchJournal, getJournal } from "@/lib/actions";
 import type { JournalView } from "@/lib/daemon";
+import { FromEarlier } from "./FromEarlier";
 import { GraphInspector } from "./GraphInspector";
 
-/** A task's journal as a graph, kept fresh while the page is open (its agents keep writing). */
-export function TaskGraph({ taskId, back }: { taskId: string; back: string }) {
+/** A task's journal as a graph (its Graph tab), kept fresh while it shows (its agents keep writing). */
+export function TaskGraph({ taskId, onOpenFile }: { taskId: string; onOpenFile: (path: string) => void }) {
   const [view, setView] = useState<JournalView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(
@@ -44,18 +43,14 @@ export function TaskGraph({ taskId, back }: { taskId: string; back: string }) {
   );
   if (error && !view) return <Failed message={error} />;
   if (!view) return <Loading />;
-  const rows = view.concerns.reduce((n, c) => n + c.entries.length, 0);
+  const rows = view.concerns.reduce((n, c) => n + c.entries.filter((e) => e.kind !== "summary").length, 0);
   return (
     <GraphInspector
       view={view}
-      title={<>Graph · {taskId}</>}
-      meta={`${rows} checkpoints`}
+      title={`${rows} checkpoint${rows === 1 ? "" : "s"}`}
       onBranch={branch}
-      actions={
-        <Link className="button quiet small" href={back}>
-          <ArrowLeft size={13} /> Task
-        </Link>
-      }
+      onOpenFile={onOpenFile}
+      earlier={<FromEarlier taskId={taskId} />}
     />
   );
 }

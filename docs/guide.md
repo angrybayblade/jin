@@ -131,16 +131,23 @@ reading a thread is handed its rules first.
 - **Close** a thread when it is done, with an optional conclusion: it takes no new posts, and the
   conclusion goes in the task's journal as a decision, so a merge cleanup or **Wrap up** keeps it.
 
+### The graph
+
+The graph icon in the task's bar opens its journal as a tab: what the task's agents decided, did
+and found, in time order, a lane per concern. It shows what each row rests on, what replaced it,
+and what to revisit because it rests on something since replaced. Hover a row for its details; pick
+it to see what a change to it reaches, and to open the files it names.
+
+- **New path**: each row is also a checkpoint of the code, uncommitted files included. A new path
+  from a row keeps the files or puts them back as they were then (how they are now is pinned
+  first); the rows after it are left behind, faded, not deleted. Agents can do the same, and ask
+  you before any file goes back.
+- **From earlier tasks**, beside the graph while no row is picked: what long-term memory holds that
+  bears on this task. Add or remove picks; every agent in the task starts with them.
+
 ### The side panel
 
 - **Files**: the task's files, with an editor and diffs.
-- **Journal**: what the task's agents decided, did and found, grouped by concern. **Open as a
-  graph** shows it in time order, a lane per concern: what each row rests on, what replaced it, and
-  what to revisit because it rests on something since replaced. Hover a row for its details; pick
-  it to see what a change to it reaches. Each row is also a checkpoint of the code, uncommitted
-  files included. **New path** from a row keeps the files or puts them back as they were
-  then (how they are now is pinned first); the rows after it are left behind, faded, not deleted.
-  Agents can do the same, and ask you before any file goes back.
 - **Activity**: what the task follows: its PRs and issue (linked by themselves) and Slack threads,
   channels, Notion pages and docs you link. Open a PR or an issue to read its threads: review
   threads with their file and line, conversation comments and reviews' verdicts; a Linear

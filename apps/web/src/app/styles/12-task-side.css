@@ -1,4 +1,4 @@
-/* ------------------------------------------------------------------ task side panel: files | journal */
+/* ------------------------------------------------------------------ task side panel: files | activity */
 .task-side {
   display: flex;
   flex-direction: column;
@@ -7,7 +7,7 @@
   background: var(--canvas);
   border-left: 1px solid var(--line);
 }
-/* Files | Journal in the task's top bar: the active one keeps a tint. */
+/* Files | Activity in the task's top bar: the active one keeps a tint. */
 .task-side > * {
   flex: 1;
   min-height: 0;
@@ -23,12 +23,6 @@
 .side-switch .button.is-active {
   background: var(--hover);
   color: var(--ink);
-}
-.journal {
-  height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: var(--space-2) var(--space-2) var(--space-4);
 }
 .jr-concern {
   margin-bottom: 4px;
@@ -66,10 +60,6 @@
   text-overflow: ellipsis;
   font-weight: var(--weight-secondary);
 }
-.jr-concern.is-unjournaled .jr-name {
-  color: var(--secondary);
-  font-weight: normal;
-}
 .jr-count {
   flex: none;
   min-width: 16px;
@@ -80,13 +70,6 @@
   text-align: center;
   background: var(--hover);
   color: var(--secondary);
-}
-.jr-age {
-  flex: none;
-  font-size: 11px;
-  color: var(--secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .jr-concern ul {
   list-style: none;
@@ -168,12 +151,6 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-button.jr-ref {
-  cursor: pointer;
-}
-button.jr-ref:hover {
-  color: var(--ink);
 }
 
 /* Skills: tags beside each skill */
@@ -828,36 +805,7 @@ details[open] > .act-head .fg-chevron {
   padding: var(--space-2) var(--space-3);
 }
 
-/* Memory: a replaced or dropped entry stays in the journal, struck or faded; a kept one is long-term. */
-.jr-entry.is-superseded .jr-text {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-.jr-entry.is-dropped {
-  opacity: 0.5;
-}
-.jr-flag {
-  display: inline-block;
-  justify-self: start;
-  align-self: start;
-  width: fit-content;
-  margin: 2px 0 0;
-  padding: 0 5px;
-  border-radius: var(--radius-control);
-  background: var(--hover);
-  color: var(--secondary);
-  font-size: 11px;
-  vertical-align: 1px;
-}
-.jr-flag.is-kept {
-  background: var(--accent-tint);
-  color: var(--ink);
-}
-.jr-entry.is-summary .jr-kind {
-  color: var(--accent, var(--ink));
-}
-
-/* From earlier tasks: the task's pre-context, above its own concerns. */
+/* From earlier tasks: the task's pre-context, in the graph's overview. */
 .jr-earlier-refresh {
   margin-left: auto;
 }
@@ -911,14 +859,6 @@ details[open] > .act-head .fg-chevron {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.jr-graph {
-  justify-self: start;
-  margin-bottom: var(--space-2);
-}
-.jr-flag.is-stale {
-  color: var(--state-failed);
-  background: var(--state-failed-tint);
 }
 .jr-entry.is-milestone .jr-kind {
   color: var(--state-done);

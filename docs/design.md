@@ -294,7 +294,7 @@ One table, `memory`, holds every memory artifact; a task's journal is its rows.
 - **Reading:** nothing long-term is loaded wholesale. Each task's **pre-context** is picked by a
   small model from the workspace's long-term rows (candidates: rows covering the task's words,
   then recent decisions) and stored as links (`task_context`), never copies; every agent in the
-  task starts with it, and you add or remove picks in the task's journal. Beyond that, agents
+  task starts with it, and you add or remove picks in the task's graph. Beyond that, agents
   search with `memory_search` (full-text, SQLite FTS5).
 - **Never stored:** Slack, Linear, Notion or GitHub content; only facts drawn from them, with
   their ids (`github:org/repo#n`, `linear:ID`), resolved live when read.

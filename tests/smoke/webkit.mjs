@@ -48,12 +48,23 @@ await visit("home", "/", {
 await visit("task page: every side panel", `/t/${TASK}`, {
   check: async (page, fail) => {
     await page.locator(".task-tabs").waitFor({ timeout: 20_000 });
-    for (const panel of ["Journal", "Activity", "Files"]) {
+    for (const panel of ["Activity", "Files"]) {
       await page.locator(`.side-switch [aria-label="${panel}"]`).click();
       await page.waitForTimeout(600);
       if (!(await count(page, ".task-side"))) fail(`the ${panel} panel did not show`);
       if (/couldn.t load/i.test(await page.evaluate(() => document.body.innerText))) fail(`the ${panel} panel broke the page`);
     }
+  },
+});
+
+await visit("task page: the graph is a tab", `/t/${TASK}`, {
+  check: async (page, fail) => {
+    await page.locator(".task-tabs").waitFor({ timeout: 20_000 });
+    const tab = page.locator(".task-tabs .term-tab", { hasText: "Graph" });
+    for (let i = 0; i < 2; i++) await page.locator('.task-bar [aria-label="Show graph"]').click();
+    await page.locator(".task-body .graph-page").waitFor({ timeout: 10_000 }).catch(() => fail("the graph did not show"));
+    if ((await tab.count()) !== 1) fail("the graph is not one tab");
+    if (!(await count(page, ".graph-inspector .jr-earlier"))) fail("the graph does not show what earlier tasks kept");
   },
 });
 

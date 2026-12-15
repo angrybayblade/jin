@@ -72,7 +72,8 @@ function reach(start: string, next: (id: string) => string[]): Set<string> {
   return out;
 }
 
-export function GraphInspector({ view, title, meta, actions, onBranch }: { view: JournalView; title: ReactNode; meta?: ReactNode; actions?: ReactNode; onBranch?: OnBranch }) {
+/** `earlier`: what earlier tasks kept that bears on this one, under the overview (nothing picked). */
+export function GraphInspector({ view, title, meta, earlier, onBranch, onOpenFile }: { view: JournalView; title: ReactNode; meta?: ReactNode; earlier?: ReactNode; onBranch?: OnBranch; onOpenFile?: (path: string) => void }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [showReplaced, setShowReplaced] = useState(true);
   const [showChanges, setShowChanges] = useState(false);
@@ -165,7 +166,6 @@ export function GraphInspector({ view, title, meta, actions, onBranch }: { view:
           <label className="graph-toggle">
             <input type="checkbox" checked={showChanges} onChange={(e) => setShowChanges(e.target.checked)} /> Not journaled
           </label>
-          {actions}
         </div>
       </header>
       <div className="graph-body">
@@ -251,9 +251,9 @@ export function GraphInspector({ view, title, meta, actions, onBranch }: { view:
         {hover && at.has(hover.id) && <HoverCard e={at.get(hover.id)!} box={hover.box} byId={byId} restingOn={restingOn} replacedBy={replacedBy} />}
         <aside className="graph-inspector" aria-label="Inspector" data-scroll="y">
           {sel ? (
-            <Inspect key={sel.id} e={sel} byId={byId} restingOn={restingOn} replacedBy={replacedBy} rippled={down.size} onPick={setPicked} onClose={() => setPicked(null)} onBranch={onBranch} />
+            <Inspect key={sel.id} e={sel} byId={byId} restingOn={restingOn} replacedBy={replacedBy} rippled={down.size} onPick={setPicked} onClose={() => setPicked(null)} onBranch={onBranch} onOpenFile={onOpenFile} />
           ) : (
-            <Overview all={all} stale={stale} byId={byId} onPick={setPicked} />
+            <Overview all={all} stale={stale} byId={byId} onPick={setPicked} earlier={earlier} />
           )}
         </aside>
       </div>
@@ -363,7 +363,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Inspect({ e, byId, restingOn, replacedBy, rippled, onPick, onClose, onBranch }: { e: JournalEntry; byId: Map<string, JournalEntry>; restingOn: Map<string, string[]>; replacedBy: Map<string, string>; rippled: number; onPick: (id: string) => void; onClose: () => void; onBranch?: OnBranch }) {
+function Inspect({ e, byId, restingOn, replacedBy, rippled, onPick, onClose, onBranch, onOpenFile }: { e: JournalEntry; byId: Map<string, JournalEntry>; restingOn: Map<string, string[]>; replacedBy: Map<string, string>; rippled: number; onPick: (id: string) => void; onClose: () => void; onBranch?: OnBranch; onOpenFile?: (path: string) => void }) {
   const { Icon, label } = KIND[e.kind];
   const status = e.status ?? "active";
   const rows = (ids: string[] | undefined) => (ids ?? []).map((id) => byId.get(id)).filter((x): x is JournalEntry => Boolean(x));
@@ -424,7 +424,14 @@ function Inspect({ e, byId, restingOn, replacedBy, rippled, onPick, onClose, onB
           <ul className="gi-refs">
             {e.refs.map((r) => (
               <li key={`${r.type}:${r.text}`}>
-                <span className="gi-ref-type">{r.type}</span> <span title={r.text}>{r.text}</span>
+                <span className="gi-ref-type">{r.type}</span>{" "}
+                {r.type === "file" && onOpenFile ? (
+                  <button type="button" className="gi-file" title={`Open ${r.text}`} onClick={() => onOpenFile(r.text)}>
+                    {r.text}
+                  </button>
+                ) : (
+                  <span title={r.text}>{r.text}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -508,7 +515,7 @@ function NewPath({ e, onBranch }: { e: JournalEntry; onBranch: OnBranch }) {
   );
 }
 
-function Overview({ all, stale, byId, onPick }: { all: JournalEntry[]; stale: JournalEntry[]; byId: Map<string, JournalEntry>; onPick: (id: string) => void }) {
+function Overview({ all, stale, byId, onPick, earlier }: { all: JournalEntry[]; stale: JournalEntry[]; byId: Map<string, JournalEntry>; onPick: (id: string) => void; earlier?: ReactNode }) {
   const live = all.filter((e) => e.concern && (e.status ?? "active") === "active" && !e.off);
   const back = all.filter(wentBack).filter((e) => !e.off).sort((a, b) => a.seq! - b.seq!).at(-1);
   const left = all.filter((e) => e.off && e.concern).length;
@@ -516,6 +523,8 @@ function Overview({ all, stale, byId, onPick }: { all: JournalEntry[]; stale: Jo
   const milestone = live.filter((e) => e.kind === "milestone").sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).at(-1);
   const since = milestone ? live.filter((e) => (e.seq ?? 0) > (milestone.seq ?? 0)).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)) : [];
   const replaced = all.filter((e) => e.status === "superseded").length;
+  // Wrapping the task up writes one: not a checkpoint, so not on the graph.
+  const summary = all.filter((e) => e.kind === "summary" && (e.status ?? "active") === "active").sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   return (
     <div className="gi">
       <header className="gi-head">
@@ -524,6 +533,11 @@ function Overview({ all, stale, byId, onPick }: { all: JournalEntry[]; stale: Jo
       <p className="meta">
         {[plural(count("decision"), "decision"), plural(count("found"), "finding"), `${count("done")} done`, plural(count("milestone"), "milestone"), plural(count("pivot"), "pivot"), replaced ? `${replaced} replaced` : ""].filter(Boolean).join(" · ")}
       </p>
+      {summary && (
+        <Section title="Summary">
+          <p className="gi-summary">{summary.text}</p>
+        </Section>
+      )}
       {back && (
         <Section title="Latest new path">
           <RowLink e={back} onPick={onPick} />
@@ -546,6 +560,7 @@ function Overview({ all, stale, byId, onPick }: { all: JournalEntry[]; stale: Jo
           <p className="meta">Nothing rests on a replaced row.</p>
         )}
       </Section>
+      {earlier}
       <Section title="Exploring it">
         <p className="meta">Pick a row: what it rests on lights up in ink, what rests on it (where a change ripples) in copper. ← → step through the rows, Esc clears. Any row can start a new path, its files kept or put back. The legend under the graph says what each mark means.</p>
       </Section>
@@ -600,7 +615,7 @@ function Legend() {
     { key: <EdgeKey kind="back" />, label: "New path", hint: "from a row to the one starting a path from it" },
   ];
   return (
-    <footer className="graph-legend" aria-label="Legend">
+    <footer className="graph-legend" aria-label="Legend" data-scroll="y">
       <svg width={0} height={0} aria-hidden style={{ position: "absolute" }}>
         <defs>
           {(["rests", "up", "down", "broken", "back"] as const).map((k) => (

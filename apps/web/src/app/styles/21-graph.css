@@ -4,8 +4,10 @@
   display: flex;
   flex-direction: column;
   flex: 1;
+  height: 100%;
   min-width: 0;
   min-height: 0;
+  container: graph / inline-size;
 }
 .graph-tools {
   display: flex;
@@ -438,6 +440,9 @@
 /* The legend under the graph: every mark, drawn as the graph draws it. */
 .graph-legend {
   flex: none;
+  /* Never more than this of the pane: in a narrow or short one it scrolls, and the graph stays in view. */
+  max-height: 36%;
+  overflow-y: auto;
   display: grid;
   gap: 4px;
   padding: var(--space-2) var(--space-4);
@@ -605,4 +610,33 @@
 }
 .graph-card-ties .is-stale :is(dt, dd) {
   color: var(--state-failed);
+}
+/* A file a row names opens as a tab. */
+.gi-file {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.gi-file:hover {
+  text-decoration: underline;
+}
+.gi-summary {
+  margin: 0;
+  font-size: var(--type-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* A tab beside the side panel can be narrow: the inspector goes under the graph. */
+@container graph (max-width: 760px) {
+  .graph-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .graph-inspector {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
 }

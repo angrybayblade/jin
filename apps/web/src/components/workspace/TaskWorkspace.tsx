@@ -1,7 +1,7 @@
 "use client";
 import { Empty, Failed, Loading } from "@/components/States";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { Activity, Archive, ArchiveRestore, ClipboardCopy, File, FileText, FolderTree, GitCompare, GitPullRequest, MoreHorizontal, NotebookPen, PanelRightClose, Users, UserPlus, Square, Trash2, GitFork, PanelRightOpen, Pencil, Play, Plus, RotateCcw, SquareTerminal, X, XCircle } from "lucide-react";
+import { Activity, Archive, ArchiveRestore, ClipboardCopy, File, FileText, FolderTree, GitCompare, GitPullRequest, MoreHorizontal, Network, PanelRightClose, Users, UserPlus, Square, Trash2, GitFork, PanelRightOpen, Pencil, Play, Plus, RotateCcw, SquareTerminal, X, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { archivedTerminals, listAgents, clearRoom, renameRoom, closeTerminal, createTaskDoc, docTab, getRoom, listDocs, roomAgentAction, roomStatus, relabelTaskDoc, renameDoc, openTerminal, readFile, restartTerminal, startTerminal, updateTerminal, writeFile } from "@/lib/actions";
@@ -28,6 +28,7 @@ import { TaskLabel, TaskPRBadges } from "./TaskPRs";
 import { DiffView } from "./DiffView";
 import { base, defineTheme, language } from "./monaco";
 import { TerminalView } from "./TerminalView";
+import { TaskGraph } from "@/components/graph/TaskGraph";
 import { RoomPanel } from "./RoomPanel";
 import { Boundary } from "../Boundary";
 
@@ -50,7 +51,7 @@ interface Doc {
   error?: string;
 }
 
-/** Tab keys: "t:<terminal id>", "f:<file path>", or "changes". */
+/** Tab keys: "t:<terminal id>", "f:<file path>", "graph" or "changes". */
 type Key = string;
 const termKey = (id: string) => `t:${id}`;
 const fileKey = (p: string) => `f:${p}`;
@@ -112,18 +113,19 @@ export function TaskWorkspace({
   const [files, setFiles] = useState<string[]>([]);
   const [docs, setDocs] = useState<Record<string, Doc>>({});
   const [changesOpen, setChangesOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
   // jin docs open as tabs (the task's own docs, made from "+"): their ids, what each needs, their titles.
   const [docTabs, setDocTabs] = useState<string[]>([]);
   const [docData, setDocData] = useState<Record<string, DocTab>>({});
   const [docTitles, setDocTitles] = useState<Record<string, string>>({});
   // The task's agent room is always a tab (one room per task).
   const roomOpen = true;
-  // The right panel shows files or the work journal (remembered across tasks).
+  // The right panel shows files or activity (remembered across tasks).
   const [side, setSideState] = useState<SideTab>("files");
   useEffect(() => {
     try {
       const t = localStorage.getItem("jin-task-side");
-      if (t === "files" || t === "journal" || t === "activity") setSideState(t);
+      if (t === "files" || t === "activity") setSideState(t);
     } catch {}
   }, []);
   const setSide = (t: SideTab) => {
@@ -164,7 +166,7 @@ export function TaskWorkspace({
     } catch {}
   }, [filesKey, activeKey, files, docTabs, active]);
 
-  const tabs: Key[] = [...terms.map((t) => termKey(t.id)), ...(roomOpen ? ["room"] : []), ...docTabs.map(docKey), ...files.map(fileKey), ...(changesOpen ? ["changes"] : [])];
+  const tabs: Key[] = [...terms.map((t) => termKey(t.id)), ...(roomOpen ? ["room"] : []), ...docTabs.map(docKey), ...files.map(fileKey), ...(graphOpen ? ["graph"] : []), ...(changesOpen ? ["changes"] : [])];
   const current: Key | null = active && tabs.includes(active) ? active : (tabs[0] ?? null);
   const currentTerm = current?.startsWith("t:") ? (terms.find((t) => termKey(t.id) === current) ?? null) : null;
   const currentFile = current?.startsWith("f:") ? current.slice(2) : null;
@@ -437,6 +439,10 @@ export function TaskWorkspace({
     setChangesOpen(true);
     setActive("changes");
   }, []);
+  const showGraph = useCallback(() => {
+    setGraphOpen(true);
+    setActive("graph");
+  }, []);
 
   // Load a file the first time its tab is shown.
   useEffect(() => {
@@ -486,6 +492,9 @@ export function TaskWorkspace({
       if (current === "changes") {
         leave("changes");
         setChangesOpen(false);
+      } else if (current === "graph") {
+        leave("graph");
+        setGraphOpen(false);
       } else if (current.startsWith("f:")) closeFile(current.slice(2));
       else {
         const t = terms.find((x) => termKey(x.id) === current);
@@ -509,6 +518,7 @@ export function TaskWorkspace({
       const d = (e as CustomEvent<{ taskId: string; tab?: string }>).detail;
       if (d.taskId !== taskId) return;
       if (d.tab === "diff") showChanges();
+      else if (d.tab === "graph") showGraph();
       else if (d.tab === "editor" && files.length) setActive(fileKey(files.at(-1)!));
       else if (d.tab === "terminal") {
         const shell = terms.filter((t) => t.kind === "shell").at(-1);
@@ -524,7 +534,7 @@ export function TaskWorkspace({
       window.removeEventListener("jin:new-tab", onNew);
       window.removeEventListener("jin:show-pane-tab", onShow);
     };
-  }, [taskId, openFile, showChanges, create, files, terms]);
+  }, [taskId, openFile, showChanges, showGraph, create, files, terms]);
 
   // The tab switcher (⌘E) lists every tab and can bring one to front.
   const owner = `task:${scope}`;
@@ -671,6 +681,13 @@ export function TaskWorkspace({
               </div>
             );
           })}
+          {graphOpen && (
+            <div role="tab" tabIndex={0} aria-selected={current === "graph"} className={`term-tab ${current === "graph" ? "is-active" : ""}`} onClick={() => (setActive("graph"), toBody())}>
+              <Network size={13} className="tab-icon" />
+              <span className="term-tab-name">Graph</span>
+              {closeButton("graph", "Graph", () => (leave("graph"), setGraphOpen(false)), "Close")}
+            </div>
+          )}
           {changesOpen && (
             <div role="tab" tabIndex={0} aria-selected={current === "changes"} className={`term-tab ${current === "changes" ? "is-active" : ""}`} onClick={() => (setActive("changes"), toBody())}>
               <GitCompare size={13} className="tab-icon" />
@@ -695,13 +712,13 @@ export function TaskWorkspace({
             <button type="button" role="tab" aria-selected={side === "files"} className={`button quiet icon-only${side === "files" ? " is-active" : ""}`} onClick={() => setSide("files")} title="Files" aria-label="Files">
               <FolderTree size={14} />
             </button>
-            <button type="button" role="tab" aria-selected={side === "journal"} className={`button quiet icon-only${side === "journal" ? " is-active" : ""}`} onClick={() => setSide("journal")} title="Journal: what Claude Code decided and did" aria-label="Journal">
-              <NotebookPen size={14} />
-            </button>
             <button type="button" role="tab" aria-selected={side === "activity"} className={`button quiet icon-only${side === "activity" ? " is-active" : ""}`} onClick={() => setSide("activity")} title="Activity: its PRs, issue, and the Slack threads and Notion pages it follows" aria-label="Activity">
               <Activity size={14} />
             </button>
           </div>
+          <button type="button" className="button quiet icon-only" onClick={showGraph} title="Graph: what the task's agents decided, did and found" aria-label="Show graph">
+            <Network size={14} />
+          </button>
           <button type="button" className="button quiet icon-only" onClick={showChanges} title="Changes: the task's uncommitted diff" aria-label="Show changes">
             <GitCompare size={14} />
           </button>
@@ -718,6 +735,7 @@ export function TaskWorkspace({
             const r = e.currentTarget.getBoundingClientRect();
             openContextMenu({ clientX: r.right - 220, clientY: r.bottom + 4 }, [
               { header: `${taskId} · ${subtitle}` },
+              { label: "Graph", icon: Network, hint: "decisions and checkpoints", run: () => (showGraph(), toBody()) },
               { label: "Changes", icon: GitCompare, hint: "uncommitted diff", run: () => (showChanges(), toBody()) },
               { label: `New ${agentLabel} session`, icon: Plus, run: () => (void create("agent"), toBody()) },
               { label: "New terminal", icon: SquareTerminal, run: () => (void create("shell"), toBody()) },
@@ -734,12 +752,11 @@ export function TaskWorkspace({
       </header>
       <div className="phone-switch task-phone-switch" role="tablist" aria-label="Task panes">
         <button type="button" role="tab" aria-selected={phonePane === "left"} className={phonePane === "left" ? "is-active" : ""} onClick={toBody}>
-          {currentFile ? "Editor" : current === "changes" ? "Changes" : "Terminal"}
+          {currentFile ? "Editor" : current === "changes" ? "Changes" : current === "graph" ? "Graph" : "Terminal"}
         </button>
         {(
           [
             ["files", "Files"],
-            ["journal", "Journal"],
             ["activity", "Activity"],
           ] as const
         ).map(([t, label]) => (
@@ -749,7 +766,7 @@ export function TaskWorkspace({
         ))}
       </div>
 
-      <Panes id="task" defaultSplit={80} minLeft={480} minRight={180} toggle={false} labels={["The task", "Files, journal and activity"]} phone={phonePane} onPhone={setPhonePane} phoneSwitch={false} left={<div className="task-body">
+      <Panes id="task" defaultSplit={80} minLeft={480} minRight={180} toggle={false} labels={["The task", "Files and activity"]} phone={phonePane} onPhone={setPhonePane} phoneSwitch={false} left={<div className="task-body">
         {currentTerm ? (
           running(currentTerm) ? (
             <Boundary label="The terminal" resetKey={currentTerm.id}>
@@ -820,6 +837,10 @@ export function TaskWorkspace({
             <RoomPanel key={`${scope}:${roomEpoch}`} taskId={taskId} intent={roomIntent} onOpenDoc={openDocTab} onOpenChanges={showChanges} onOpenFile={openFile} onSeen={seeRoom} tabs={terms.filter((t) => t.kind === "agent" && !t.archived).map((t) => ({ id: t.id, title: t.title, agent: t.agent ?? "claude" }))} />
             </Boundary>
           </div>
+        ) : current === "graph" ? (
+          <Boundary label="The graph" resetKey={scope}>
+            <TaskGraph taskId={taskId} onOpenFile={openFile} />
+          </Boundary>
         ) : current === "changes" ? (
           <Boundary label="The changes" resetKey={scope}>
             <DiffView taskId={taskId} active />
@@ -827,7 +848,7 @@ export function TaskWorkspace({
         ) : (
           error ? <Failed place="pane" message={error} /> : <Empty place="pane" title="Nothing open">Open an agent session or a terminal with +, the agent room, or a file from the tree.</Empty>
         )}
-      </div>} right={<Boundary label={side === "files" ? "Files" : side === "journal" ? "The journal" : "Activity"} resetKey={`${scope}:${side}`}><TaskSidePanel tab={side} taskId={taskId} openPath={currentFile} onOpen={(p) => (openFile(p), toBody())} /></Boundary>} />
+      </div>} right={<Boundary label={side === "files" ? "Files" : "Activity"} resetKey={`${scope}:${side}`}><TaskSidePanel tab={side} taskId={taskId} openPath={currentFile} onOpen={(p) => (openFile(p), toBody())} /></Boundary>} />
     </section>
   );
 }

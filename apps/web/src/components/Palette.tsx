@@ -4,7 +4,7 @@ import {
   ArrowRight,
   Bell,
   File,
-  GitCompare,
+  GitCompare, Network,
   Inbox,
   Layers,
   Monitor,
@@ -107,6 +107,7 @@ export function Palette({ tasks }: { tasks: (Task & { machine: string; machineLa
         { id: "task:shell", title: "New terminal", detail: taskId, icon: SquareTerminal, run: () => void window.dispatchEvent(new CustomEvent("jin:new-tab", { detail: { taskId, kind: "shell" } })) },
         { id: "task:find", title: "Find file…", detail: "⌘P", icon: File, run: () => openMode("files") },
         { id: "task:search", title: "Search in files…", detail: "⌘⇧F", icon: Search, run: () => openMode("search") },
+        { id: "task:graph", title: "Show graph", detail: "the task's decisions as a tab", icon: Network, run: () => void window.dispatchEvent(new CustomEvent("jin:show-pane-tab", { detail: { taskId, tab: "graph" } })) },
         { id: "task:diff", title: "Show changes", detail: "the task's diff as a tab", icon: GitCompare, run: () => void window.dispatchEvent(new CustomEvent("jin:show-pane-tab", { detail: { taskId, tab: "diff" } })) },
       );
     }

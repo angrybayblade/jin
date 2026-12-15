@@ -59,11 +59,11 @@
   stays there), plus a one- or two-line summary that points to the task's records by id; agents
   never promote. Long-term
   memory lives on the home, scoped by workspace. Each task starts with what earlier tasks kept
-  that bears on it (picked by a small model, shown under "From earlier tasks" in its journal),
+  that bears on it (picked by a small model, shown under "From earlier tasks" in its graph),
   and agents search the rest with `memory_search`. A **Memory** page (machine menu) lists,
   searches, rewords and forgets what was kept. Replaced and dropped journal entries stay, marked.
 - **A task's decisions as a graph, and going back on them.** Journal rows are numbered, name what
-  they rest on, and gain two kinds: milestones and pivots. **Open as a graph** in the journal shows them by
+  they rest on, and gain two kinds: milestones and pivots. The **Graph** tab shows them by
   concern over time, with what was replaced and what to revisit because of it. Every row is a
   checkpoint of the task's code, uncommitted files included: you or an agent can start a new path
   from an earlier row, keeping the files or putting them back as they were (an agent asks you
