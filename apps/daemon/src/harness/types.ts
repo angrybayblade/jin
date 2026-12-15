@@ -36,6 +36,8 @@ export interface HarnessRun {
   model?: string;
   /** Reasoning effort; the model's default when unset. */
   effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Fast mode on or off, for a harness that has one (Codex); its own setting when unset. A model without it runs at its usual speed. */
+  fast?: boolean;
   /** Appended to the agent's system prompt: what this chat is for. */
   instructions?: string;
   /** Hold the first message until the user's claude.ai connectors (Gmail, Slack...) have connected. */

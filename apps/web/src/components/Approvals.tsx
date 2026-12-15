@@ -23,7 +23,7 @@ export function approvalCommand(a: Asked): string {
  * One pending decision, compact: its action mark, its title on one line, the decision and a
  * chevron at the end. Opened, the exact command shows below that line, across the row.
  */
-export function ApprovalRow({ id, tool, title, command, actions }: { id?: string; tool: string; title: string; command: string; actions: ReactNode }) {
+export function ApprovalRow({ id, tool, title, command, what = "command", actions }: { id?: string; tool: string; title: string; command: string; /** What opening the row shows. */ what?: string; actions: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <li className={`approval-row${open ? " is-open" : ""}`} data-approval-id={id}>
@@ -34,7 +34,7 @@ export function ApprovalRow({ id, tool, title, command, actions }: { id?: string
         </div>
       </div>
       {actions}
-      <button type="button" className="approval-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? "Hide the command" : "Show the command"} title={open ? "Hide the command" : "Show the command"}>
+      <button type="button" className="approval-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the ${what}`} title={`${open ? "Hide" : "Show"} the ${what}`}>
         <ChevronDown size={14} />
       </button>
       {open && <code className="approval-command">{command}</code>}

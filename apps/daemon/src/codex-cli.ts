@@ -95,7 +95,7 @@ export async function codexModels(): Promise<ModelInfo[]> {
     let cursor: string | null = null;
     do {
       const page: { data?: CodexModel[]; nextCursor?: string | null } = await server.request("model/list", { cursor });
-      for (const m of page.data ?? []) if (!m.hidden) out.push({ id: m.model, label: m.displayName || m.model, efforts: knownEfforts((m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort)) });
+      for (const m of page.data ?? []) if (!m.hidden) out.push({ id: m.model, label: m.displayName || m.model, efforts: knownEfforts((m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort)), ...(m.serviceTiers?.some((t) => t.id === CODEX_FAST) ? { fast: true } : {}) });
       cursor = page.nextCursor ?? null;
     } while (cursor);
     return out;
@@ -105,11 +105,15 @@ export async function codexModels(): Promise<ModelInfo[]> {
   }
 }
 
+/** Codex's service tier for its fast mode. */
+export const CODEX_FAST = "priority";
+
 interface CodexModel {
   model: string;
   displayName?: string;
   hidden?: boolean;
   supportedReasoningEfforts?: { reasoningEffort: string }[];
+  serviceTiers?: { id: string }[];
 }
 
 export function codexLaunch(config: Config, binDir?: string, trust: typeof trustCodexHooks = trustCodexHooks): AgentLaunch {

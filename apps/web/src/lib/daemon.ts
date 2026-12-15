@@ -257,6 +257,8 @@ export interface ModelInfo {
   label: string;
   earlier?: boolean;
   efforts?: Effort[];
+  /** It has a fast mode. */
+  fast?: boolean;
 }
 
 /** A coding agent on a machine with the models it lists itself (none: not installed, not signed in, or it did not say). */
@@ -920,6 +922,8 @@ export interface RoomMessage {
     | { kind: "ran"; commands: { command: string; ok: boolean }[] }
     /** Who jin's router sent a message that named nobody to (maybe nobody), and why; failed: it could not tell. */
     | { kind: "routed"; agents: string[]; why: string; failed?: boolean }
+    /** Agents this agent's message names: they take a turn on it once you approve. */
+    | { kind: "invoke"; agents: string[]; state: "pending" | "approved" | "declined" }
     /** Tagged by the user: a file in the task, or a PR, issue or jin task. */
     | { kind: "file"; path: string }
     | { kind: "mention"; what: "pr" | "issue" | "task"; label: string; title: string | null; url: string | null; state: string | null }
@@ -942,6 +946,18 @@ export interface RoomApproval {
   action: { tool: string; input: Record<string, unknown> };
   reason: string;
   createdAt: string;
+}
+
+/** An agent's message asking for other agents' turns, waiting on you. */
+export interface RoomRequest {
+  seq: number;
+  thread: number;
+  author: string;
+  authorName: string;
+  authorHandle: string | null;
+  agents: string[];
+  text: string;
+  at: string;
 }
 
 /** A room thread: #1 General, or one you opened, with what may and may not be discussed in it. */
@@ -981,16 +997,20 @@ export interface RoomState {
   lastSeq: number;
   approvals: RoomApproval[];
   questions?: RoomQuestion[];
+  /** Turns agents asked other agents for, waiting on you. */
+  requests?: RoomRequest[];
   /** Whether a message that names nobody goes to the agents a small model picks (null: jin has no router). */
   routing?: boolean | null;
   /** The harness and model that pick (null: Claude's small default), and your own rules for who takes what. */
   routingHarness?: AgentId | null;
   routingModel?: string | null;
+  /** Route in fast mode, where the model has one. */
+  routingFast?: boolean;
   routingRules?: string;
 }
 
 /** How a room routes a message that names nobody. */
-export type RoomRouting = Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingRules">;
+export type RoomRouting = Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingFast" | "routingRules">;
 
 /** What you set on an agent's profile. */
 export interface RoomProfile {

@@ -24,9 +24,12 @@ import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, ta
  *
  * - The room holds threads (room-threads.ts): #1 General, and the ones you open, each with what
  *   may and may not be discussed in it. Terminal tabs you add take part too, through jin's tools.
- * - Agents are reactive: one runs only when you @-mention it, in a thread; nobody wakes anybody.
- *   A message of yours that names nobody goes to the agents a small model picks (maybe nobody),
- *   unless the room's routing is off; the agents' own messages are never routed.
+ * - Agents are reactive: one runs only when you @-mention it, in a thread. A message of yours that
+ *   names nobody goes to the agents a small model picks (maybe nobody), unless the room's routing
+ *   is off; the agents' own messages are never routed.
+ * - An agent (or a tab) that @-mentions another asks you to let it take a turn on that message: it
+ *   runs once you approve. Every such step asks, so agents never set each other off on their own.
+ *   The request is kept on the message (a "invoke" ref), so it outlives a restart of jin.
  * - An agent is handed that thread's messages it has not read, and of the other agents only their
  *   final message, with what that turn did (its hand-off: files changed, docs made or touched,
  *   checks run): never their reasoning or tool calls. The room tools read more on request.
@@ -110,6 +113,8 @@ export type RoomRef =
   | { kind: "ran"; commands: { command: string; ok: boolean }[] }
   /** Who jin's router sent a message that named nobody to (maybe nobody), and why; failed: it could not tell. */
   | { kind: "routed"; agents: string[]; why: string; failed?: boolean }
+  /** Agents this agent's (or tab's) message names: they take a turn on it once you approve. */
+  | { kind: "invoke"; agents: string[]; state: "pending" | "approved" | "declined" }
   /** A PR, issue or jin task the user tagged (@platform#133, @PLEN-1334), as jin resolved it. */
   | { kind: "mention"; what: Mention["kind"]; label: string; title: string | null; url: string | null; state: string | null };
 
@@ -169,6 +174,19 @@ export function tagsIn(text: string): { docs: string[]; files: string[] } {
 /** How much of a tagged doc an agent is handed with the message (its doc tools read the rest). */
 const DOC_EXCERPT = 4000;
 
+/** An agent's message asking for other agents' turns, waiting on you. */
+export interface RoomRequest {
+  /** The message that names them. */
+  seq: number;
+  thread: number;
+  author: string;
+  authorName: string;
+  authorHandle: string | null;
+  agents: string[];
+  text: string;
+  at: string;
+}
+
 type DocRef = Extract<RoomRef, { kind: "doc" }>;
 
 /** A worktree's state, to tell what a turn changed: its commit, and each changed file's status, size and time. */
@@ -223,6 +241,8 @@ export interface RoomState {
   lastSeq: number;
   /** Actions an agent waits on you for. */
   approvals: (Pick<Approval, "id" | "action" | "reason" | "createdAt"> & { agentId: string })[];
+  /** Turns agents asked other agents for, in any open thread, waiting on you. */
+  requests: RoomRequest[];
   /** Questions an agent asked you mid-turn, waiting on your answers. */
   questions: (Pick<Question, "id" | "questions" | "createdAt"> & { agentId: string })[];
   /** Whether a message that names nobody is routed to the agents a small model picks (null: jin has no router here). */
@@ -230,6 +250,8 @@ export interface RoomState {
   /** The harness and model that pick (null: Claude's small default), and your own rules for who takes what. */
   routingHarness: AgentId | null;
   routingModel: string | null;
+  /** Route in fast mode, where the model has one. */
+  routingFast: boolean;
   routingRules: string;
 }
 
@@ -351,6 +373,8 @@ export interface RoomDeps {
   taskTools?: (taskId: string) => WorkspaceTool[];
   /** Picks the agents for a message of yours that names nobody (a small model); absent: nobody runs. */
   route?: RoomRouter;
+  /** An agent asked for another's turn: you are told (it waits on you). */
+  onRequest?: (taskId: string, r: RoomRequest) => void;
   /** What an agent that picked no harness runs on: this machine's default agent. */
   defaultHarness?: () => AgentId;
 }
@@ -695,6 +719,7 @@ export class Rooms {
             .filter((p) => bySession.has(p.sessionId))
             .map((p) => ({ id: p.id, action: p.action, reason: p.reason, createdAt: p.createdAt, agentId: bySession.get(p.sessionId)! }))
         : [],
+      requests: this.requests(taskId),
       questions: this.deps.sessions
         .questions()
         .filter((q) => bySession.has(q.sessionId))
@@ -709,7 +734,7 @@ export class Rooms {
     if (!row) return { working: 0, waiting: 0, lastSeq: 0, name: null };
     const views = this.agents(taskId).map((a) => this.view(a));
     const lastSeq = (this.db.query("select coalesce(max(seq), 0) as n from room_messages where task_id = ? and kind = 'message'").get(taskId) as { n: number }).n;
-    return { working: views.filter((a) => a.state === "running" || a.state === "queued").length, waiting: views.filter((a) => a.state === "waiting_approval").length, lastSeq, name: row.name };
+    return { working: views.filter((a) => a.state === "running" || a.state === "queued").length, waiting: views.filter((a) => a.state === "waiting_approval").length + this.requests(taskId).length, lastSeq, name: row.name };
   }
 
   /** The room's agents mid-turn (running, queued or waiting on an approval), as @handles. */
@@ -728,17 +753,18 @@ export class Rooms {
     return this.status(taskId);
   }
 
-  private routing(taskId: string): Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingRules"> {
-    const r = this.db.query("select routing, routing_harness, routing_model, routing_rules from rooms where task_id = ?").get(taskId) as { routing: number; routing_harness: AgentId | null; routing_model: string | null; routing_rules: string } | null;
-    return { routing: this.deps.route ? Boolean(r?.routing) : null, routingHarness: r?.routing_harness ?? null, routingModel: r?.routing_model ?? null, routingRules: r?.routing_rules ?? "" };
+  private routing(taskId: string): Pick<RoomState, "routing" | "routingHarness" | "routingModel" | "routingFast" | "routingRules"> {
+    const r = this.db.query("select routing, routing_harness, routing_model, routing_fast, routing_rules from rooms where task_id = ?").get(taskId) as { routing: number; routing_harness: AgentId | null; routing_model: string | null; routing_fast: number; routing_rules: string } | null;
+    return { routing: this.deps.route ? Boolean(r?.routing) : null, routingHarness: r?.routing_harness ?? null, routingModel: r?.routing_model ?? null, routingFast: Boolean(r?.routing_fast ?? 1), routingRules: r?.routing_rules ?? "" };
   }
 
   /** How the room routes; what is not given stays. Off, a message that names nobody runs nobody. */
-  setRouting(taskId: string, p: { on?: boolean; harness?: string | null; model?: string | null; rules?: string }) {
+  setRouting(taskId: string, p: { on?: boolean; harness?: string | null; model?: string | null; fast?: boolean; rules?: string }) {
     this.ensure(taskId);
     const choice = readChoice(p);
     if (p.on !== undefined) this.db.query("update rooms set routing = ? where task_id = ?").run(p.on ? 1 : 0, taskId);
     if (p.harness !== undefined || p.model !== undefined) this.db.query("update rooms set routing_harness = ?, routing_model = ? where task_id = ?").run(harnessOf(choice), choice.model ?? null, taskId);
+    if (p.fast !== undefined) this.db.query("update rooms set routing_fast = ? where task_id = ?").run(p.fast ? 1 : 0, taskId);
     if (p.rules !== undefined) this.db.query("update rooms set routing_rules = ? where task_id = ?").run(p.rules.trim().slice(0, 2000), taskId);
     return this.routing(taskId);
   }
@@ -769,6 +795,51 @@ export class Rooms {
     const p = this.deps.sessions.approvals("pending").find((x) => x.id === approvalId);
     if (!p || !sessions.has(p.sessionId)) throw new HttpError(404, "no such approval waiting in this room");
     return this.deps.sessions.decide(approvalId, decision);
+  }
+
+  /** A message by an agent or a tab: the agents it names are asked for (each takes a turn on it once you approve); a tab it names is only marked. */
+  private addBy(taskId: string, author: { id: string; name: string; handle: string }, text: string, refs: RoomRef[], thread: number): RoomMessage {
+    const named = mentionsIn(text, this.handles(taskId)).filter((h) => h !== author.handle);
+    const agents = this.agents(taskId);
+    const wanted = named.filter((h) => agents.some((a) => a.handle === h));
+    const msg = this.add(taskId, author, "message", text, named, wanted.length ? [...refs, { kind: "invoke", agents: wanted, state: "pending" }] : refs, thread);
+    const request = wanted.length ? this.requests(taskId).find((r) => r.seq === msg.seq) : undefined;
+    if (request) this.deps.onRequest?.(taskId, request);
+    return msg;
+  }
+
+  /** Turns agents asked for that wait on you, oldest first: in open threads, for agents still in the room. */
+  private requests(taskId: string): RoomRequest[] {
+    const here = new Set(this.agents(taskId).map((a) => a.handle));
+    return (
+      this.db
+        .query(`select m.* from room_messages m join room_threads t on t.task_id = m.task_id and t.no = m.thread where m.task_id = ? and t.closed_at is null and m.refs like '%"kind":"invoke"%' order by m.seq`)
+        .all(taskId)
+        .map(toMessage) as RoomMessage[]
+    ).flatMap((m) => {
+      const agents = (m.refs.find((r) => r.kind === "invoke" && r.state === "pending") as Extract<RoomRef, { kind: "invoke" }> | undefined)?.agents.filter((h) => here.has(h)) ?? [];
+      return agents.length ? [{ seq: m.seq, thread: m.thread, author: m.author, authorName: m.authorName, authorHandle: m.authorHandle, agents, text: m.text, at: m.at }] : [];
+    });
+  }
+
+  private settleRequest(seq: number, state: "approved" | "declined"): RoomMessage {
+    const refs = (JSON.parse((this.db.query("select refs from room_messages where seq = ?").get(seq) as { refs: string }).refs) as RoomRef[]).map((r) => (r.kind === "invoke" ? { ...r, state } : r));
+    return toMessage(this.db.query("update room_messages set refs = ? where seq = ? returning *").get(JSON.stringify(refs), seq));
+  }
+
+  /** Your answer to an agent asking for others' turns: approved, they run on its message, in the order it names them. */
+  decideRequest(taskId: string, seq: number, decision: "approve" | "reject"): RoomMessage {
+    const r = this.requests(taskId).find((x) => x.seq === seq);
+    if (!r) throw new HttpError(404, "no such request waiting in this room");
+    const msg = this.settleRequest(seq, decision === "approve" ? "approved" : "declined");
+    if (decision === "approve") {
+      const agents = this.agents(taskId);
+      const list = r.agents.map((h) => agents.find((a) => a.handle === h)).filter((a): a is RoomAgent => Boolean(a));
+      // One that took another turn meanwhile has read the message, without being asked to act on it: it is handed it again.
+      for (const a of list) this.threads.markUnread(a.id, seq);
+      void this.dispatch(taskId, list, seq);
+    }
+    return msg;
   }
 
   /**
@@ -805,7 +876,7 @@ export class Rooms {
     const t = this.threads.get(taskId, msg.thread);
     const by = (m: RoomMessage) => (m.author === "you" ? "user" : m.authorHandle ? `@${m.authorHandle}` : "room");
     const recent = (this.db.query("select * from room_messages where task_id = ? and thread = ? and seq < ? order by seq desc limit 8").all(taskId, msg.thread, msg.seq).map(toMessage) as RoomMessage[]).reverse().map((m) => ({ by: by(m), text: m.text }));
-    const { routingHarness, routingModel, routingRules } = this.routing(taskId);
+    const { routingHarness, routingModel, routingFast, routingRules } = this.routing(taskId);
     let route: { handles: string[]; why: string };
     try {
       route = await Promise.race([
@@ -817,6 +888,7 @@ export class Rooms {
           rules: routingRules || undefined,
           harness: routingHarness ?? undefined,
           model: routingModel ?? undefined,
+          fast: routingFast,
         }),
         Bun.sleep(45_000).then(() => Promise.reject(new Error("it took too long"))),
       ]);
@@ -949,11 +1021,11 @@ export class Rooms {
     // A turn that started after this mention was posted has already read (and answered) it.
     if (this.threads.isRead(a.id, trigger)) return true;
     const thread = this.threadOf(trigger);
-    return a.access === "writer" ? this.exclusive(a.taskId, () => this.run(agentId, thread)) : this.run(agentId, thread);
+    return a.access === "writer" ? this.exclusive(a.taskId, () => this.run(agentId, thread, false, trigger)) : this.run(agentId, thread, false, trigger);
   }
 
   /** What an agent is handed: the thread's head (its rules first), and what it has not read there, final messages only. */
-  private prompt(a: RoomAgent, t: RoomThread, delta: RoomMessage[], more: number, first: boolean, tagged = new Map<number, string>(), resumed = false): string {
+  private prompt(a: RoomAgent, t: RoomThread, delta: RoomMessage[], more: number, first: boolean, tagged = new Map<number, string>(), resumed = false, by: string | null = null): string {
     // Another agent's message comes with what its turn did (its hand-off); your own and the user's do not need one.
     const said = (m: RoomMessage) => {
       const did = m.author !== "you" && m.author !== a.id ? handoff(m.authorHandle, m.refs) : "";
@@ -966,13 +1038,16 @@ export class Rooms {
       ...delta.map(said),
       resumed
         ? `[jin restarted while you were in the middle of your turn in #${t.no}, and cut it off. Carry on with that work where you left off. Anything you were running then has stopped: check the state of the work (the files, the tests, what you started) before you go on. Your final message is your reply in #${t.no}.]`
+        : by
+        ? `[${by} named you (@${a.handle}) in #${t.no}, and the user approved your turn on it. Do what it asks of you, within your role and the thread's rules; your final message is your reply in #${t.no}.]`
         : `[The user mentioned you (@${a.handle}) in #${t.no}. Do what was asked of you, within the thread's rules; your final message is your reply in #${t.no}.]`,
     ]
       .filter(Boolean)
       .join("\n\n");
   }
 
-  private async run(agentId: string, thread = GENERAL, resumed = false): Promise<boolean> {
+  /** `trigger`: the message the turn is on. */
+  private async run(agentId: string, thread = GENERAL, resumed = false, trigger?: number): Promise<boolean> {
     const a = this.find(agentId);
     if (!a) return false;
     this.turnThread.set(a.id, thread);
@@ -999,7 +1074,12 @@ export class Rooms {
     // The task's skills (/jin:<name>), as its terminal tabs get them; a few seconds at most.
     if (first && this.deps.prepare) await Promise.race([this.deps.prepare(a.taskId).catch((err) => problems.add(`the task's skills for @${a.handle}`, err)), Bun.sleep(10_000)]);
     const pre = first && this.deps.preContext ? await Promise.race([this.deps.preContext(a.taskId).catch(() => ""), Bun.sleep(20_000).then(() => "")]) : "";
-    const prompt = [pre, this.prompt(a, t, delta, more, first, await this.tagged(delta), resumed)].filter(Boolean).join("\n\n");
+    // Another agent asked for this turn (you approved it): the agent is told who, and which message.
+    const asked = trigger === undefined ? null : (this.db.query("select author, author_handle from room_messages where seq = ?").get(trigger) as { author: string; author_handle: string | null } | null);
+    const by = asked && asked.author !== "you" ? `@${asked.author_handle}` : null;
+    // A turn you gave it yourself hands it the messages asking for one too ("@engineer fix it, then @reviewer check"): nothing left to approve.
+    if (!by) for (const r of this.requests(a.taskId)) if (r.thread === thread && r.agents.length === 1 && r.agents[0] === a.handle) this.settleRequest(r.seq, "approved");
+    const prompt = [pre, this.prompt(a, t, delta, more, first, await this.tagged(delta), resumed, by)].filter(Boolean).join("\n\n");
     this.db.query("update room_agents set last_seen = max(last_seen, ?) where id = ?").run(upto, a.id);
 
     this.turnRefs.set(a.id, []);
@@ -1066,9 +1146,8 @@ export class Rooms {
       this.add(a.taskId, { id: "room", name: "room", handle: null }, "note", `@${a.handle} finished without a reply.`, [], refs, thread);
       return true;
     }
-    // Who it names is recorded, and runs nobody: only you hand a turn to an agent. Its reply goes
-    // where it was asked, even if you closed the thread meanwhile.
-    this.add(a.taskId, author, "message", text, mentionsIn(text, this.handles(a.taskId)).filter((h) => h !== a.handle), refs, thread);
+    // Its reply goes where it was asked, even if you closed the thread meanwhile. Who it names takes a turn once you approve.
+    this.addBy(a.taskId, author, text, refs, thread);
     return true;
   }
 
@@ -1200,11 +1279,17 @@ export class Rooms {
     );
   }
 
-  /** A post by an agent or a tab: in an open thread; who it names is recorded, and runs nobody. */
+  /** A post by an agent or a tab, in an open thread. The agents it names take a turn on it once you approve. */
   postAs(taskId: string, author: { id: string; name: string; handle: string }, no: number, text: string): RoomMessage {
     if (!text?.trim()) throw new HttpError(400, "a post needs words");
     this.open(taskId, no);
-    return this.add(taskId, author, "message", text.trim().slice(0, 20_000), mentionsIn(text, this.handles(taskId)).filter((h) => h !== author.handle), [], no);
+    return this.addBy(taskId, author, text.trim().slice(0, 20_000), [], no);
+  }
+
+  /** What the poster is told: where it went, and whose turns the user is now asked for. */
+  postedText(m: RoomMessage): string {
+    const asked = m.refs.find((r): r is Extract<RoomRef, { kind: "invoke" }> => r.kind === "invoke");
+    return `posted in #${m.thread} (message ${m.seq})${asked ? `. The user is asked to let ${asked.agents.map((h) => `@${h}`).join(", ")} take a turn on it; do not wait for that` : ""}`;
   }
 
   // ---------------------------------------------------------------- what an agent's session is given
@@ -1227,13 +1312,13 @@ export class Rooms {
       `Your role: ${a.brief}`,
       "How the room works:",
       "- The room holds threads: #1 General, and threads the user opens, each with rules saying what may and may not be discussed in it. Keep to a thread's rules; when something belongs elsewhere, say so instead of discussing it there.",
-      "- You take a turn only when the user @-mentions you in a thread, or writes there without naming anyone and jin routes the message to you. With it you are given that thread's messages you have not read: the user's, the other agents' final replies (never their reasoning or tool calls) each with what that turn did (files changed, docs, checks run and whether they passed), and posts from terminal tabs the user added to the room.",
+      "- You take a turn only when the user @-mentions you in a thread, writes there without naming anyone and jin routes the message to you, or approves another agent's request for you. With it you are given that thread's messages you have not read: the user's, the other agents' final replies (never their reasoning or tool calls) each with what that turn did (files changed, docs, checks run and whether they passed), and posts from terminal tabs the user added to the room.",
       "- The user may add a note while you work (steering): take it into account from your next step.",
       `- Long commands (a test suite, a build) may run in the background: your turn lasts until they finish, and you are woken with each result, so finish the work then. Background work still running after ${Math.round(BACKGROUND_WAIT_MS / 60_000)} minutes with nothing else going on ends with your turn: stop what you no longer need (a dev server, a watcher) before you reply.`,
       "- Only your final message is posted, in that thread, and it is all the others see of your turn. Make it stand on its own: what you did or concluded, where (file paths, doc ids, commands and their results), and what is still open. Be brief; no preamble.",
       "- Do not take another agent's word for a fact you can check: read the files, the diff or the doc yourself.",
       `- ${UNTRUSTED}`,
-      "- Naming another participant (@handle) in your reply does not run them: the user decides who goes next. You may say who should pick something up.",
+      "- To have another agent act on your work, write its @handle in your message and say exactly what you need from it (a review of a change, a fix, a design decision). The user is asked, and it takes its turn on your message once they approve; you are not woken with its answer unless it names you back. Ask only when its role is needed to go on and the user did not already say who goes next. To just mention an agent, write its name without the @.",
       "- Your tools for the room and the task are the workspace tools (mcp__workspace__*); below they go by their short names.",
       "- room_threads, room_unread, room_recent and room_search read the room's threads; room_post posts in another thread.",
       "- The task's journal is shared by every agent in the task, its terminal tabs too: record your decisions (with why) and findings with journal; task_journal reads what all of them recorded, and task_journal {row: n} one row in full (its history, what rests on it, the code at it). When a decision turns out wrong, branch_from {row: n} starts a new path from an earlier row, keeping the files or putting them back (the user approves that); to bring back one replaced choice and keep the later work, restate it with journal and supersedes. memory_search reads what earlier tasks in this workspace kept long-term: use it before deciding something that may have been decided before.",
@@ -1336,11 +1421,11 @@ export class Rooms {
       },
       {
         name: "room_post",
-        description: "Post a message in a thread (by its number), as you, within its rules. Your final message is posted in the thread you were mentioned in anyway: use this to post somewhere else. Naming someone (@handle) only marks it for them; it runs nobody. A closed thread takes no posts.",
+        description: "Post a message in a thread (by its number), as you, within its rules. Your final message is posted in the thread you were mentioned in anyway: use this to post somewhere else. Naming an agent (@handle) asks the user to let it take a turn on your post; a terminal tab you name is only marked. A closed thread takes no posts.",
         input: { thread: z.number().int().min(1), text: z.string() },
         run: async (args) => {
           const m = this.postAs(taskId, me, args.thread as number, String(args.text ?? ""));
-          return `posted in #${m.thread} (message ${m.seq})`;
+          return this.postedText(m);
         },
       },
     ];
@@ -1422,13 +1507,14 @@ export function roomRoutes(router: Router, rooms: Rooms) {
     .on("GET", "/api/tasks/:id/room", (_req, p, url) => json(rooms.state(p.id!, Number(url.searchParams.get("after") ?? 0), Number(url.searchParams.get("thread") ?? GENERAL) || GENERAL)))
     .on("GET", "/api/tasks/:id/room/status", (_req, p) => json(rooms.status(p.id!)))
     .on("PATCH", "/api/tasks/:id/room", async (req, p) => {
-      const b = await body<{ name?: unknown; routing?: unknown; routingHarness?: unknown; routingModel?: unknown; routingRules?: unknown }>(req);
-      if (b.routing !== undefined || b.routingHarness !== undefined || b.routingModel !== undefined || b.routingRules !== undefined)
+      const b = await body<{ name?: unknown; routing?: unknown; routingHarness?: unknown; routingModel?: unknown; routingFast?: unknown; routingRules?: unknown }>(req);
+      if (b.routing !== undefined || b.routingHarness !== undefined || b.routingModel !== undefined || b.routingFast !== undefined || b.routingRules !== undefined)
         return json(
           rooms.setRouting(p.id!, {
             on: typeof b.routing === "boolean" ? b.routing : undefined,
             harness: b.routingHarness === undefined ? undefined : String(b.routingHarness ?? "") || null,
             model: b.routingModel === undefined ? undefined : String(b.routingModel ?? "") || null,
+            fast: typeof b.routingFast === "boolean" ? b.routingFast : undefined,
             rules: b.routingRules === undefined ? undefined : String(b.routingRules ?? ""),
           }),
         );
@@ -1506,7 +1592,12 @@ export function roomRoutes(router: Router, rooms: Rooms) {
       const { taskId, member } = rooms.tabMember(p.id!);
       const b = await body<{ thread?: number; text?: string }>(req);
       const m = rooms.postAs(taskId, { id: tabReader(p.id!), name: member.name, handle: member.handle }, Number(b.thread) || GENERAL, String(b.text ?? ""));
-      return text(`posted in #${m.thread} (message ${m.seq})`);
+      return text(rooms.postedText(m));
+    })
+    .on("POST", "/api/tasks/:id/room/requests/:seq", async (req, p) => {
+      const { decision } = await body<{ decision: string }>(req);
+      if (decision !== "approve" && decision !== "reject") throw new HttpError(400, "decision must be approve or reject");
+      return json(rooms.decideRequest(p.id!, Number(p.seq), decision));
     })
     .on("POST", "/api/tasks/:id/room/approvals/:apid", async (req, p) => {
       const { decision } = await body<{ decision: string }>(req);

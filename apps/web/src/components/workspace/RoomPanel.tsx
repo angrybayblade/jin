@@ -1,8 +1,8 @@
 "use client";
 import { ArrowUp, AtSign, Check, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCcw, Route, RouteOff, SlidersHorizontal, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, deleteRoomMessage, editRoomThread, getRoom, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
-import type { RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomRouting, RoomThread, SessionEvent } from "@/lib/daemon";
+import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, decideRoomRequest, deleteRoomMessage, editRoomThread, getRoom, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
+import type { RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomRequest, RoomRouting, RoomThread, SessionEvent } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "../ContextMenu";
 import { Markdown } from "../Markdown";
 import { ApprovalRow, approvalCommand, approvalTitle } from "../Approvals";
@@ -10,7 +10,7 @@ import { toItems, toTurns, Transcript, TurnView, type Turn } from "../Transcript
 import { AGENT_LABEL, fromRoom } from "@/lib/agent-state";
 import { AgentGlob, globState } from "@/components/AgentGlob";
 import { ModelSelect } from "../ModelPicker";
-import { effortsOf, harnessLabel, modelLabel, useHarnesses } from "@/lib/harnesses";
+import { effortsOf, harnessLabel, modelLabel, useHarnesses, hasFast } from "@/lib/harnesses";
 import { readLayout, updateLayout } from "@/lib/layout";
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -101,6 +101,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   const [pinned, setPinned] = useState<RoomMessage[]>([]);
   const [approvals, setApprovals] = useState<RoomApproval[]>([]);
   const [questions, setQuestions] = useState<RoomQuestion[]>([]);
+  const [requests, setRequests] = useState<RoomRequest[]>([]);
   const [routes, setRoutes] = useState<RoomRouting>({ routing: null });
   const routing = routes.routing ?? null;
   const registry = useHarnesses();
@@ -132,7 +133,8 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     setPinned(r.pinned);
     setApprovals(r.approvals);
     setQuestions(r.questions ?? []);
-    setRoutes({ routing: r.routing ?? null, routingHarness: r.routingHarness ?? null, routingModel: r.routingModel ?? null, routingRules: r.routingRules ?? "" });
+    setRequests(r.requests ?? []);
+    setRoutes({ routing: r.routing ?? null, routingHarness: r.routingHarness ?? null, routingModel: r.routingModel ?? null, routingFast: r.routingFast ?? true, routingRules: r.routingRules ?? "" });
     if (waiting && (r.messages.find((x) => x.seq === waiting.seq)?.refs ?? []).some((x) => x.kind === "routed")) awaitRoute.current = null;
     if (r.messages.length) {
       last.current = Math.max(last.current, r.lastSeq);
@@ -372,7 +374,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
             <div className="room-empty">
               <p className="room-empty-title">The agent room</p>
               <p>
-                Each agent has a role and works in this task. One takes a turn only when you @-mention it, and the others see just its final reply. Name several to hear from each: readers answer at the same time; with a writer they go in the order you name them.
+                Each agent has a role and works in this task. One takes a turn when you @-mention it, or when another agent asks for it and you approve; the others see just its final reply. Name several to hear from each: readers answer at the same time; with a writer they go in the order you name them.
               </p>
               <p className="room-empty-handles">
                 {agents.map((a) => (
@@ -445,11 +447,24 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
               ))}
             </section>
           )}
-          {approvals.length > 0 && (
+          {approvals.length + requests.length > 0 && (
             <section className="approvals approval-drawer" aria-label="Approvals">
               <ul className="approval-list">
                 {approvals.map((p) => (
                   <RoomApprovalRow key={p.id} approval={p} agent={byId.get(p.agentId)} onDecide={async (d) => (await decideRoomApproval(taskId, p.id, d), void refresh())} />
+                ))}
+                {requests.map((r) => (
+                  <RoomRequestRow
+                    key={`req:${r.seq}`}
+                    request={r}
+                    elsewhere={r.thread !== thread ? (threads.find((t) => t.no === r.thread)?.title ?? `#${r.thread}`) : null}
+                    onDecide={async (d) => {
+                      const m = await decideRoomRequest(taskId, r.seq, d);
+                      if ("error" in m) setError(m.error);
+                      else setMessages((ms) => ms.map((x) => (x.seq === m.seq ? m : x)));
+                      await refresh();
+                    }}
+                  />
                 ))}
               </ul>
             </section>
@@ -602,7 +617,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
                   </button>
                 </div>
                 <p className="meta room-tabs-empty">
-                  {!routing ? "Off: a message that names nobody runs nobody." : `${routes.routingModel ? modelLabel(registry, routes.routingHarness, routes.routingModel) : routes.routingHarness ? harnessLabel(routes.routingHarness) : "Haiku, a small model,"} picks who answers, from their roles and the thread${routes.routingRules ? ", by your rules:" : "."}`}
+                  {!routing ? "Off: a message that names nobody runs nobody." : `${routes.routingModel ? modelLabel(registry, routes.routingHarness, routes.routingModel) : routes.routingHarness ? harnessLabel(routes.routingHarness) : "Haiku, a small model,"} picks who answers${routes.routingFast !== false && hasFast(registry, routes.routingHarness, routes.routingModel) ? ", in fast mode," : ","} from their roles and the thread${routes.routingRules ? ", by your rules:" : "."}`}
                 </p>
                 {routing && routes.routingRules && (
                   <p className="meta room-tabs-empty room-routing-rules" title={routes.routingRules}>
@@ -691,6 +706,12 @@ function Refs({ refs, onOpenDoc, onOpenChanges, onOpenFile }: { refs: RoomMessag
             <Route size={12} />
             <span className="room-ref-title">{r.failed ? "not routed" : r.agents.length ? `→ ${r.agents.map((h) => `@${h}`).join(", ")}` : "→ nobody"}</span>
             {(r.why || r.failed) && <span className="meta">{r.failed ? "@-mention an agent" : r.why}</span>}
+          </span>
+        ) : r.kind === "invoke" ? (
+          <span key="invoke" className="room-ref" title={{ pending: "It asks for their turn on this message: approve it above the composer", approved: "You let them take a turn on this message", declined: "You declined: they did not run" }[r.state]}>
+            <AtSign size={12} />
+            <span className="room-ref-title">{r.agents.map((h) => `@${h}`).join(", ")}</span>
+            <span className="meta">{{ pending: "waits on you", approved: "approved", declined: "declined" }[r.state]}</span>
           </span>
         ) : r.kind === "ran" ? (
           (() => {
@@ -790,6 +811,33 @@ function RoomApprovalRow({ approval, agent, onDecide }: { approval: RoomApproval
       tool={approval.action.tool}
       title={`${agent ? `${agent.name}: ` : ""}${approvalTitle(approval)}`}
       command={approvalCommand(approval)}
+      actions={
+        <div className="approval-actions">
+          <button type="button" className="button quiet" disabled={busyNow} onClick={() => decide("reject")}>
+            Decline
+          </button>
+          <button type="button" className="button primary" disabled={busyNow} onClick={() => decide("approve")}>
+            Approve
+          </button>
+        </div>
+      }
+    />
+  );
+}
+
+/** An agent asks for other agents' turns on its message (opened: the message). */
+function RoomRequestRow({ request, elsewhere, onDecide }: { request: RoomRequest; /** The thread it is in, when not the one shown. */ elsewhere: string | null; onDecide: (d: "approve" | "reject") => Promise<void> }) {
+  const [busyNow, setBusy] = useState(false);
+  const decide = (d: "approve" | "reject") => {
+    setBusy(true);
+    void onDecide(d).finally(() => setBusy(false));
+  };
+  return (
+    <ApprovalRow
+      tool="Agent"
+      title={`${request.authorName} wants ${request.agents.map((h) => `@${h}`).join(", ")} to take a turn${elsewhere ? ` in ${elsewhere}` : ""}`}
+      command={request.text}
+      what="message"
       actions={
         <div className="approval-actions">
           <button type="button" className="button quiet" disabled={busyNow} onClick={() => decide("reject")}>
@@ -1256,6 +1304,7 @@ function CloseForm({ taskId, thread, onDone }: { taskId: string; thread: RoomThr
 function RoutingForm({ taskId, routes, onDone }: { taskId: string; routes: RoomRouting; onDone: () => void }) {
   const [on, setOn] = useState(Boolean(routes.routing));
   const [by, setBy] = useState({ harness: routes.routingHarness ?? ("" as const), model: routes.routingModel ?? "" });
+  const [fast, setFast] = useState(routes.routingFast ?? true);
   const [rules, setRules] = useState(routes.routingRules ?? "");
   const choices = useHarnesses();
   const [saving, setSaving] = useState(false);
@@ -1263,7 +1312,7 @@ function RoutingForm({ taskId, routes, onDone }: { taskId: string; routes: RoomR
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    const r = await setRoomRouting(taskId, { routing: on, routingHarness: by.harness || null, routingModel: by.model || null, routingRules: rules });
+    const r = await setRoomRouting(taskId, { routing: on, routingHarness: by.harness || null, routingModel: by.model || null, routingFast: fast, routingRules: rules });
     setSaving(false);
     if ("error" in r) return setError(r.error);
     onDone();
@@ -1287,6 +1336,14 @@ function RoutingForm({ taskId, routes, onDone }: { taskId: string; routes: RoomR
         <span>Model</span>
         <ModelSelect choices={choices} harness={by.harness} model={by.model} none="Haiku (default)" disabled={!on} onPick={setBy} />
       </label>
+      {hasFast(choices, by.harness, by.model) && (
+        <label className="field room-fast">
+          <span>
+            <input type="checkbox" checked={fast} onChange={(e) => setFast(e.target.checked)} disabled={!on} /> Fast mode
+          </span>
+          <span className="meta">{by.harness === "claude" ? "Answers sooner. Billed to your usage credits, not your plan; without credits it runs at the usual speed." : "Answers sooner, and may count for more of your Codex usage."}</span>
+        </label>
+      )}
       <label className="field">
         <span>Rules</span>
         <textarea value={rules} onChange={(e) => setRules(e.target.value)} rows={6} maxLength={2000} disabled={!on} placeholder={"API questions go to @engineer.\nAfter a change, @reviewer looks at it.\nNever pick @designer for bugs."} />

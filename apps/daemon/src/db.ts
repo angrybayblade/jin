@@ -436,6 +436,8 @@ export const MIGRATIONS: string[] = [
   update room_agents set session_id = null, last_seen = 0 where harness = 'claude' and session_id in (select id from sessions where harness <> 'claude');
   update rooms set routing_harness = 'claude' where routing_model is not null;
   `,
+  // Routing runs in fast mode where its model has one, unless the room turned it off.
+  `alter table rooms add column routing_fast integer not null default 1;`,
 ];
 
 export function openDb(home: string): Database {

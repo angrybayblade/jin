@@ -132,7 +132,7 @@ export function jinSecretsReason(tool: string, input: Record<string, unknown>): 
   const { paths, words } = guarded;
   if (tool === "Bash" || tool === "bash" || tool === "shell") {
     const command = String(input.command ?? "");
-    if (/\/api\/approvals/.test(command)) return "approvals are decided by the user in jin, never by an agent";
+    if (/\/api\/(approvals|tasks\/[^/]+\/room\/(approvals|requests))/.test(command)) return "approvals are decided by the user in jin, never by an agent";
     return words.test(command) || guarded.wholeHome.test(command) ? "it reaches jin's credentials, database or SSH keys, which agents never touch" : null;
   }
   for (const f of PATH_FIELDS) {

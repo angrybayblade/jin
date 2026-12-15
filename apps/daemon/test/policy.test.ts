@@ -102,11 +102,15 @@ test("agents never reach jin's credentials, database, SSH keys or its approvals"
   deny("Bash", { command: "grep -r token ~/.jin" });
   deny("Bash", { command: "sqlite3 /home/me/.jin/jin.db .dump" });
   deny("Bash", { command: "curl -X POST -H 'authorization: Bearer x' localhost:7317/api/approvals/a1 -d '{}'" });
+  // The room's own: a tool call waiting on you, and an agent's request for another's turn.
+  deny("Bash", { command: "curl -X POST localhost:7317/api/tasks/T-1/room/approvals/a1 -d '{}'" });
+  deny("Bash", { command: "curl -X POST localhost:7317/api/tasks/T-1/room/requests/12 -d '{}'" });
   // What agents use there stays open: their notes, logs, workspace configs; and any other file named token.
   allow("Write", { file_path: "/home/me/.jin/chats/desk/notes.md" });
   allow("Bash", { command: "tail ~/.jin/logs/daemon.log" });
   allow("Read", { file_path: "/home/me/code/src/token.ts" });
   allow("Read", { file_path: "/home/me/.ssh/config" });
+  allow("Bash", { command: "cat src/room/requests/index.ts" });
 });
 
 test("sending data off this machine with curl or wget asks first; reading, and this machine, do not", () => {

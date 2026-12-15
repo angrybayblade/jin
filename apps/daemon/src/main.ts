@@ -61,7 +61,7 @@ import { haikuClassify, haikuJudge, scriptedClassify, scriptedJudge, SlackReads,
 import { modelRouter, scriptedRouter } from "./room-router";
 import { candidatesFor, haikuChooser, PreContext, preContextRoutes, scriptedChooser } from "./precontext";
 import { prRoutes, rollup, TaskPRs } from "./prs";
-import { liveNotifies, Notifier, notifyRoutes, watchForNotifications } from "./notify";
+import { liveNotifies, Notifier, notifyRoutes, plain, watchForNotifications } from "./notify";
 import { Terminals, terminalRoutes, type AttachSocket } from "./terminals";
 import { Tickets } from "./tickets";
 import { loginRoutes } from "./login";
@@ -230,6 +230,8 @@ rooms = new Rooms({
     return dir ? { CLAUDE_CONFIG_DIR: dir } : {};
   }, { of: (id) => harnessFor({ kind: "room", id }), home: config.home }),
   defaultHarness: () => agents.defaultId(),
+  onRequest: (taskId, r) =>
+    void notifier.notify({ key: `room:${taskId}:request:${r.seq}`, title: `${taskId} · room`, subtitle: `${r.authorName} wants ${r.agents.map((h) => `@${h}`).join(", ")} to take a turn`, body: plain(r.text), path: `/t/${encodeURIComponent(taskId)}` }),
   taskTools: (taskId): WorkspaceTool[] => [
     {
       name: "task_context",

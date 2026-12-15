@@ -178,6 +178,11 @@ export class RoomThreads {
     })();
   }
 
+  /** Back to unread: handed over again with the reader's next turn. */
+  markUnread(reader: string, seq: number) {
+    this.db.query("delete from room_reads where reader = ? and seq = ?").run(reader, seq);
+  }
+
   /** You read a thread up to a message: what the room tab marks as you look. */
   readUpTo(taskId: string, reader: string, no: number, upto: number) {
     const seqs = (this.db.query("select seq from room_messages where task_id = ? and thread = ? and kind = 'message' and seq <= ? and author != ?").all(taskId, no, upto, reader) as { seq: number }[]).map((r) => r.seq);

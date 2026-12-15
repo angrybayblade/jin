@@ -83,11 +83,15 @@ own steps) runs in the background; the task opens when it is ready.
 - **Routing**: a message that names nobody goes to the agents a small model (Haiku) picks from
   their roles, the thread and what was just said, in the order they should work; it may pick
   nobody. A chip on the message says who and why. An `@` always wins, and the agents' own
-  messages are never routed, so no agent wakes another. **Auto-route** by Send turns it off for
+  messages are never routed. **Auto-route** by Send turns it off for
   the room; ⌥↵ (Alt+Enter) sends one message without routing it. **Routing** in the agents' panel
   sets it up for the room: on or off, the model that picks (Haiku unless you choose another,
-  Codex's included), and
-  your own rules for who takes what ("API questions go to @engineer"), which win over its judgement.
+  Codex's included; in fast mode where the model has one, unless you turn it off), and your own
+  rules for who takes what ("API questions go to @engineer"), which win over its judgement.
+- **Agents can bring in each other**, with your approval: an agent (or an agent tab) that
+  `@`-mentions another in its message asks you to let it take a turn on it. **Approve** or
+  **Decline** above the composer (open the row to read the message); the Room tab and a
+  notification say it waits. Every step asks, so agents never set each other off on their own.
 - The agents' panel collapses to a rail of their marks, like the sidebar; hover one for its name and
   state, click it to mention the agent, right-click for its menu.
 - **Each agent's model**, in its profile, is any the machine's coding agents list: Claude Code's,
@@ -120,7 +124,7 @@ The room's conversation is **General**; open more threads with **+** beside Thre
 title, what it is about and its rules (what may and may not be discussed there). Every agent
 reading a thread is handed its rules first.
 
-- **Room agents** run when you `@`-mention them in a thread and are given that thread's unread
+- **Room agents** run when you `@`-mention them in a thread (or approve another's mention) and are given that thread's unread
   messages; they reply there.
 - **Agent tabs** (Claude Code, Codex, pi, opencode) take part once you add them under **Tabs** in
   the room's roster. They never run on a mention: ask the tab to check the room, and it reads and

@@ -1,11 +1,12 @@
 import type { AgentId } from "./agents";
 import type { Harness } from "./harness/types";
+import { MODELS } from "./models";
 import { askHarness, askJson } from "./triage";
 
 /**
  * Routing in the room: a message of yours that names nobody goes to the agents a small model picks
  * (it may pick nobody: thinking out loud, a note to yourself). An @-mention always wins; the
- * agents' own messages are never routed, so no agent wakes another. A room can turn it off.
+ * agents' own messages are never routed (one they name runs when you approve). A room can turn it off.
  */
 
 /** What the router reads: the roster, the thread, its last few messages, and the message. */
@@ -20,6 +21,8 @@ export interface RouteInput {
   /** The harness and model that pick (none: Claude's small default). */
   harness?: AgentId;
   model?: string;
+  /** In fast mode, where the model has one (on unless the room turned it off). */
+  fast?: boolean;
 }
 
 /** The agents to run, in order (handles from the roster only), and why, in one short line. */
@@ -75,7 +78,12 @@ export function readRoute(raw: unknown, handles: string[]): Route {
 export function modelRouter(env: () => Record<string, string> = () => ({}), other?: { of: (id: AgentId) => Harness; home: string }): RoomRouter {
   return async (input) => {
     const prompt = routePrompt(input);
-    const raw = input.harness && input.harness !== "claude" && other ? await askHarness(other.of(input.harness), prompt, { home: other.home, model: input.model }) : await askJson(prompt, env(), 20_000, input.model);
+    const fast = input.fast ?? true;
+    // Claude is asked for fast mode only on a model known to have it (the API refuses it on some); Codex runs one without it at its usual speed.
+    const raw =
+      input.harness && input.harness !== "claude" && other
+        ? await askHarness(other.of(input.harness), prompt, { home: other.home, model: input.model, fast })
+        : await askJson(prompt, env(), 20_000, input.model, fast && Boolean(MODELS.find((m) => m.id === input.model)?.fast));
     return readRoute(raw, input.agents.map((a) => a.handle));
   };
 }

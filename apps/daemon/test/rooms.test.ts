@@ -190,7 +190,7 @@ test("a room takes a name for its tab, and an empty one goes back to none", () =
   expect(rooms.rename("T-1", " ").name).toBeNull();
 });
 
-test("room_recent and room_search read earlier final messages; a doc an agent makes is the task's; an agent naming another runs nobody", async () => {
+test("room_recent and room_search read earlier final messages; a doc an agent makes is the task's; an agent naming another runs nobody by itself", async () => {
   const { rooms, runs, act, settle, made, linked } = setup();
   rooms.post("T-1", "@designer draft");
   await settle(1);
@@ -220,8 +220,77 @@ test("room_recent and room_search read earlier final messages; a doc an agent ma
     refs: [
       { kind: "doc", id: "d0000000001", title: "Review", did: ["created"] },
       { kind: "doc", id: "d0000000002", title: "Spec", did: ["commented"] },
+      { kind: "invoke", agents: ["engineer"], state: "pending" },
     ],
   });
+});
+
+test("an agent naming another asks you for its turn: approved, it runs on that message; declined, it does not; each step asks again", async () => {
+  const told: string[] = [];
+  const { rooms, runs, act, settle } = setup({ onRequest: (_t, r) => void told.push(`${r.authorHandle} -> ${r.agents.join(",")}`) });
+  act.set("engineer", async (_r, turn) => [turn === 1 ? "Fixed the limiter. @reviewer please check limiter.ts; designer knows." : "Done."]);
+  act.set("reviewer", async () => ["One bug. @engineer fix line 3."]);
+  rooms.post("T-1", "@engineer fix the limiter");
+  await settle(1);
+  const [ask] = rooms.state("T-1").requests;
+  expect(ask).toMatchObject({ authorHandle: "engineer", agents: ["reviewer"], thread: 1 });
+  expect(rooms.status("T-1").waiting).toBe(1);
+  await Bun.sleep(30);
+  expect(runs.map((r) => r.who)).toEqual(["engineer"]);
+
+  const said = rooms.decideRequest("T-1", ask!.seq, "approve");
+  expect(said.refs).toContainEqual({ kind: "invoke", agents: ["reviewer"], state: "approved" });
+  expect(() => rooms.decideRequest("T-1", ask!.seq, "approve")).toThrow("no such request");
+  await settle(2);
+  expect(runs.map((r) => r.who)).toEqual(["engineer", "reviewer"]);
+  expect(runs[1]!.run.prompt).toContain("@engineer: Fixed the limiter.");
+  expect(runs[1]!.run.prompt).toContain("[@engineer named you (@reviewer) in #1, and the user approved your turn on it.");
+
+  // The reviewer names the engineer back: that asks too, and declined runs nobody.
+  const [back] = rooms.state("T-1").requests;
+  expect(back).toMatchObject({ authorHandle: "reviewer", agents: ["engineer"] });
+  rooms.decideRequest("T-1", back!.seq, "reject");
+  await Bun.sleep(30);
+  expect(runs.length).toBe(2);
+  expect(rooms.state("T-1").requests).toEqual([]);
+  expect(told).toEqual(["engineer -> reviewer", "reviewer -> engineer"]);
+});
+
+test("a request outlives jin's restart, and hands its message over again to an agent that read it on another turn", async () => {
+  const one = setup();
+  one.act.set("engineer", async () => ["@reviewer look at a.ts"]);
+  const { no } = one.rooms.openThread("T-1", { title: "Other" });
+  one.rooms.post("T-1", "@reviewer hello");
+  await one.settle(1);
+  one.rooms.post("T-1", "@engineer go");
+  await one.settle(2);
+  const seq = one.rooms.state("T-1").requests[0]!.seq;
+  const reviewer = one.rooms.agents("T-1").find((a) => a.handle === "reviewer")!;
+  one.rooms.threads.markRead(reviewer.id, [seq]);
+
+  const two = setup({}, { home: one.home });
+  expect(two.rooms.state("T-1", 0, no).requests.map((r) => r.seq)).toEqual([seq]);
+  two.rooms.decideRequest("T-1", seq, "approve");
+  for (let i = 0; i < 200 && !two.runs.length; i++) await Bun.sleep(5);
+  expect(two.runs.map((r) => r.who)).toEqual(["reviewer"]);
+  expect(two.runs[0]!.run.prompt).toContain("@engineer: @reviewer look at a.ts");
+});
+
+test("a turn you gave an agent yourself answers the request for it; a closed thread's requests wait for it to reopen", async () => {
+  const { rooms, runs, act, settle } = setup();
+  act.set("engineer", async () => ["Changed it. @reviewer check"]);
+  rooms.post("T-1", "@engineer fix it, then @reviewer check");
+  await settle(2);
+  expect(runs.map((r) => r.who)).toEqual(["engineer", "reviewer"]);
+  expect(rooms.state("T-1").requests).toEqual([]);
+
+  const { no } = rooms.openThread("T-1", { title: "Side" });
+  rooms.postAs("T-1", { id: "tab:x", name: "Claude 1", handle: "claude-1" }, no, "@designer a word?");
+  expect(rooms.state("T-1").requests).toMatchObject([{ authorHandle: "claude-1", agents: ["designer"], thread: no }]);
+  rooms.closeThread("T-1", no);
+  expect(rooms.state("T-1").requests).toEqual([]);
+  rooms.reopenThread("T-1", no);
+  expect(rooms.state("T-1").requests.length).toBe(1);
 });
 
 test("a mention while the agent works waits its turn; a fresh start gives it a new session and the room again", async () => {
@@ -683,7 +752,7 @@ test("routing: off for the room, off for a message, a pick of nobody, a failure,
   const { rooms, runs } = setup({ route: () => pick() });
   const seqOf = (text: string) => rooms.state("T-1").messages.find((m) => m.text === text)!;
 
-  expect(rooms.setRouting("T-1", { on: false })).toEqual({ routing: false, routingHarness: null, routingModel: null, routingRules: "" });
+  expect(rooms.setRouting("T-1", { on: false })).toEqual({ routing: false, routingHarness: null, routingModel: null, routingFast: true, routingRules: "" });
   rooms.post("T-1", "a note, routing off");
   rooms.setRouting("T-1", { on: true });
   rooms.post("T-1", "a note, not routed", undefined, false);
@@ -712,7 +781,7 @@ test("routing: the room's model and rules reach the router; setting one keeps th
   rooms.post("T-1", "before");
   await Bun.sleep(30);
   rooms.setRouting("T-1", { model: "claude-sonnet-5-5" });
-  expect(rooms.setRouting("T-1", { rules: "  API questions go to @engineer " })).toEqual({ routing: true, routingHarness: "claude", routingModel: "claude-sonnet-5-5", routingRules: "API questions go to @engineer" });
+  expect(rooms.setRouting("T-1", { rules: "  API questions go to @engineer " })).toEqual({ routing: true, routingHarness: "claude", routingModel: "claude-sonnet-5-5", routingFast: true, routingRules: "API questions go to @engineer" });
   expect(() => rooms.setRouting("T-1", { on: false, model: "no such model!" })).toThrow();
   expect(rooms.state("T-1")).toMatchObject({ routing: true, routingModel: "claude-sonnet-5-5" });
   rooms.post("T-1", "after");
@@ -723,6 +792,12 @@ test("routing: the room's model and rules reach the router; setting one keeps th
   expect(rooms.setRouting("T-1", { harness: "codex", model: "gpt-6.2-sol" })).toMatchObject({ routingHarness: "codex", routingModel: "gpt-6.2-sol" });
   expect(() => rooms.setRouting("T-1", { harness: "codex", model: "claude-opus-5-5" })).toThrow("not one of Codex's models");
   expect(rooms.setRouting("T-1", { model: null })).toMatchObject({ routingHarness: null, routingModel: null });
+  // Fast mode: on unless the room turned it off; changing something else keeps it.
+  rooms.setRouting("T-1", { fast: false });
+  expect(rooms.setRouting("T-1", { rules: "" })).toMatchObject({ routingFast: false });
+  rooms.post("T-1", "slowly");
+  await Bun.sleep(30);
+  expect(asked.map((a) => a.fast)).toEqual([true, true, false]);
 });
 
 test("an agent runs on the harness its model belongs to; moved to another, it begins a new session there", async () => {

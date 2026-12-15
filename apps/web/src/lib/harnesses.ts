@@ -74,3 +74,6 @@ export function modelLabel(c: ModelChoices, harness: string | null | undefined, 
 
 /** The effort levels a model takes: all, unless it says otherwise. */
 export const effortsOf = (c: ModelChoices, harness: string | null | undefined, model: string | null | undefined): Effort[] => findModel(c, harness, model)?.efforts ?? c.efforts;
+
+/** Whether what is picked has a fast mode: the model, or with a harness's default, any of its models. */
+export const hasFast = (c: ModelChoices, harness: string | null | undefined, model: string | null | undefined): boolean => (model ? Boolean(findModel(c, harness, model)?.fast) : harness === "codex" && Boolean(c.harnesses.find((h) => h.id === harness)?.models.some((m) => m.fast)));

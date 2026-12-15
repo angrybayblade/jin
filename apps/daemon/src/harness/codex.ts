@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { AgentTools } from "../agent-tools";
 import { CodexAppServer } from "../codex-app-server";
-import { codexHookFlags, toml, trustCodexHooks } from "../codex-cli";
+import { codexHookFlags, toml, trustCodexHooks, CODEX_FAST } from "../codex-cli";
 import type { Harness, HarnessRun } from "./types";
 
 /**
@@ -135,6 +135,8 @@ export class CodexHarness implements Harness {
         sandbox: "workspace-write",
         ...(run.instructions ? { developerInstructions: run.instructions } : {}),
         ...(run.model ? { model: run.model } : {}),
+        // null: standard speed, whatever ~/.codex/config.toml says.
+        ...(run.fast === undefined ? {} : { serviceTier: run.fast ? CODEX_FAST : null }),
       };
       const started = run.resume ? await server.request("thread/resume", { threadId: run.resume, ...thread }) : await server.request("thread/start", thread);
       threadId = started?.thread?.id ?? threadId;

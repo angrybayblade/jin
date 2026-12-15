@@ -6,8 +6,12 @@
   offer the models of each coding agent the machine can run, as it lists them itself (Codex's
   were missing, and a Claude model picked for an agent on Codex was silently ignored). One room
   can mix Claude and Codex agents; pi and opencode now run the model and effort picked too.
+- **Agents can ask for each other.** A room agent or tab that `@`-mentions another agent asks you
+  to let it take a turn on that message; it runs once you approve, and each further step asks
+  again.
 - **Routing settings.** The room's side panel says how a message that names nobody is routed, and
-  sets it up: on or off, the model that picks, and your own rules for who takes what.
+  sets it up: on or off, the model that picks (in fast mode
+  where it has one), and your own rules for who takes what.
 - **The room's agents collapse to a rail**, as the sidebar does.
 
 - **Moving the home moves everything.** Making a machine jin's home moves what the home holds

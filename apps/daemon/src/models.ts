@@ -12,6 +12,8 @@ export interface ModelInfo {
   earlier?: boolean;
   /** The effort levels it takes, when not all of them (none: it takes no effort). */
   efforts?: readonly Effort[];
+  /** It has a fast mode: the same model, answering sooner, at a higher price (Claude's is billed to usage credits, outside the plan). */
+  fast?: boolean;
 }
 
 /**
@@ -20,14 +22,14 @@ export interface ModelInfo {
  * verified organizations can use them.
  */
 export const MODELS: readonly ModelInfo[] = [
-  { id: "claude-opus-5-5", label: "Opus 5.5" },
+  { id: "claude-opus-5-5", label: "Opus 5.5", fast: true },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
   { id: "claude-haiku-5-5", label: "Haiku 5.5" },
   { id: "claude-fable-5-2", label: "Fable 5.2" },
   // Earlier models, still served.
   { id: "claude-fable-5-1", label: "Fable 5.1", earlier: true },
   { id: "claude-fable-5", label: "Fable 5", earlier: true },
-  { id: "claude-opus-5", label: "Opus 5", earlier: true },
+  { id: "claude-opus-5", label: "Opus 5", earlier: true, fast: true },
   { id: "claude-opus-4-8", label: "Opus 4.8", earlier: true },
   { id: "claude-opus-4-7", label: "Opus 4.7", earlier: true },
   { id: "claude-opus-4-6", label: "Opus 4.6", earlier: true, efforts: ["low", "medium", "high", "max"] },

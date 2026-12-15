@@ -1531,6 +1531,15 @@ export async function decideRoomApproval(taskId: string, approvalId: string, dec
   }
 }
 
+/** Let the agents an agent's message names take their turn on it, or not. */
+export async function decideRoomRequest(taskId: string, seq: number, decision: "approve" | "reject"): Promise<RoomMessage | { error: string }> {
+  try {
+    return await daemon<RoomMessage>(roomPath(taskId, `/requests/${seq}`), { method: "POST", json: { decision } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 /** For the task's Room tab: agents working, agents waiting on you, the last message. */
 export async function roomStatus(taskId: string): Promise<RoomTabStatus | null> {
   return daemon<RoomTabStatus>(roomPath(taskId, "/status")).catch(() => null);
