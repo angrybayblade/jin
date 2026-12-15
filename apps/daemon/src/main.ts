@@ -5,7 +5,7 @@ import { roomRoutes, Rooms } from "./rooms";
 import { type IssueDetails, Trackers, trackerView, type IssueTracker } from "./trackers";
 import { problemRoutes, problems } from "./problems";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createAdapter, provider } from "./adapters";
 import { haikuTitle, scriptedTitle } from "./titles";
 import { type MachineSnapshot, Mentions, mentionRoutes } from "./mentions";
@@ -688,7 +688,9 @@ const server = Bun.serve<SocketData>({
 });
 
 const info = join(config.home, "daemon.json");
-writeFileSync(info, JSON.stringify({ host: HOST, port: server.port, token: app.token, pid: process.pid }, null, 2), { mode: 0o600 });
+// Written whole, then moved into place: the web server, agents' hooks and the app read it as it appears.
+writeFileSync(`${info}.tmp`, JSON.stringify({ host: HOST, port: server.port, token: app.token, pid: process.pid }, null, 2), { mode: 0o600 });
+renameSync(`${info}.tmp`, info);
 chmodSync(info, 0o600);
 console.log(`jin daemon on http://${HOST}:${server.port} (${config.mode} mode, model ${config.model})`);
 
