@@ -218,7 +218,7 @@ test(
   60_000,
 );
 
-test("S05 jin opened from another device asks for a code (TOTP) first; one code per step, a lock after five wrong ones, loopback never asks", async () => {
+test("S05 jin opened from another device asks for your password and a code (TOTP); one code per step; wrong passwords lock out only where they come from; one device signs out alone; loopback never asks", async () => {
   expect(built).toBe(true);
   // The gate and the sign-in read their settings and the sign-in file: run them in a process of their own, as the web server would.
   const probe = (script: string) => {
@@ -238,18 +238,40 @@ test("S05 jin opened from another device asks for a code (TOTP) first; one code 
     [401, null],
     [200, null],
   ]);
+  // On the home, opened only from other devices (Reach from web): no host stands for this machine's own user, so a tunnel that rewrites it to localhost gets nobody past the sign-in.
+  // On localhost there it answers only the claim page and what it loads (reached from your Mac through a forwarded port); the claim page is never at the public address.
+  const remoteOnly = Bun.spawnSync(["bun", "-e", `${at} console.log(JSON.stringify([at("phone.example", "/desk"), at("phone.example", "/healthz"), at("127.0.0.1", "/desk"), at("localhost:3917", "/desk"), at("localhost:51234", "/claim"), at("localhost:51234", "/api/claim/start", { method: "POST" }), at("localhost:51234", "/_next/static/chunks/x.js"), at("phone.example", "/claim"), at("phone.example", "/api/claim/status", { method: "POST" })]))`], { cwd: WEB, env: { ...process.env, JIN_HOME: env.home, JIN_WEB_HOSTS: "phone.example", JIN_WEB_REMOTE_ONLY: "1" }, stdout: "pipe", stderr: "pipe" });
+  expect(JSON.parse(remoteOnly.stdout.toString().trim().split("\n").at(-1)!)).toEqual([[307, "http://phone.example/login?next=%2Fdesk"], [200, null], [421, null], [421, null], [200, null], [200, null], [200, null], [404, null], [404, null]]);
   // Through the real server (Next's own middleware), behind an https proxy: to the sign-in, on the address the browser used.
   const real = await fetch(`${WEB_ORIGIN}/desk`, { redirect: "manual", headers: { host: "phone.example", "x-forwarded-proto": "https" } });
   expect(real.status).toBe(307);
   expect(real.headers.get("location")).toBe("https://phone.example/login?next=%2Fdesk");
   expect((await fetch(`${WEB_ORIGIN}/login`, { headers: { host: "phone.example" } })).status).toBe(200);
-  // Set up (from jin on loopback): the secret, once.
-  const { secret, recovery } = await d.json<{ secret: string; recovery: string[] }>("/api/login/enrol", { method: "POST" });
+  // Claimed through the real server's claim page, on localhost, with a one-time link from the daemon (jin on your Mac asks it over the tunnel).
+  const claim = (step: string, json: Record<string, unknown>, host = "127.0.0.1") =>
+    fetch(`${WEB_ORIGIN}/api/claim/${step}`, { method: "POST", headers: { host, "content-type": "application/json" }, body: JSON.stringify(json) });
+  const signIn = (c: string, password = "correct horse battery", from = "203.0.113.1") =>
+    fetch(`${WEB_ORIGIN}/api/login`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": from, "x-jin-peer": "198.51.100.9" }, body: JSON.stringify({ password, code: c }) });
+  expect((await claim("status", { token: "made-up" })).status).toBe(403);
+  const { token } = await d.json<{ token: string }>("/api/login/claim", { method: "POST" });
+  // Never at a public address, link or not.
+  expect((await claim("status", { token }, "phone.example")).status).toBe(404);
+  expect(await (await claim("status", { token })).json()).toMatchObject({ enrolled: false, hasPassword: false });
+  expect((await claim("start", { token, password: "too short" })).status).toBe(400);
+  const { secret, recovery } = (await (await claim("start", { token, password: "correct horse battery" })).json()) as { secret: string; recovery: string[] };
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
   expect(recovery).toHaveLength(8);
   const code = () => probe(`import { totp } from "./src/lib/login"; console.log(JSON.stringify(totp(${JSON.stringify(secret)}, Math.floor(Date.now() / 30000))))`) as string;
-  // Signing in through the real route: the cookie, HttpOnly, Secure, SameSite=Strict.
-  const signIn = (c: string) => fetch(`${WEB_ORIGIN}/api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: c }) });
+  // Kept only once a code from the new authenticator confirms it: until then nobody signs in.
+  expect((await signIn(code())).status).toBe(403);
+  expect((await claim("finish", { token, code: code() === "000000" ? "111111" : "000000" })).status).toBe(401);
+  expect((await claim("finish", { token, code: code() })).status).toBe(200);
+  expect((await d.json<{ enrolled: boolean; hasPassword: boolean }>("/api/login")).hasPassword).toBe(true);
+  // The link is used.
+  expect((await claim("status", { token })).status).toBe(403);
+  await Bun.sleep(Math.max(0, 30_000 - (Date.now() % 30_000)) + 50); // the claim's code took this step
+  // Signing in through the real route: the password and a code, then the cookie, HttpOnly, Secure, SameSite=Strict.
+  expect((await signIn(code(), "wrong password here")).status).toBe(401);
   const good = code();
   const ok = await signIn(good);
   expect(ok.status).toBe(200);
@@ -260,16 +282,31 @@ test("S05 jin opened from another device asks for a code (TOTP) first; one code 
   // With it, the device opens pages; the same code again is refused (one use per step).
   expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([200, null]);
   expect((await signIn(good)).status).toBe(401);
-  // A recovery code works once.
-  expect((await signIn(recovery[0]!)).status).toBe(200);
-  expect((await signIn(recovery[0]!)).status).toBe(401);
-  // Five wrong codes in a row lock it (even a right code then waits); the recovery code's reuse above was the first.
-  for (let i = 0; i < 3; i++) expect((await signIn("000000")).status).toBe(401);
-  expect((await signIn("000000")).status).toBe(429);
-  expect((await signIn(code())).status).toBe(429);
-  // Signing every device out: the cookie is no good any more.
-  await d.json("/api/login/sign-out-everywhere", { method: "POST" });
+  // A recovery code works once, with the password.
+  expect((await signIn(recovery[0]!, "wrong password here")).status).toBe(401);
+  expect((await signIn(recovery[1]!)).status).toBe(200);
+  expect((await signIn(recovery[1]!)).status).toBe(401);
+  // Someone guessing passwords locks out only where they guess from; you sign in from elsewhere.
+  // (The web server's own record of the connection is what counts: a client's x-jin-peer is replaced, and the connection is loopback here, so the visitor Cloudflare reports is used.)
+  for (let i = 0; i < 4; i++) expect((await signIn(code(), "guessing", "192.0.2.66")).status).toBe(401);
+  expect((await signIn(code(), "guessing", "192.0.2.66")).status).toBe(429);
+  expect((await signIn(recovery[2]!, undefined, "192.0.2.66")).status).toBe(429);
+  expect((await signIn(recovery[2]!)).status).toBe(200);
+  // Wrong codes with the right password (only someone who has it): those lock every device.
+  for (let i = 0; i < 2; i++) expect((await signIn("000000")).status).toBe(401);
+  for (let i = 0; i < 2; i++) expect((await signIn("000000", undefined, "203.0.113.7")).status).toBe(401);
+  expect((await signIn("000000", undefined, "203.0.113.8")).status).toBe(429);
+  expect((await signIn(recovery[3]!, undefined, "203.0.113.9")).status).toBe(429);
+  // One device signed out: its cookie is no good, the others' still are.
+  const status = await d.json<{ devices: { id: string }[] }>("/api/login");
+  expect(status.devices).toHaveLength(3);
+  const mine = jar.split("=")[1]!.slice(0, 6);
+  await d.json(`/api/login/sessions/${mine}`, { method: "DELETE" });
+  expect((await d.json<{ devices: { id: string }[] }>("/api/login")).devices.map((x) => x.id)).not.toContain(mine);
   expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([307, "http://phone.example/login?next=%2Fdesk"]);
+  // Signing every device out, and a new password, sign the rest out.
+  await d.json("/api/login/sign-out-everywhere", { method: "POST" });
+  expect((await d.json<{ devices: unknown[] }>("/api/login")).devices).toEqual([]);
   await d.api("/api/login", { method: "DELETE" });
 });
 

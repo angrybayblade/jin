@@ -795,19 +795,28 @@ export async function loginStatus(): Promise<LoginStatus | { error: string }> {
   }
 }
 
-/** Set up the sign-in (or again: a new secret and codes, every device signed out). The secret and recovery codes are shown once. */
-export async function enrolLogin(): Promise<{ secret: string; uri: string; recovery: string[] } | { error: string }> {
-  if (!(await fromHere())) return notHere;
+export async function signOutEverywhere(): Promise<{ ok: true } | { error: string }> {
   try {
-    return await daemon<{ secret: string; uri: string; recovery: string[] }>("/api/login/enrol", { method: "POST" });
+    return await daemon<{ ok: true }>("/api/login/sign-out-everywhere", { method: "POST" });
   } catch (err) {
     return fail(err);
   }
 }
 
-export async function signOutEverywhere(): Promise<{ ok: true } | { error: string }> {
+/** A one-time link to claim the home's sign-in, on this machine's localhost (a forwarded port): from this jin's own pages only. */
+export async function claimLink(id: string): Promise<{ url: string } | { error: string }> {
+  if (!(await fromHere())) return notHere;
   try {
-    return await daemon<{ ok: true }>("/api/login/sign-out-everywhere", { method: "POST" });
+    return await daemon<{ url: string }>(machinePath(id, "/web/claim"), { method: "POST", local: true, timeoutMs: 30_000 });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Sign one device out (it signs in again with the password and a code). */
+export async function signOutDevice(id: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    return await daemon<{ ok: true }>(`/api/login/sessions/${encodeURIComponent(id)}`, { method: "DELETE" });
   } catch (err) {
     return fail(err);
   }
@@ -836,6 +845,16 @@ export async function getHub(id: string): Promise<HubView | { error: string }> {
 export async function setHub(id: string, on: boolean): Promise<HubView | { error: string }> {
   try {
     return await daemon<HubView>(machinePath(id, "/hub"), { method: "PUT", json: { on }, local: true, timeoutMs: 180_000 });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Open jin from the web at an address of yours (its web app then runs on the home), or stop (null). From this jin's own pages only, as the sign-in is. */
+export async function setWeb(id: string, address: string | null): Promise<Machine | { error: string }> {
+  if (!(await fromHere())) return notHere;
+  try {
+    return await daemon<Machine>(machinePath(id, "/web"), { method: "PUT", json: { address }, local: true, timeoutMs: 60_000 });
   } catch (err) {
     return fail(err);
   }

@@ -202,8 +202,7 @@ that persist (logs, workspace files, model context, workflow history).
 ### 8c. Reaching jin from another device (Tailscale)
 
 jin's web app (3917) and daemon (7317) listen on loopback, so another device
-(a phone, a second laptop) cannot reach them directly. There are three ways in,
-and only the first works fully today.
+(a phone, a second laptop) cannot reach them directly. There are four ways in.
 
 **1. An SSH tunnel over the tailnet (recommended).** Forward both ports and
 open jin at 127.0.0.1 on the device:
@@ -250,16 +249,62 @@ streams go through the web server's relay over the same HTTPS connection, with
 the same checks; no SSH or daemon port is reached from the phone. Re-run the
 script after updating jin on the VM.
 
-**jin's own sign-in, from another device.** Behind the proxy's sign-in, jin asks
-for its own: a TOTP code from your authenticator (or a recovery code), then a
-session cookie for that device (`HttpOnly`, `Secure`, `SameSite=Strict`, 30
-days). Every request not addressed to loopback needs it, pages, actions and the
-relay alike; until it is set up, jin does not open from another device at all. A
-code is good for the step around now and only once; five wrong codes in ten
-minutes lock it for fifteen. It is set up, and turned off, only from jin's own
-pages on loopback (your Mac's app), on the home's panel, with recovery codes and
-the devices signed in (**Sign out everywhere**); the secret and the sessions are
-in `$JIN_HOME/login.json` (mode 0600) on the machine whose web server is reached.
+**4. At an address of yours, from the home** (Machines → the home → **Reach from
+web**). jin builds its web app, copies it to the home and runs it there as the user
+service `jin-web`, listening on the home's loopback only (port 3917). What brings
+the web to it is yours: a Cloudflare Tunnel, or another https proxy, running on the
+home. No port is opened, and the daemon is still reached by nothing but that web
+server. It answers only the address you gave (`JIN_WEB_HOSTS`), and with
+`JIN_WEB_REMOTE_ONLY=1` no loopback name stands for you: on the Mac `127.0.0.1`
+skips the sign-in, so a tunnel that rewrites the host to `localhost` would
+otherwise let in whoever finds the address. There, localhost answers only the
+claim page (below). Every device needs jin's own sign-in
+(below). That is one lock, on a page that can run commands on your machines: put a
+second one in front (Cloudflare Access, allowing only you), so nobody else reaches
+jin's sign-in page at all. The address is set only from jin's own pages on loopback,
+never from another device. The web app is updated with jin there, and stopped when
+the home moves or is isolated (if it would not stop, **Problems** says so).
+
+**jin's own sign-in, from another device.** jin asks for its own: your password
+and a TOTP code from your authenticator (or a recovery code in place of the code,
+never of the password), then a session cookie for that device (`HttpOnly`,
+`Secure`, `SameSite=Strict`, 30 days). Every request not addressed to loopback
+needs it, pages, actions and the relay alike; until the authenticator and the
+password are both set up, no device signs in. The password is at least 12
+characters, kept as an scrypt hash; changing it signs every device out. A code is
+good for the step around now and only once. Wrong answers are locked out in two
+ways, so that a stranger cannot lock you out:
+
+- **Wrong passwords** lock out only the place they came from (five in ten minutes,
+  for fifteen). The place is the connection's address, which the web server
+  records itself (`x-jin-peer`, replacing any a client sends); when that is a
+  tunnel or proxy on the same machine, the visitor it reports (Cloudflare's
+  `CF-Connecting-IP`, else the first `X-Forwarded-For`). A guesser who makes up
+  addresses only spreads guesses that each still need the password.
+- **Wrong codes after the right password** lock every device: only someone who has
+  your password gets that far. The panel says so; change the password then.
+
+Both answers read the same ("That password and code are not right"), so a guesser
+does not learn which was wrong.
+
+**Claiming it, on localhost only.** The password and the authenticator are set on
+the web server's claim page (`/claim`), which answers only requests addressed to
+localhost: at the public address it is not found, whoever asks, signed in or not.
+On the home, localhost answers nothing else (`JIN_WEB_REMOTE_ONLY`), so a tunnel
+that rewrites the host gets no further than that page. jin on your Mac forwards
+the home's web app to a port on the Mac (a port forward, over SSH), asks the home's
+daemon for a one-time link over its tunnel (`POST /api/login/claim`, which needs
+the daemon's token), and opens `http://localhost:<port>/claim#<token>`. The token
+is in the fragment, so it reaches no server log; it works once, for 15 minutes,
+and a newer one replaces it. The page sets a password, then shows a new
+authenticator key and recovery codes, which count only once a code from that
+authenticator is typed there (five wrong codes spend the link). Changing the
+password or the authenticator goes the same way, and signs every device out. The
+panel on your Mac shows the devices signed in (**Sign out** for one, **Sign out
+everywhere** for all) and turns it off; the secret, the password's hash, the
+sessions and a claim under way are in `$JIN_HOME/login.json` and
+`login-claim.json` (mode 0600) on the machine whose web server is reached, which
+agents cannot read.
 
 **The home reaching your machines (the hub setting) and the kill switch.** With
 "Reach your machines" on, the home holds a key of its own into every machine set

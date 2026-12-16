@@ -60,11 +60,11 @@ whether it is a design choice for a single-user tool or a gap to close.
 
 ## Reaching jin
 
-- **From another device, use an SSH tunnel.** Opening jin by a Tailscale name works for
-  pages and actions but not for terminals, chat streams or room drafts, which connect from
-  the browser straight to the daemon on loopback. `JIN_WEB_HOSTS` must also be in the web
-  server's environment, which an app opened from the Dock does not pass on. Details and the
-  tunnel command: [security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale).
+- **Reach from web stops at the home's loopback.** jin runs its web app there for your address;
+  the tunnel or proxy that brings the address to it, and its certificate, you set up yourself.
+  Opening this Mac's own jin by a Tailscale name needs `JIN_WEB_HOSTS` in the web server's
+  environment, which an app opened from the Dock does not pass on. Details:
+  [security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale).
   *Gap.*
 
 ## Errors

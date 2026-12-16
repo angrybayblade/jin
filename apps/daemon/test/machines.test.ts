@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readDetections } from "../src/adapters";
-import { AUTH_STATUS_SCRIPT, daemonScript, describeTool, installScript, machineId, machineRoutes, Machines, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost } from "../src/machines";
+import { AUTH_STATUS_SCRIPT, daemonScript, describeTool, installScript, machineId, machineRoutes, Machines, readAuthStatus, readSignIn, signInCommand, stripAnsi, validHost, webHost } from "../src/machines";
 import { machineSetup } from "../src/config";
 import { Router } from "../src/http";
 
@@ -234,4 +234,62 @@ test("checking sign-ins answers at once, and asking again meanwhile joins the ch
   answer();
   for (let i = 0; i < 100 && machines.view("box").checkingAuth; i++) await Bun.sleep(5);
   expect(machines.view("box").auth.find((a) => a.tool === "claude")).toMatchObject({ state: "signed-in", account: "me@example.com" });
+});
+
+test("only a domain name of yours is an address jin is reached at: not this machine's names, an address, or exe.dev's", () => {
+  expect(webHost("jin.example.com")).toBe("jin.example.com");
+  expect(webHost(" https://Jin.Example.com/desk ")).toBe("jin.example.com");
+  for (const bad of ["", "jin", "localhost", "jin.localhost", "box.local", "127.0.0.1", "[::1]", "jin.example.com:8000", "jin.example.com;id", "-x.example.com", "a b.com", "vm.exe.xyz"]) expect(() => webHost(bad)).toThrow();
+});
+
+test("Reach from web: the web app goes on the home, for that name only; a failure is told, and turning it off takes it off", async () => {
+  const home = mkdtempSync(join(tmpdir(), "jin-web-"));
+  mkdirSync(join(home, "machines"));
+  const file = (id: string) => join(home, "machines", `${id}.json`);
+  const record = { host: "box", label: "Box", remotePort: 7317, localPort: null, token: "t", createdAt: "2026-12-15T00:00:00Z", version: null, workspace: null, system: null };
+  writeFileSync(file("box"), JSON.stringify({ id: "box", ...record, home: true }));
+  writeFileSync(file("other"), JSON.stringify({ id: "other", ...record }));
+  const ran: { cmd: string[]; script: string }[] = [];
+  let result = { code: 0, out: "==> building the web app\n" };
+  const spawn = ((cmd: string[], opts: { stdin?: Blob } = {}) => {
+    const run = { cmd, script: "" };
+    ran.push(run);
+    const { code, out } = result;
+    return { stdin: null, stdout: new Response(out).body, stderr: new Response("").body, exited: Promise.resolve(opts.stdin?.text()).then((t) => ((run.script = t ?? ""), code)), kill() {} };
+  }) as never;
+  const machines = new Machines({ home, machines: { port: 7317, home: ".jin", service: "jin-daemon" } } as never, [], spawn);
+  const up = (id: string) => (machines as unknown as { tunnels: Map<string, unknown> }).tunnels.set(id, { state: "up", proc: null, stopped: false, backoff: 1, timer: null });
+  const settled = async () => {
+    for (let i = 0; i < 200 && machines.view("box").webStep?.state === "running"; i++) await Bun.sleep(5);
+    return machines.view("box");
+  };
+  // Only the home, and only once it is connected.
+  up("other");
+  expect(machines.setWeb("other", "jin.example.com")).rejects.toThrow("not this jin's home");
+  expect(machines.setWeb("box", "jin.example.com")).rejects.toThrow("not connected");
+  up("box");
+  const started = await machines.setWeb("box", "https://jin.example.com/");
+  expect(started.webStep?.state).toBe("running");
+  expect(started.web).toEqual({ host: "jin.example.com", port: 3917, since: null });
+  // One at a time.
+  expect(machines.setWeb("box", "two.example.com")).rejects.toThrow("being set up");
+  const on = await settled();
+  expect(on.webStep).toMatchObject({ state: "done", log: ["building the web app"] });
+  expect(on.web?.since).toBeString();
+  const cmd = ran.at(-1)!.cmd;
+  expect(cmd.slice(cmd.indexOf("box"))).toEqual(["box", "--host", "jin.example.com", "--port", "3917", "--home", ".jin", "--daemon", "jin-daemon"]);
+  expect(cmd).not.toContain("--email");
+  // Failed: why, and it does not pass for being on (after a restart of jin either).
+  result = { code: 1, out: "==> starting it\nthe web app did not start:\nport in use\n" };
+  await machines.setWeb("box", "new.example.com");
+  const failed = await settled();
+  expect(failed.webStep).toMatchObject({ state: "failed", error: "the web app did not start:\nport in use" });
+  expect(JSON.parse(readFileSync(file("box"), "utf8")).web).toEqual({ host: "new.example.com", port: 3917, since: null });
+  // Off, but the machine did not stop it: it still says it is there.
+  expect(machines.setWeb("box", null)).rejects.toThrow("still open at new.example.com");
+  await Bun.sleep(5);
+  expect(machines.view("box").web?.host).toBe("new.example.com");
+  result = { code: 0, out: "" };
+  expect((await machines.setWeb("box", null)).web).toBeNull();
+  expect(ran.at(-1)!.script).toContain("disable --now jin-web");
 });

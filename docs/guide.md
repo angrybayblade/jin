@@ -251,6 +251,20 @@ and clear.
 
 ## Reaching jin from another device
 
-jin listens on loopback only. To use it from your phone or another computer, put it behind
-Tailscale; the steps and what it changes are in
+jin listens on loopback only. With a home (an always-on machine), open it at an address of yours:
+
+1. **Machines → the home → Reach from web**: type the address (`jin.example.com`) and **Turn
+   on**. jin builds its web app, puts it on the home and starts it there, on the home's
+   loopback, and forwards it to this Mac (it shows under the home's Ports).
+2. **Sign-in from other devices → Claim**, just below: your browser opens the home's claim page
+   on this Mac's `localhost` (the forwarded port; it is never at the public address), with a
+   link that works once. Set a password, scan the code with your authenticator, keep the
+   recovery codes, and type a code to finish. Another device signs in with both: the password
+   and the authenticator's code. **Change…** later opens it again, for a new password or a new
+   authenticator.
+3. Point the address at what the panel shows (`http://127.0.0.1:3917`, on the home), with a
+   Cloudflare Tunnel or another https proxy running on the home.
+
+Updating jin on the home updates the web app too. The other ways in (an SSH tunnel, Tailscale,
+exe.dev's proxy), and what each one changes, are in
 [security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale).

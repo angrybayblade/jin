@@ -679,6 +679,23 @@ p.machine-auth-body {
   font-size: 11px;
   user-select: all;
 }
+/* Reach from web: the address, and the button beside it. */
+.web-address {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.web-address .machine-input {
+  flex: 1;
+  min-width: 0;
+}
+.web-actions {
+  display: flex;
+}
+.web-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .home-error {
   margin: 0;
   padding: 0 var(--space-3) var(--space-2);
@@ -1188,6 +1205,9 @@ p.machine-auth-body {
   min-width: 0;
   min-height: 24px;
 }
+.hub-machine > .button {
+  margin-left: auto;
+}
 .hub-machine-name {
   flex: none;
 }
@@ -1241,6 +1261,14 @@ p.machine-auth-body {
 }
 .login-recovery {
   white-space: pre;
+}
+.login-password-form {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 320px;
+}
+.login-password-form .login-actions {
+  margin-top: 0;
 }
 .login-actions {
   display: flex;

@@ -86,6 +86,7 @@ calls, and what each one is allowed, is in [security.md §8d–8f](security.md#8
 | `JIN_URL` | The page the desktop window opens (a development server). |
 | `JIN_WEB_HOSTS` | Host names the web app answers besides loopback (a Tailscale name; see [security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale)). |
 | `JIN_WEB_EMAILS` | Behind exe.dev's private proxy: the exe.dev accounts (comma-separated) that may use the web app; every request must carry one as `X-ExeDev-Email` ([security.md §8c](security.md#8c-reaching-jin-from-another-device-tailscale), `scripts/web-on-machine.sh`). |
+| `JIN_WEB_REMOTE_ONLY` | `1`: the web app is opened only from other devices: no loopback name stands for you, and on localhost it answers only its claim page (set by `scripts/web-on-machine.sh`, for Reach from web). |
 | `JIN_WEB_DIST` | The web app's build directory (lets a test build run beside a dev server). |
 | `JIN_NO_TIMERS` | Set on a `vm` daemon to keep its collectors from running on timers. |
 | `JIN_COMPOSIO_BIN`, `JIN_COMPOSIO_CONFIG_DIR` | Where the `composio` CLI and its sign-in are (defaults: on the PATH, `~/.composio`). |

@@ -1,9 +1,9 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { isLoopback, refusal } from "./gate";
+import { isAsset, isClaim, isLoopback, refusal } from "./gate";
 import { signedIn } from "./lib/login";
 
-/** What a device that is not signed in may still load: the sign-in page, its route, and what the page itself needs. */
-const OPEN = /^\/(login|api\/login|manifest\.webmanifest|favicon\.ico|icon\.svg|icon-\d+\.png|apple-touch-icon\.png|healthz)$|^\/_next\/static\//;
+/** What a device that is not signed in may still load: the sign-in page and its route, the claim page (on localhost only: src/gate.ts), and what they need. */
+const open = (path: string) => /^\/(login|api\/login)$/.test(path) || isClaim(path) || isAsset(path);
 
 /**
  * Every request passes here first.
@@ -20,10 +20,10 @@ const OPEN = /^\/(login|api\/login|manifest\.webmanifest|favicon\.ico|icon\.svg|
 export { allowedHost, allowedPerson, hostOf } from "./gate";
 
 export function proxy(req: NextRequest) {
-  const no = refusal(req.headers.get("host"), req.headers.get("x-exedev-email"));
-  if (no) return new NextResponse(no.text, { status: no.status, headers: { "content-type": "text/plain" } });
   const path = req.nextUrl.pathname;
-  if (!isLoopback(req.headers.get("host")) && !OPEN.test(path) && !signedIn(req.headers.get("cookie"))) {
+  const no = refusal(req.headers.get("host"), req.headers.get("x-exedev-email"), path);
+  if (no) return new NextResponse(no.text, { status: no.status, headers: { "content-type": "text/plain" } });
+  if (!isLoopback(req.headers.get("host")) && !open(path) && !signedIn(req.headers.get("cookie"))) {
     // A page: to the sign-in, and back after it. An action, a data fetch: refused.
     if (req.method === "GET" && !req.headers.get("rsc") && !req.headers.get("next-action")) {
       // Absolute, on the address the browser used (Next takes no relative redirect here).

@@ -5,16 +5,17 @@ import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor,
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { renderSVG } from "uqr";
 import {
   addMachine,
   cancelMachineSignIn,
   checkMachineAuth,
   getHub,
   setHub,
+  setWeb,
   loginStatus,
-  enrolLogin,
   signOutEverywhere,
+  signOutDevice,
+  claimLink,
   turnOffLogin,
   isolateMachine,
   clearMachineIsolation,
@@ -424,6 +425,7 @@ function HomeRow({ machine, picked, onPick }: { machine: Machine; picked: boolea
 function HomePanel({ machine, current, refresh }: { machine: Machine; current: string; refresh: () => void }) {
   const router = useRouter();
   const [hub, setHubView] = useState<HubView | null>(null);
+  const [enrolled, setEnrolled] = useState<boolean | null>(null);
   const [moved, setMoved] = useState<HomeMoved | null>(null);
   const [busy, setBusy] = useState<"switch" | "stop" | "hub" | null>(null);
   const [armed, setArmed] = useState<"switch" | "stop" | null>(null);
@@ -569,7 +571,8 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
             )}
           </div>
         </li>
-        <LoginStep home={machine.label} />
+        <WebStep machine={machine} enrolled={enrolled} refresh={refresh} />
+        <LoginStep machine={machine} onStatus={setEnrolled} />
       </ul>
       </section>
       {error && <p className="machine-error">{error}</p>}
@@ -578,17 +581,123 @@ function HomePanel({ machine, current, refresh }: { machine: Machine; current: s
 }
 
 /**
- * The sign-in for jin opened from another device (the phone, at the home's address): a code from
- * your authenticator. Set up here, on this machine (the secret and recovery codes shown once).
+ * Reach from web: jin opened at an address of yours (a domain name), from any device. jin's web app
+ * then runs on the home, on its loopback, and answers only that address; you point the address there.
  */
-function LoginStep({ home }: { home: string }) {
-  const [status, setStatus] = useState<LoginStatus | null>(null);
-  const [shown, setShown] = useState<{ secret: string; uri: string; recovery: string[] } | null>(null);
+function WebStep({ machine, enrolled, refresh }: { machine: Machine; enrolled: boolean | null; refresh: () => void }) {
+  const { web, webStep: step } = machine;
+  const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [armed, setArmed] = useState<"again" | "off" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => void loginStatus().then((r) => ("error" in r ? setError(r.error) : setStatus(r))), []);
-  useEffect(load, [load]);
+  const working = step?.state === "running";
+  const on = Boolean(web?.since) && !working;
+  const save = async (address: string | null) => {
+    setBusy(true);
+    setError(null);
+    const r = await setWeb(machine.id, address);
+    setBusy(false);
+    if ("error" in r) setError(r.error);
+    else setTyped(null);
+    refresh();
+  };
+  const editing = !web || typed !== null;
+  const failure = error ?? (web && !web.since && !working ? (step?.error ?? "It did not finish setting up.") : null);
+  return (
+    <li className="home-step">
+      <span className="home-step-icon">{on ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
+      <div className="home-step-text">
+        <span>Reach from web</span>
+        <span className="meta">{working ? (step.log.at(-1) ?? "starting") : on ? `https://${web!.host}` : `open jin at an address of yours, from any device`}</span>
+      </div>
+      {working ? (
+        <LoaderCircle size={14} className="spin" aria-label="Setting up" />
+      ) : web ? (
+        <span className="web-actions">
+          {!editing && (
+            <button type="button" className="button small quiet" disabled={busy} onClick={() => setTyped(web.host)} title="Give jin another address">
+              Change
+            </button>
+          )}
+          <button type="button" className="button small quiet" disabled={busy} onClick={() => void save(null)} title={`Stop jin's web app on ${machine.label}`}>
+            {busy && typed === null ? <LoaderCircle size={12} className="spin" /> : null} Turn off
+          </button>
+        </span>
+      ) : null}
+      <div className="home-step-detail">
+        {editing && !working && (
+          <form
+            className="web-address"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (typed?.trim()) void save(typed);
+            }}
+          >
+            <input className="machine-input" aria-label="The address jin is reached at" placeholder="jin.example.com" value={typed ?? ""} onChange={(e) => setTyped(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} disabled={busy} />
+            <button type="submit" className="button small" disabled={busy || !typed?.trim() || !machine.connected}>
+              {busy ? <LoaderCircle size={12} className="spin" /> : null} {web ? "Save" : "Turn on"}
+            </button>
+            {web && (
+              <button type="button" className="button small quiet" disabled={busy} onClick={() => setTyped(null)}>
+                Cancel
+              </button>
+            )}
+          </form>
+        )}
+        {failure && <p className="machine-error web-error">{failure}</p>}
+        {web && !web.since && !working && !editing && (
+          <div>
+            <button type="button" className="button small" disabled={busy} onClick={() => void save(web.host)}>
+              Try again
+            </button>
+          </div>
+        )}
+        {on && (
+          <>
+            <p className="meta">
+              Point {web!.host} at this address on {machine.label}, with a Cloudflare Tunnel or another https proxy running there. Only that name is answered.
+            </p>
+            <div className="home-key">
+              <code className="home-key-text">{`http://127.0.0.1:${web!.port}`}</code>
+              <CopyButton text={`http://127.0.0.1:${web!.port}`} />
+            </div>
+          </>
+        )}
+        {web && enrolled === false && <p className="machine-notice">Claim the sign-in below: until then, jin opens for nobody at {web.host}.</p>}
+        {!web && <p className="meta">jin&apos;s web app then runs on {machine.label} and answers only that address. Whoever signs in can do all you can here, so a sign-in is always asked for.</p>}
+      </div>
+    </li>
+  );
+}
+
+/** Open a page in your browser: from the desktop window through the app (it is not a browser), else a new tab. */
+function openOutside(url: string) {
+  const host = (window as { __electrobunSendToHost?: (m: unknown) => void }).__electrobunSendToHost;
+  if (host) host({ type: "jin:open-external", url });
+  else window.open(url, "_blank", "noopener");
+}
+
+/**
+ * The sign-in for jin opened from another device (at the home's address): your password and a code
+ * from your authenticator. Claimed on the home's own web app, on this machine's localhost (a
+ * forwarded port) with a one-time link: never at the public address. Here: how it stands, the
+ * devices signed in, signing them out, and turning it off.
+ */
+function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: boolean) => void }) {
+  const home = machine.label;
+  const [status, setStatus] = useState<LoginStatus | null>(null);
+  // The link last opened here: shown while the home says it is still unused.
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState<"off" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => void loginStatus().then((r) => ("error" in r ? setError(r.error) : (setStatus(r), onStatus(r.enrolled && r.hasPassword)))), [onStatus]);
+  const ready = Boolean(status?.enrolled && status.hasPassword);
+  // Devices sign in elsewhere (and the claim finishes in the browser) while this is open: asked again every few seconds.
+  useEffect(() => {
+    load();
+    const t = setInterval(() => document.visibilityState === "visible" && load(), 5000);
+    return () => clearInterval(t);
+  }, [load]);
   const run = async <T,>(p: Promise<T | { error: string }>, done: (v: T) => void) => {
     setBusy(true);
     setError(null);
@@ -599,43 +708,45 @@ function LoginStep({ home }: { home: string }) {
     else done(r as T);
     load();
   };
-  const enrol = () => void run(enrolLogin(), setShown);
+  const claim = () =>
+    void run(claimLink(machine.id), (r) => {
+      setLink(r.url);
+      openOutside(r.url);
+    });
+  const linkLive = Boolean(link && status?.claimOpen);
+  const webReady = Boolean(machine.web?.since);
   return (
     <li className="home-step">
-      <span className="home-step-icon">{status?.enrolled ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
+      <span className="home-step-icon">{ready ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
       <div className="home-step-text">
         <span>Sign-in from other devices</span>
         <span className="meta">
-          {status?.enrolled
-            ? `a code from your authenticator · ${status.devices.length} device${status.devices.length === 1 ? "" : "s"} signed in · ${status.recoveryLeft} recovery code${status.recoveryLeft === 1 ? "" : "s"} left`
-            : `jin on ${home} opens on another device only after a code`}
+          {ready
+            ? `your password and a code · ${status!.devices.length} device${status!.devices.length === 1 ? "" : "s"} signed in · ${status!.recoveryLeft} recovery code${status!.recoveryLeft === 1 ? "" : "s"} left`
+            : status?.enrolled
+              ? "no password yet: until it has one, no device signs in"
+              : `claim it: your password and an authenticator`}
         </span>
       </div>
-      {!status?.enrolled && !shown && (
-        <button type="button" className="button small" disabled={busy || !status} onClick={enrol}>
-          {busy ? <LoaderCircle size={12} className="spin" /> : null} Set up
+      {!ready && (
+        <button type="button" className="button small" disabled={busy || !webReady || !machine.connected} onClick={claim} title={webReady ? "Set the password and the authenticator, on this machine's localhost" : "Turn on Reach from web first"}>
+          {busy ? <LoaderCircle size={12} className="spin" /> : null} Claim
         </button>
       )}
       <div className="home-step-detail">
-        {shown ? (
-          <div className="login-enrol">
-            <p className="meta">Scan this with your authenticator (1Password, Google Authenticator, Authy…), or type the key in. Then keep the recovery codes somewhere safe: each signs in once if you lose the authenticator. Neither is shown again.</p>
-            <div className="login-qr" dangerouslySetInnerHTML={{ __html: renderSVG(shown.uri, { border: 1 }) }} />
-            <div className="home-key">
-              <code className="home-key-text login-secret">{shown.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
-              <CopyButton text={shown.secret} />
-            </div>
-            <div className="home-key">
-              <code className="home-key-text login-recovery">{shown.recovery.join("\n")}</code>
-              <CopyButton text={shown.recovery.join("\n")} />
-            </div>
-            <button type="button" className="button small primary" onClick={() => setShown(null)}>
-              I saved them
-            </button>
-          </div>
-        ) : status?.enrolled ? (
+        {!webReady && !ready && <p className="meta">Turn on Reach from web first: the sign-in is claimed on {home}&apos;s web app, reached from this machine only.</p>}
+        {linkLive && (
+          <p className="meta">
+            The claim page, on this machine only (a forwarded port; it is never at the public address). The link works once, for 15 minutes. If your browser did not open it:{" "}
+            <a href={link!} target="_blank" rel="noreferrer noopener" className="machine-link">
+              open the claim page
+            </a>
+            .
+          </p>
+        )}
+        {ready && status && (
           <>
-            {status.lockedUntil && <p className="machine-notice">Locked after wrong codes until {new Date(status.lockedUntil).toLocaleTimeString()}.</p>}
+            {status.lockedUntil && <p className="machine-notice">Locked for every device after wrong codes (given with the right password) until {new Date(status.lockedUntil).toLocaleTimeString()}. If that was not you, change the password.</p>}
             {status.devices.length > 0 && (
               <ul className="hub-machines">
                 {status.devices.map((d) => (
@@ -643,6 +754,9 @@ function LoginStep({ home }: { home: string }) {
                     <span className="machine-dot is-ok" />
                     <span className="hub-machine-name">{/iPhone|Android|Mobile/i.test(d.agent) ? "Phone" : "Browser"}</span>
                     <span className="meta hub-machine-state">since {new Date(d.createdAt).toLocaleDateString()}</span>
+                    <button type="button" className="button small quiet" disabled={busy} onClick={() => void run(signOutDevice(d.id), () => {})} title="This device signs in again">
+                      Sign out
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -651,15 +765,15 @@ function LoginStep({ home }: { home: string }) {
               <button type="button" className="button small quiet" disabled={busy || !status.devices.length} onClick={() => void run(signOutEverywhere(), () => {})}>
                 Sign out everywhere
               </button>
-              <button type="button" className={`button small quiet ${armed === "again" ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === "again" ? enrol() : setArmed("again"))} title="A new key and new recovery codes; every device signs in again">
-                {armed === "again" ? "Click again: a new key" : "Set up again"}
+              <button type="button" className="button small quiet" disabled={busy || !webReady || !machine.connected} onClick={claim} title="A new password, or a new authenticator: on this machine's localhost">
+                Change…
               </button>
               <button type="button" className={`button small quiet ${armed === "off" ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === "off" ? void run(turnOffLogin(), () => {}) : setArmed("off"))} title={`Then jin on ${home} does not open on another device at all`}>
                 {armed === "off" ? "Click again to turn off" : "Turn off"}
               </button>
             </div>
           </>
-        ) : null}
+        )}
         {error && <p className="machine-error">{error}</p>}
       </div>
     </li>

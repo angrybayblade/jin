@@ -294,6 +294,10 @@ export type AgentId = "claude" | "codex" | "pi" | "opencode";
 /** The sign-in for jin from other devices (on the home, whose web server is reached): whether it is set up, and the devices signed in. */
 export interface LoginStatus {
   enrolled: boolean;
+  /** Without a password no device signs in. */
+  hasPassword: boolean;
+  /** A claim link is out, unused and not expired. */
+  claimOpen?: boolean;
   enrolledAt: string | null;
   recoveryLeft: number;
   lockedUntil: string | null;
@@ -609,9 +613,13 @@ export interface Machine {
   auth: MachineAuth[];
   /** Its ports reached on this machine (`localhost:<localPort>` → its `localhost:<remotePort>`). */
   forwards?: PortForward[];
-  /** What moved over when it last became the home. */
   /** Asking the machine who is signed in. */
   checkingAuth?: boolean;
+  /** The home: jin's web app runs there, on its loopback at this port, answering only this name (`since`: when it started, null until then). */
+  web?: { host: string; port: number; since: string | null } | null;
+  /** Putting that web app there, and how it went. */
+  webStep?: { state: "running" | "done" | "failed"; log: string[]; error: string | null } | null;
+  /** What moved over when it last became the home. */
   lastMove?: { at: string; from: string; moved: HomeMoved } | null;
   /** Isolated (the kill switch): when, or null. */
   isolated?: string | null;

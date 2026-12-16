@@ -102,7 +102,8 @@ function unsafeScript(cmd: string): boolean {
 
 /**
  * What an agent never reads or touches, whatever it was asked: jin's credentials (the daemon's
- * token, other machines' tokens, the Composio settings), its database, and SSH private keys.
+ * token, other machines' tokens, the Composio settings, the sign-in from other devices, the home's
+ * SSH key), its database, and SSH private keys.
  * With the token an agent could call jin's API and approve its own actions; content it reads
  * from outside (a Slack message, an email, a web page) could ask it to. Agents run as you, so
  * this is a guardrail for a model being misled, not a sandbox.
@@ -112,7 +113,8 @@ let guarded: { home: string; paths: string[]; words: RegExp; wholeHome: RegExp }
 /** jin's home on this machine: what under it is off limits to agents. */
 export function protectJinHome(home: string, userHome = process.env.HOME ?? "") {
   const h = home.replace(/\/+$/, "");
-  const names = ["daemon.json", "token", "machines", "composio.json", "jin.db"];
+  // The sign-in from other devices (its secret, password hash, sessions and a claim link) and the home's own SSH key are secrets too.
+  const names = ["daemon.json", "token", "machines", "composio.json", "jin.db", "login.json", "login-claim.json", "hub_key"];
   const paths = [...names.map((n) => `${h}/${n}`), ...(userHome ? [`${userHome.replace(/\/+$/, "")}/.ssh/id_`] : [])];
   // How a command line may name them: the path itself, ~/.jin/<name>, $JIN_HOME/<name>.
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

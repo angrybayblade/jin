@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import next from "next";
-import { hostOf, isLoopback, refusal } from "./src/gate";
+import { hostOf, isLoopback, PEER, refusal } from "./src/gate";
 import { signedIn } from "./src/lib/login";
 
 const argv = process.argv.slice(2);
@@ -72,9 +72,13 @@ function daemonAt(machine: string): { host: string; port: number } | null {
 const refuse = (socket: Socket, status: string, text: string) => socket.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
 // What the relay keeps to itself: who the browser is to this server (its cookies, the proxy's sign-in) and where it came from.
-const DROP = new Set(["host", "origin", "cookie", "x-exedev-email", "x-exedev-userid", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]);
+const DROP = new Set([PEER, "host", "origin", "cookie", "x-exedev-email", "x-exedev-userid", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]);
 
-const server = createServer((req, res) => void handle(req, res));
+// Where each request came from, as only this server knows it (src/gate.ts: clientOf); a client's own header of that name is dropped.
+const server = createServer((req, res) => {
+  req.headers[PEER] = req.socket.remoteAddress ?? "";
+  void handle(req, res);
+});
 server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
   const url = new URL(req.url ?? "/", "http://relay");
   const m = /^\/relay\/([a-z0-9-]+)(\/api\/[^?]*)$/.exec(url.pathname);

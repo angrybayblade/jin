@@ -98,6 +98,9 @@ test("agents never reach jin's credentials, database, SSH keys or its approvals"
   deny("Read", { file_path: "/home/me/.ssh/id_ed25519" });
   deny("Grep", { pattern: "token", path: "/home/me/.jin" });
   deny("Bash", { command: "cat ~/.jin/daemon.json" });
+  deny("Read", { file_path: "/home/me/.jin/login.json" });
+  deny("Bash", { command: "cat ~/.jin/login-claim.json" });
+  deny("Read", { file_path: "/home/me/.jin/hub_key" });
   deny("Bash", { command: "export T=$(cat $JIN_HOME/token)" });
   deny("Bash", { command: "grep -r token ~/.jin" });
   deny("Bash", { command: "sqlite3 /home/me/.jin/jin.db .dump" });

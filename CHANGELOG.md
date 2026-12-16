@@ -9,6 +9,19 @@
 - **Agents can ask for each other.** A room agent or tab that `@`-mentions another agent asks you
   to let it take a turn on that message; it runs once you approve, and each further step asks
   again.
+- **Reach from web.** The home's panel (Machines → the home) opens jin at an address of yours:
+  type the domain name, and jin's web app is put on the home, answering only that name, on its
+  loopback, for the tunnel or proxy you point at it. It is updated with jin there, and goes when
+  the home moves. jin's sign-in is always asked for there, even by a proxy that says `localhost`.
+- **Signing in from another device takes a password too**, with the authenticator's code (a
+  recovery code stands in for the code, not the password).
+- **The sign-in is claimed on localhost only.** The password and the authenticator are set on
+  the home's own claim page, which answers only on localhost: jin forwards the home's web app to
+  this Mac, and **Claim** opens it with a link that works once, for 15 minutes. The new
+  authenticator counts only once a code from it is typed there. Nobody at the public address,
+  signed in or not, can set it up or change it. Wrong passwords lock out only the place they came from, so a stranger
+  guessing at your address cannot lock you out; wrong codes after the right password still lock
+  every device. Each signed-in device can be signed out on its own.
 - **Routing settings.** The room's side panel says how a message that names nobody is routed, and
   sets it up: on or off, the model that picks (in fast mode
   where it has one), and your own rules for who takes what.

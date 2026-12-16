@@ -47,6 +47,8 @@ export interface MachineRecord {
   hub?: boolean;
   /** With the hub setting on: the home's public key, so it can be taken off every machine even when the home cannot be reached. */
   hubKey?: string | null;
+  /** On this jin's record of its home: jin's web app runs there, answering only this name (Reach from web); `since` when, null until it has started there. */
+  web?: { host: string; port: number; since: string | null } | null;
   /**
    * Isolated (the kill switch, for a machine you think is compromised): when, or null. Its tunnel
    * stays closed, nothing is asked of it, and it is not set up, attached or handed to the home
@@ -95,6 +97,22 @@ export interface HubView {
   machines: HubMachine[];
 }
 
+/** Where jin's web app listens on the home, on its loopback: what you point a tunnel or a proxy there at. */
+export const WEB_PORT = 3917;
+
+/**
+ * The name jin is reached at from the web, from what you typed (`https://jin.example.com/` too).
+ * A real domain name: never localhost or an address, which the web server must not take for a
+ * device of yours. exe.dev's own names are behind its proxy, which needs your account's address.
+ */
+export function webHost(typed: string): string {
+  const host = typed.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.$/, "");
+  if (!/^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(host) || /(^|\.)(localhost|local|localdomain|internal)$/.test(host))
+    throw new HttpError(400, `"${typed.trim()}" is not a web address jin can be reached at: give a domain name of yours, like jin.example.com`);
+  if (host.endsWith(".exe.xyz")) throw new HttpError(400, "exe.dev's own addresses go through its proxy, which signs you in: run scripts/web-on-machine.sh with --email for those, or give a domain name of yours");
+  return host;
+}
+
 /** Whether the home being moved has Composio events on (its desk needs the composio CLI signed in). */
 const usesComposio = (b: HomeBundle) => {
   try {
@@ -110,6 +128,13 @@ export interface Step {
   id: StepId | "workspace";
   label: string;
   state: "pending" | "running" | "done" | "failed" | "skipped";
+  log: string[];
+  error: string | null;
+}
+
+/** Putting jin's web app on the home. */
+export interface WebStep {
+  state: "running" | "done" | "failed";
   log: string[];
   error: string | null;
 }
@@ -151,6 +176,8 @@ export interface MachineView extends Omit<MachineRecord, "token" | "hubKey"> {
   checkingAuth: boolean;
   /** Its ports reached here (`localhost:<local>` → its `localhost:<remote>`). */
   forwards: ForwardView[];
+  /** Reach from web: putting the web app there (again, after an update), and how it went; null when it is off or was already there. */
+  webStep: WebStep | null;
   /** What moved over when it last became the home. */
   lastMove: { at: string; from: string; moved: Moved } | null;
   /** Isolated: the sign-ins it held, each with where to revoke it (whoever has the machine may have copied them). */
@@ -589,10 +616,13 @@ export class Machines {
   identity: { id: string; label: string; port: number; token: string } | null = null;
   /** This machine's side of moving the home: give it up, keep it, hand it over, take it over. */
   homeData: { giveUp(): void; keep(): void; export(): HomeBundle; import(b: HomeBundle): Moved } | null = null;
+  private webSteps = new Map<string, WebStep>();
+  /** Installs under way, so stopping waits for one (else it would start the web app again after the stop). */
+  private webRuns = new Map<string, Promise<void>>();
   /** What the last home move brought over, for the machine's page. */
   private lastMove = new Map<string, { at: string; from: string; moved: Moved }>();
   /** The machines' port forwards (shown in each one's view, dropped with it). */
-  forwards: { list(machine: string): ForwardView[]; forget(machine: string): void } | null = null;
+  forwards: { list(machine: string): ForwardView[]; forget(machine: string): void; add(machine: string, o: { remotePort: number; label?: string | null }): Promise<ForwardView>; remove(id: string): void } | null = null;
 
   constructor(
     private config: Config,
@@ -652,6 +682,7 @@ export class Machines {
       auth: authTools().map((t) => ({ ...this.authOf(id, t), ...describeTool(t) })),
       checkingAuth: this.checks.has(id),
       forwards: this.forwards?.list(id) ?? [],
+      webStep: this.webSteps.get(id) ?? null,
       lastMove: this.lastMove.get(id) ?? null,
     };
   }
@@ -718,6 +749,8 @@ export class Machines {
       }
       void this.checkAuth(id).catch(problems.catch(`checking sign-ins on ${id}`));
       void this.detectWorkspaces(id).catch(problems.catch(`finding workspaces on ${id}`));
+      // Reached from the web: its pages must match its daemon, so they are updated with it.
+      if (this.record(id).web) this.installWeb(id);
       // The hub setting: a machine set up from here is in the home's reach too, at once.
       const hub = this.hubHome();
       if (hub && hub.id !== id) void this.hubAdd(hub.id, id).catch(problems.catch(`giving ${hub.label} ${id}`));
@@ -984,10 +1017,12 @@ export class Machines {
     // Only one home: the old one loses its reverse line.
     for (const other of this.records()) {
       if (other.id === id || !other.home) continue;
+      await this.closeWeb(other.id);
       this.update(other.id, { home: false, reversePort: null });
       this.closeTunnel(other.id);
       void this.openTunnel(other.id);
     }
+    if (!home) await this.closeWeb(id);
     // A port on the hub for this jin, the same every time (two laptops get different ones).
     const reversePort = home ? reversePortFor(this.identity?.id ?? "jin") : null;
     this.update(id, { home: false, reversePort });
@@ -1021,6 +1056,7 @@ export class Machines {
       if (exe.length) await this.exeScope(m.hubKey, []).catch((err) => problems.add(`taking ${m.label}'s key off exe.dev`, err));
     }
     here.keep();
+    void this.closeWeb(id);
     this.closeTunnel(id);
     this.update(id, { home: false, hub: false, hubKey: null, reversePort: null });
     const moved: Moved = { sessions: 0, transcripts: 0, feed: 0, docs: 0, memory: 0, files: 0, lost: true };
@@ -1207,6 +1243,7 @@ export class Machines {
     this.closeTunnel(id);
     // An attached machine reached this jin itself (no ssh from here): forgetting it never stops it.
     if (opts.stop && m.token && !m.attached) {
+      await this.stopWeb(id);
       await this.ssh(m.host, `${PATH_LINE}
 if systemctl --user show-environment >/dev/null 2>&1; then systemctl --user disable --now ${this.config.machines.service} >/dev/null 2>&1 || true; fi
 pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev/null || true`, () => {}).catch(() => {});
@@ -1215,7 +1252,124 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     rmSync(this.file(id), { force: true });
     this.forwards?.forget(id);
     this.steps.delete(id);
+    this.webSteps.delete(id);
     this.auth.delete(id);
+  }
+
+  // ---------------------------------------------------------------- reach from web (jin's web app on the home)
+
+  /**
+   * Open jin from another device at an address of yours, or stop (null). jin's web app runs on the
+   * home, on its loopback, and answers only that name; what brings the web there (a tunnel, a
+   * proxy) is yours. Nobody gets past its sign-in, which is set up separately.
+   */
+  async setWeb(id: string, address: string | null): Promise<MachineView> {
+    const m = this.record(id);
+    if (this.webSteps.get(id)?.state === "running") throw new HttpError(409, `the web app is being set up on ${m.label}: wait for it to finish`);
+    if (address === null) {
+      if (m.web && !(await this.stopWeb(id))) throw new HttpError(502, `could not stop the web app on ${m.label}: it is still open at ${m.web.host}. Try again once it is connected.`);
+      return this.view(id);
+    }
+    if (!m.home) throw new HttpError(400, `${m.label} is not this jin's home`);
+    const host = webHost(address);
+    if (m.isolated || !m.token || this.tunnels.get(id)?.state !== "up") throw new HttpError(409, `${m.label} is not connected`);
+    this.update(id, { web: { host, port: m.web?.port ?? WEB_PORT, since: null } });
+    this.installWeb(id);
+    return this.view(id);
+  }
+
+  /** Build the web app here, copy it to the home and (re)start it there (scripts/web-on-machine.sh); the machine's view says how it goes. */
+  private installWeb(id: string) {
+    const m = this.record(id);
+    if (!m.web || this.webSteps.get(id)?.state === "running") return;
+    const step: WebStep = { state: "running", log: [], error: null };
+    this.webSteps.set(id, step);
+    this.update(id, { web: { ...m.web, since: null } });
+    const why: string[] = []; // what it said besides its steps (`==> …`)
+    const say = (l: string) => {
+      const line = stripAnsi(l).trim();
+      if (!line) return;
+      step.log.push(line.replace(/^==> /, ""));
+      if (!line.startsWith("==> ")) why.push(line);
+      if (step.log.length > LOG_LINES) step.log.splice(0, step.log.length - LOG_LINES);
+    };
+    const run = (async () => {
+      const script = join(REPO, "scripts", "web-on-machine.sh");
+      // A jin that was itself copied to a machine has no web app to pass on.
+      if (!existsSync(script) || !existsSync(join(REPO, "apps", "web"))) throw new Error("this jin has no web app to copy: turn it on from the jin on your computer");
+      const { home, service } = this.config.machines;
+      const proc = this.spawn(["env", `JIN_SSH=${["ssh", ...sshOpts()].join(" ")}`, "bash", script, m.host, "--host", m.web!.host, "--port", String(m.web!.port), "--home", home, "--daemon", service]);
+      await Promise.all([lines(proc.stdout, say), lines(proc.stderr, say)]);
+      if ((await proc.exited) !== 0) throw new Error(why.slice(-4).join("\n") || "it failed without saying why");
+    })().then(
+      () => {
+        step.state = "done";
+        // Turned off (or the machine forgotten) meanwhile: that stop is what stands.
+        const now = existsSync(this.file(id)) ? this.record(id).web : null;
+        if (!now) return;
+        this.update(id, { web: { ...now, since: new Date().toISOString() } });
+        // Its claim page is on its localhost only: reached from here through a forwarded port.
+        if (this.forwards) void this.forwardWeb(id).catch(problems.catch(`forwarding ${m.label}'s web app here`));
+      },
+      (err) => {
+        step.error = err instanceof Error ? err.message : String(err);
+        step.state = "failed";
+      },
+    );
+    this.webRuns.set(id, run);
+    void run.finally(() => this.webRuns.get(id) === run && this.webRuns.delete(id));
+  }
+
+  /** The home's web app on this machine's loopback (a port forward, listed with its ports), for claiming its sign-in; the forward as it is. */
+  private async forwardWeb(id: string): Promise<ForwardView> {
+    const m = this.record(id);
+    if (!m.web || !this.forwards) throw new HttpError(409, `jin's web app does not run on ${m.label}`);
+    const have = this.forwards.list(id).find((f) => f.remotePort === m.web!.port);
+    return have ?? (await this.forwards.add(id, { remotePort: m.web.port, label: "jin web (claim)" }));
+  }
+
+  /**
+   * A one-time link to claim the home's sign-in (its password and authenticator), on this
+   * machine's localhost: the home's daemon hands it out over the tunnel, and the page answers only
+   * on localhost, here through the forwarded port. Never at the public address.
+   */
+  async claimWeb(id: string): Promise<{ url: string }> {
+    const m = this.record(id);
+    if (!m.home || !m.web?.since) throw new HttpError(409, `turn on Reach from web on ${m.label} first: the sign-in is claimed on its web app`);
+    let f = await this.forwardWeb(id);
+    for (let i = 0; i < 40 && f.state !== "up"; i++) {
+      await Bun.sleep(250);
+      f = this.forwards!.list(id).find((x) => x.id === f.id) ?? f;
+    }
+    if (f.state !== "up") throw new HttpError(502, `the forward to ${m.label}'s web app did not come up${f.error ? `: ${f.error}` : ""}`);
+    const { token } = await this.call<{ token: string }>(id, "POST", "/api/login/claim");
+    return { url: `http://localhost:${f.localPort}/claim#${token}` };
+  }
+
+  /** The machine is not the home any more (or not yours): its web app goes too, and if it would not stop, you hear of it. */
+  private async closeWeb(id: string) {
+    const { label, web } = this.record(id);
+    if (web && !(await this.stopWeb(id))) problems.add(`closing ${label} to the web`, new Error(`jin's web app may still run on ${label}, open at ${web.host}: take that address off it`));
+  }
+
+  /** Stop the web app on a machine and take it off; false when the machine did not answer (it may still run). */
+  private async stopWeb(id: string): Promise<boolean> {
+    // An install under way finishes first: stopped before it ends, it would start the app again.
+    await this.webRuns.get(id);
+    const m = this.record(id);
+    if (!m.web) return true;
+    const { home, service } = this.config.machines;
+    const web = `${service.replace(/-daemon$/, "")}-web`;
+    const { code } = await this.ssh(m.host, `${PATH_LINE}
+systemctl --user disable --now ${web} >/dev/null 2>&1 || true
+systemctl --user is-active ${web} >/dev/null 2>&1 && exit 1
+rm -rf "$HOME/.config/systemd/user/${web}.service" "$HOME/${home}/web" "$HOME/${home}/web.new"
+systemctl --user daemon-reload >/dev/null 2>&1 || true`, () => {}).catch(() => ({ code: 1 }));
+    if (code !== 0) return false;
+    this.forwards?.remove(`${id}-${m.web.port}`);
+    if (existsSync(this.file(id))) this.update(id, { web: null });
+    this.webSteps.delete(id);
+    return true;
   }
 
   // ---------------------------------------------------------------- hub (the home reaching every machine)
@@ -1462,6 +1616,8 @@ echo JIN-HUB-OK`, () => {});
 if systemctl --user show-environment >/dev/null 2>&1; then systemctl --user disable --now ${this.config.machines.service} >/dev/null 2>&1 || true; fi
 pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev/null || true`, () => {}).catch(() => {});
     }
+    // A home open to the web is closed to it first (as best it can be: the machine may not be yours any more).
+    void this.closeWeb(id);
     this.closeTunnel(id);
     this.update(id, { isolated: new Date().toISOString(), ...(m.home ? { hub: false, reversePort: null } : {}), ...(m.attached ? { token: null } : {}) });
     if (notes.length) problems.add(`isolating ${m.label}`, new Error(notes.join("; ")));
@@ -1748,6 +1904,13 @@ export function machineRoutes(router: Router, machines: Machines) {
       const { on } = await body<{ on?: boolean }>(req);
       return json(await machines.setHub(p.id!, on === true));
     })
+    // Reach from web: the address jin is opened at from other devices (its web app then runs on the home), or null to stop.
+    .on("PUT", "/api/machines/:id/web", async (req, p) => {
+      const { address } = await body<{ address?: string | null }>(req);
+      if (address !== null && typeof address !== "string") throw new HttpError(400, "address must be a domain name, or null to stop");
+      return json(await machines.setWeb(p.id!, address), 202);
+    })
+    .on("POST", "/api/machines/:id/web/claim", async (_req, p) => json(await machines.claimWeb(p.id!)))
     // The hub's own key, asked of the hub through its tunnel.
     .on("POST", "/api/machines/:id/hub-key", async (_req, p) => json(await machines.call(p.id!, "POST", "/api/machines/key")))
     .on("POST", "/api/machines/:id/move", async (_req, p) => json(await machines.connectHomeToMachines(p.id!)))
