@@ -13,7 +13,6 @@ import {
   FolderOpen,
   GitBranch,
   GitPullRequest,
-  Layers,
   Pencil,
   Plus,
   Trash2,
@@ -32,7 +31,7 @@ import { SidebarChats } from "./ChatTabs";
 import { contextMenu, type MenuItem } from "./ContextMenu";
 import { NewTaskButton } from "./NewTaskDialog";
 import { NotificationToggle } from "./Notifications";
-import { SettingsLinks, SettingsMenu } from "./MachineSwitcher";
+import { SettingsMenu } from "./MachineSwitcher";
 import { RailTips } from "./RailTips";
 import { RenameInput } from "./RenameInput";
 import { DensityToggle, HistoryButtons, SidebarToggle } from "./ShellControls";
@@ -326,18 +325,6 @@ export function Sidebar({
             </Fragment>
           );
         })}
-
-        {/* Phone drawer only: the desk (the top bar's stack button on desktop) and the settings menu's pages. */}
-        <div className="phone-only">
-          <div className="nav-section">
-            <span>Views</span>
-          </div>
-          <Link href="/desk" className={`nav-item ${path.startsWith("/desk") ? "active" : ""}`}>
-            <Layers size={14} className="nav-icon" />
-            <span className="nav-label">Desk</span>
-          </Link>
-          <SettingsLinks machines={machines} />
-        </div>
       </nav>
 
       <div className="sidebar-bottom">

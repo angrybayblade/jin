@@ -114,6 +114,10 @@
     max-width: none;
     margin-top: var(--space-2);
   }
+  /* A finger's target: settings and the rest open from here, not from lists in the drawer. */
+  .context-item {
+    min-height: 40px;
+  }
   .sidebar-drawer :is(.nav-item, .nav-archived-toggle) {
     min-height: 32px;
   }

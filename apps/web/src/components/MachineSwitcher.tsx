@@ -1,13 +1,12 @@
 "use client";
 import { RetrySoon } from "./AutoRefresh";
 import { AlertTriangle, Bell, BookMarked, Radio, Server, Settings2, Sparkles, Webhook, Wrench } from "lucide-react";
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import type { Machine } from "@/lib/daemon";
 import { openContextMenu, type MenuItem } from "./ContextMenu";
 import { machineState } from "./Machines";
 
-/** jin's settings pages, after "Manage machines": the menu in the sidebar's footer, and the phone drawer's list. */
+/** jin's settings pages, after "Manage machines": the menu in the sidebar's footer (on a phone it spans the screen). */
 const SETTINGS = [
   { label: "Live events", icon: Radio, href: "/live" },
   { label: "Hooks", icon: Webhook, href: "/hooks" },
@@ -25,6 +24,8 @@ export function SettingsMenu({ machines, problems = 0 }: { machines: Machine[]; 
     { label: "Manage machines", icon: Server, hint: down ? `${down} not answering` : `${machines.length + 1}`, run: () => router.push("/machines") },
     { divider: true },
     ...SETTINGS.map(({ label, icon, href }) => ({ label, icon, ...(href === "/problems" && problems ? { hint: `${problems}` } : {}), run: () => router.push(href) })),
+    { divider: true },
+    { label: "Set up jin", icon: Wrench, run: () => router.push("/setup") },
   ];
   return (
     <button
@@ -42,27 +43,6 @@ export function SettingsMenu({ machines, problems = 0 }: { machines: Machine[]; 
       <span className="machine-switcher-name">{machines.length ? `${machines.length + 1} machines` : "Settings"}</span>
       {(down > 0 || problems > 0) && <span className="machine-dot is-bad" title={[down ? `${down} not answering` : "", problems ? `${problems} problem${problems === 1 ? "" : "s"} (Problems)` : ""].filter(Boolean).join("; ")} />}
     </button>
-  );
-}
-
-/** The same settings as plain links, for the phone drawer (a menu that pops up over a drawer is one layer too many). */
-export function SettingsLinks({ machines }: { machines: Machine[] }) {
-  const path = usePathname();
-  const down = machines.filter((m) => machineState(m).tone === "bad").length;
-  const links = [{ label: "Manage machines", icon: Server, href: "/machines", hint: down ? `${down} not answering` : undefined }, ...SETTINGS, { label: "Set up jin", icon: Wrench, href: "/setup" }];
-  return (
-    <>
-      <div className="nav-section">
-        <span>Settings</span>
-      </div>
-      {links.map(({ label, icon: Icon, href, ...rest }) => (
-        <Link key={href} href={href} className={`nav-item ${path === href ? "active" : ""}`}>
-          <Icon size={14} className="nav-icon" />
-          <span className="nav-label">{label}</span>
-          {"hint" in rest && rest.hint && <span className="nav-sub">{rest.hint}</span>}
-        </Link>
-      ))}
-    </>
   );
 }
 
