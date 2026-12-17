@@ -1,5 +1,6 @@
 import { problems } from "./problems";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { type Detected, detectionScript, installPlan, provider, PROVIDERS, providerTools, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
 import { machineSetup, type MachineSetup } from "./config";
@@ -55,7 +56,30 @@ export interface MachineRecord {
    * again until the isolation is cleared.
    */
   isolated?: string | null;
+  /** The label is a name you gave it here: kept when the machine attaches again under its own. */
+  renamed?: boolean;
 }
+
+/** A name is what jin shows for a machine: one line, short enough for the sidebar. */
+const NAME_MAX = 40;
+function checkName(name: unknown): string {
+  const n = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  if (!n) throw new HttpError(400, "a name is at least one character");
+  if ([...n].length > NAME_MAX) throw new HttpError(400, `a name is at most ${NAME_MAX} characters`);
+  return n;
+}
+
+/** The name you gave this machine ($JIN_HOME/name), or null: jin then calls it "This machine" (and the home knows it by its hostname). Not part of the home: it stays when the home moves. */
+export function ownName(home: string): string | null {
+  try {
+    return readFileSync(join(home, "name"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** This machine's hostname, as a name (what the home calls it until you name it). */
+export const hostLabel = () => hostname().replace(/\.local$/, "");
 
 /** An exe.dev VM's name, from the host jin reaches it at (name.exe.xyz, user@name.exe.xyz, vm+name@vm.exe.xyz); null for any other host. */
 export function exeVm(host: string): string | null {
@@ -663,6 +687,23 @@ export class Machines {
     return next;
   }
 
+  /** Call a machine something you remember (here only: the machine itself keeps its own name). */
+  rename(id: string, name: unknown): MachineView {
+    this.update(id, { label: checkName(name), renamed: true });
+    return this.view(id);
+  }
+
+  /** Name this machine (null: back to "This machine"); the home hears of it, as it knows this machine by it. */
+  setOwnName(name: unknown): string | null {
+    const file = join(this.config.home, "name");
+    const n = name === null || name === "" ? null : checkName(name);
+    if (n) writeFileSync(file, `${n}\n`);
+    else rmSync(file, { force: true });
+    if (this.identity) this.identity.label = n ?? hostLabel();
+    for (const m of this.records()) if (m.home) void this.attachToHome(m.id).catch((err) => console.error(`telling ${m.label} this machine's name: ${err}`));
+    return n;
+  }
+
   view(id: string): MachineView {
     const { token, hubKey: _hubKey, ...m } = this.record(id);
     const tunnel = this.tunnels.get(id);
@@ -1118,8 +1159,12 @@ export class Machines {
     for (const other of this.records()) if (other.id !== a.id && other.attached && other.remotePort === a.port) void this.remove(other.id, { stop: false });
     this.save({
       id: a.id,
-      host: a.label,
-      label: a.label,
+      // Reached over its line back, never by ssh to this; not its name (a name is free text, now that
+      // you can give one): the host it had, or its id (lowercase letters, digits and dashes).
+      host: existing?.host ?? a.id,
+      // A name you gave it here stays; otherwise the one it gives itself.
+      label: existing?.renamed ? existing.label : a.label,
+      ...(existing?.renamed ? { renamed: true } : {}),
       remotePort: a.port,
       localPort: a.port,
       token: a.token,
@@ -1888,6 +1933,9 @@ export function machineRoutes(router: Router, machines: Machines) {
       return json(machines.attach({ id: a.id ?? "", label: a.label ?? a.id ?? "", port: Number(a.port), token: a.token ?? "", version: a.version }), 201);
     })
     .on("POST", "/api/machines/key", async () => json(await machines.sshKey()))
+    // Names: another machine's, as this jin shows it; and this machine's own.
+    .on("PUT", "/api/machines/:id/name", async (req, p) => json(machines.rename(p.id!, (await body<{ name?: string }>(req)).name)))
+    .on("PUT", "/api/name", async (req) => json({ name: machines.setOwnName((await body<{ name?: string | null }>(req)).name ?? null) }))
     // The hub setting. On the home: its key, forgetting it, and taking a machine another jin set up.
     .on("POST", "/api/hub/key", () => json(machines.hubKey()))
     .on("POST", "/api/hub/forget", () => (machines.forgetHubKey(), json({ ok: true })))

@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { timingSafeEqual } from "node:crypto";
 import type { Config, WorkspaceConfig } from "./config";
 import { body, HttpError, json, Router } from "./http";
+import { ownName } from "./machines";
 import type { Tickets } from "./tickets";
 
 /** Everything a route needs. */
@@ -80,7 +81,7 @@ export function systemLine(): string | null {
 export function coreRoutes(app: App) {
   app.router
     .on("GET", "/api/status", () =>
-      json({ mode: app.config.mode, jobs: app.jobs(), workspaces: app.workspaces.map((w) => w.id), version: app.version?.() ?? null, system: systemLine() }),
+      json({ mode: app.config.mode, jobs: app.jobs(), workspaces: app.workspaces.map((w) => w.id), version: app.version?.() ?? null, system: systemLine(), name: ownName(app.config.home) }),
     )
     .on("POST", "/api/tickets", async (req) => {
       const { path } = await body<{ path?: string }>(req);

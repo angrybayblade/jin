@@ -198,6 +198,8 @@ starts with the memories that bear on its task, and agents search memory as they
 sign-ins, workspaces, forwarded ports, coding agent and the home, each in a line; pick one for
 its detail in the side panel.
 
+- **The pencil** by a name renames it. Another machine's name is this jin's name for it (the home
+  keeps its own). This machine's name replaces "This machine" everywhere, and the home learns it.
 - **Update jin** copies this Mac's jin to the machine and restarts it (agent sessions resume).
 - **Ports** forwards a port of the machine to this Mac's loopback, reopened whenever it drops.
 - **Coding agent** picks what new tabs, task chats and rooms run there, and holds each agent's
@@ -260,8 +262,10 @@ jin listens on loopback only. With a home (an always-on machine), open it at an 
    on this Mac's `localhost` (the forwarded port; it is never at the public address), with a
    link that works once. Set a password, scan the code with your authenticator, keep the
    recovery codes, and type a code to finish. Another device signs in with both: the password
-   and the authenticator's code. **Change…** later opens it again, for a new password or a new
-   authenticator.
+   and the authenticator's code. Once one device is signed in, each next one also needs its
+   approval: it shows two words, and a prompt on the signed-in device shows the same two (a
+   recovery code skips this, for when none is at hand). **Change…** later opens it again, for a
+   new password or a new authenticator.
 3. Point the address at what the panel shows (`http://127.0.0.1:3917`, on the home), with a
    Cloudflare Tunnel or another https proxy running on the home.
 

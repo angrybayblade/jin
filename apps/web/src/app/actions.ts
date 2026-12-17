@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, thisMachineName, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -513,6 +513,26 @@ export async function addMachine(host: string, label?: string): Promise<Machine 
 }
 
 /** Run onboarding again: also updates jin's daemon there to this jin's commit. */
+/** Call another machine something you remember (this jin's name for it). */
+export async function renameMachine(id: string, name: string | null): Promise<{ error?: string }> {
+  try {
+    await daemon(machinePath(id, "/name"), { method: "PUT", json: { name }, local: true });
+    return {};
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Name this machine (null: "This machine" again). */
+export async function nameThisMachine(name: string | null): Promise<{ error?: string }> {
+  try {
+    await daemon("/api/name", { method: "PUT", json: { name }, local: true });
+    return {};
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 export async function rerunMachineSetup(id: string): Promise<void> {
   return failSafe(async () => {
     await daemon(machinePath(id, "/setup"), { method: "POST", local: true });
@@ -645,10 +665,10 @@ export async function getSetup(): Promise<SetupState> {
 }
 
 /** This machine's jin: its version and system line, for its page in Machines. */
-export async function getLocalStatus(): Promise<{ version: string | null; system: string | null } | { error: string }> {
+export async function getLocalStatus(): Promise<{ version: string | null; system: string | null; name: string | null } | { error: string }> {
   try {
-    const s = await daemon<{ version?: string | null; system?: string | null }>("/api/status", { local: true });
-    return { version: s.version ?? null, system: s.system ?? null };
+    const s = await daemon<{ version?: string | null; system?: string | null; name?: string | null }>("/api/status", { local: true });
+    return { version: s.version ?? null, system: s.system ?? null, name: s.name ?? null };
   } catch (err) {
     return fail(err);
   }
@@ -1385,7 +1405,7 @@ export async function deleteDoc(id: string): Promise<{ deleted: true } | { error
 /** Every open task on every machine that answers, for "move to task". */
 export async function taskTargets(): Promise<{ id: string; title: string; machine: string; machineLabel: string }[]> {
   const machines = await daemon<Machine[]>("/api/machines", { local: true }).catch(() => [] as Machine[]);
-  const places = [{ id: "local", label: "This machine" }, ...machines.filter((m) => m.connected).map((m) => ({ id: m.id, label: m.label }))];
+  const places = [{ id: "local", label: await thisMachineName() }, ...machines.filter((m) => m.connected).map((m) => ({ id: m.id, label: m.label }))];
   const lists = await Promise.all(
     places.map((m) =>
       daemon<{ id: string; title: string | null; slug: string; state: string; archived?: boolean }[]>("/api/tasks", { machine: m.id, timeoutMs: 4000 })

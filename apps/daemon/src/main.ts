@@ -23,7 +23,7 @@ import { linkRoutes, ownLinks, type TaskLink, TaskLinks, taskContextText, watchR
 import { type Conversation, GH_COMMENT, GH_REPLY, GH_RESOLVE, GH_UNRESOLVE, githubRef, githubThreads, ISSUE_QUERY, LINEAR_QUERY, LINEAR_REPLY, LINEAR_RESOLVE, LINEAR_UNRESOLVE, linearThreads, PR_QUERY, quoteReply, validBody, validId } from "./comments";
 import { skillRoutes, Skills, tagsFor, taskSkills, writeTaskPlugin, type SkillBody } from "./skills";
 import { z } from "zod";
-import { localVersion, machineId, machineRoutes, Machines } from "./machines";
+import { hostLabel, localVersion, machineId, machineRoutes, Machines, ownName } from "./machines";
 import { forwardRoutes, Forwards } from "./forwards";
 import { historyRoutes } from "./history";
 import { exportHome, gaveUpHome, type HomeBundle, importHome, setNotHome } from "./home-move";
@@ -137,7 +137,8 @@ fileRoutes(app.router, tasks);
 finderRoutes(app.router, new Finder(tasks));
 bobbyRoutes(app.router);
 // The sign-in for jin reached from another device (its web server checks the codes).
-loginRoutes(app.router, config.home, () => machines.identity?.label ?? "home");
+// Your Mac hears of sign-ins waiting for approval, and of recovery codes used (notifier: below).
+loginRoutes(app.router, config.home, () => machines.identity?.label ?? "home", (n) => notifier.notify(n));
 // @mentions in chats: every machine's tasks, PRs (gh) and Linear issues (Composio); set up below.
 let mentions: Mentions | null = null;
 // New chats are named by Claude Haiku (a stand-in under the scripted harness, in tests).
@@ -695,10 +696,10 @@ chmodSync(info, 0o600);
 console.log(`jin daemon on http://${HOST}:${server.port} (${config.mode} mode, model ${config.model})`);
 
 // How this jin introduces itself to a home (hub) it attaches to.
+// Its id comes from the hostname (it stays); its label is the name you gave it, if any.
 {
-  const { hostname } = await import("node:os");
-  const name = hostname().replace(/\.local$/, "");
-  machines.identity = { id: machineId(name), label: name, port: server.port ?? config.port, token: app.token };
+  const name = hostLabel();
+  machines.identity = { id: machineId(name), label: ownName(config.home) ?? name, port: server.port ?? config.port, token: app.token };
 }
 // Tunnels reopen once this jin knows itself (the one to a home carries the reverse line).
 machines.resume();

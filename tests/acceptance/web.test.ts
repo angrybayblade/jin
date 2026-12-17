@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { REPO, scripted, setupEnv, startDaemon, until, WEB_DIST, WEB_ORIGIN, WEB_PORT, type Daemon, type Env } from "./helpers";
 
@@ -218,7 +218,7 @@ test(
   60_000,
 );
 
-test("S05 jin opened from another device asks for your password and a code (TOTP); one code per step; wrong passwords lock out only where they come from; one device signs out alone; loopback never asks", async () => {
+test("S05 jin opened from another device asks for your password and a code (TOTP); one code per step; a signed-in device approves the next; wrong passwords lock out only where they come from; one device signs out alone; loopback never asks", async () => {
   expect(built).toBe(true);
   // The gate and the sign-in read their settings and the sign-in file: run them in a process of their own, as the web server would.
   const probe = (script: string) => {
@@ -282,9 +282,40 @@ test("S05 jin opened from another device asks for your password and a code (TOTP
   // With it, the device opens pages; the same code again is refused (one use per step).
   expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(jar)} } })))`)).toEqual([200, null]);
   expect((await signIn(good)).status).toBe(401);
-  // A recovery code works once, with the password.
+  // Another device, now that one is signed in: the password and a code make a request, which a signed-in device approves. Both show the same words.
+  const nextCode = probe(`import { totp } from "./src/lib/login"; console.log(JSON.stringify(totp(${JSON.stringify(secret)}, Math.floor(Date.now() / 30000) + 1)))`) as string;
+  const asked = await signIn(nextCode, undefined, "203.0.113.2");
+  expect(asked.status).toBe(202);
+  const { waiting: words } = (await asked.json()) as { waiting: string };
+  expect(words).toMatch(/^[a-z]+ [a-z]+$/);
+  const waitJar = (asked.headers.get("set-cookie") ?? "").split(";")[0]!;
+  expect(waitJar).toMatch(/^jin_waiting=[\w-]+\.[\w-]+$/);
+  const web = (path: string, cookie: string, init: RequestInit = {}) => fetch(`${WEB_ORIGIN}${path}`, { redirect: "manual", ...init, headers: { host: "phone.example", "content-type": "application/json", cookie } });
+  const state = async (cookie: string) => ((await (await web("/api/login/wait", cookie)).json()) as { state: string }).state;
+  expect(await state(waitJar)).toBe("waiting");
+  // Your Mac hears of it (the home keeps it for jin there; here, the test's log).
+  const heard = (text: string) => until(() => existsSync(join(env.home, "notifications.log")) && readFileSync(join(env.home, "notifications.log"), "utf8").includes(text), 5000);
+  await heard("Sign-in waiting for approval");
+  // Only a signed-in device sees it and decides it: not the waiting one.
+  expect((await web("/api/login/requests", waitJar)).status).toBe(307);
+  const listed = (await (await web("/api/login/requests", jar)).json()) as { id: string; source: string; words: string }[];
+  expect(listed).toEqual([expect.objectContaining({ source: "203.0.113.2", words })]);
+  const approve = (cookie: string) => web(`/api/login/requests/${listed[0]!.id}`, cookie, { method: "POST", body: JSON.stringify({ approve: true }) });
+  expect((await approve(waitJar)).status).toBe(401);
+  expect((await approve(jar)).status).toBe(200);
+  // Approved: the waiting device gets its session (and the request goes); it opens pages.
+  const done = await web("/api/login/wait", waitJar);
+  expect(((await done.json()) as { state: string }).state).toBe("approved");
+  const [session, cleared] = done.headers.getSetCookie();
+  expect(session).toMatch(/^jin_session=[\w-]+\.[\w-]+;.*HttpOnly/);
+  expect(cleared).toMatch(/^jin_waiting=;/);
+  expect(probe(`${at} console.log(JSON.stringify(at("phone.example", "/desk", { headers: { cookie: ${JSON.stringify(session!.split(";")[0])} } })))`)).toEqual([200, null]);
+  expect(await state(waitJar)).toBe("gone");
+  expect((await approve(jar)).status).toBe(409);
+  // A recovery code works once, with the password (and needs no approval: for when no signed-in device is at hand).
   expect((await signIn(recovery[0]!, "wrong password here")).status).toBe(401);
   expect((await signIn(recovery[1]!)).status).toBe(200);
+  await heard("Signed in with a recovery code");
   expect((await signIn(recovery[1]!)).status).toBe(401);
   // Someone guessing passwords locks out only where they guess from; you sign in from elsewhere.
   // (The web server's own record of the connection is what counts: a client's x-jin-peer is replaced, and the connection is loopback here, so the visitor Cloudflare reports is used.)
@@ -299,7 +330,7 @@ test("S05 jin opened from another device asks for your password and a code (TOTP
   expect((await signIn(recovery[3]!, undefined, "203.0.113.9")).status).toBe(429);
   // One device signed out: its cookie is no good, the others' still are.
   const status = await d.json<{ devices: { id: string }[] }>("/api/login");
-  expect(status.devices).toHaveLength(3);
+  expect(status.devices).toHaveLength(4);
   const mine = jar.split("=")[1]!.slice(0, 6);
   await d.json(`/api/login/sessions/${mine}`, { method: "DELETE" });
   expect((await d.json<{ devices: { id: string }[] }>("/api/login")).devices.map((x) => x.id)).not.toContain(mine);

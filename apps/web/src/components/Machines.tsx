@@ -1,7 +1,7 @@
 "use client";
 import { AgentPanel, AgentSelector, SidePanel, useMachineAgents } from "@/components/MachineAgents";
 import { Empty } from "@/components/States";
-import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Plus, RefreshCw, Server, ShieldAlert, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
+import { Check, ChevronRight, Circle, Copy, ExternalLink, LoaderCircle, Monitor, Pencil, Plus, RefreshCw, Server, ShieldAlert, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -34,6 +34,8 @@ import {
   checkSetupAuth,
   getLocalStatus,
   getSetup,
+  nameThisMachine,
+  renameMachine,
   startSetupSignIn,
   submitSetupSignInCode,
   adoptSetupWorkspace,
@@ -780,7 +782,52 @@ function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: 
   );
 }
 
+/**
+ * A machine's name, with a pencil to rename it in place (Enter saves, Escape cancels). Empty goes
+ * back to `fallback` where that is allowed (this machine); the daemon says when it is not.
+ */
+function MachineName({ name, fallback, save }: { name: string | null; fallback: string; save: (name: string | null) => Promise<{ error?: string }> }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!editing)
+    return (
+      <>
+        <h2>{name ?? fallback}</h2>
+        <button type="button" className="button small quiet icon-only" onClick={() => (setValue(name ?? ""), setError(null), setEditing(true))} title="Rename" aria-label="Rename">
+          <Pencil size={12} />
+        </button>
+      </>
+    );
+  const submit = async () => {
+    const next = value.trim() || null;
+    if (next === name) return setEditing(false);
+    setBusy(true);
+    const r = await save(next);
+    setBusy(false);
+    if (r.error) return setError(r.error);
+    setEditing(false);
+  };
+  return (
+    <form
+      className="md-rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <input className="machine-input" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setEditing(false)} placeholder={fallback} maxLength={40} autoFocus spellCheck={false} aria-label="Name" />
+      <button type="submit" className="button small" disabled={busy}>
+        Save
+      </button>
+      {error && <span className="machine-error">{error}</span>}
+    </form>
+  );
+}
+
 function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; onRemoved: () => void; homeLabel: string }) {
+  const router = useRouter();
   const [m, setM] = useState(initial);
   const refresh = () => void getMachine(m.id).then(setM, () => {});
   useEffect(() => setM(initial), [initial]);
@@ -879,7 +926,7 @@ function MachineDetail({ initial, onRemoved, homeLabel }: { initial: Machine; on
         </span>
         <div className="md-title">
           <div className="md-name">
-            <h2>{m.label}</h2>
+            <MachineName name={m.label} fallback={m.id} save={(n) => renameMachine(m.id, n).then((r) => (refresh(), router.refresh(), r))} />
             <span className={`machine-pill is-${state.tone}`}>{state.label}</span>
             {m.home && <span className="machine-pill is-home">home</span>}
           </div>
@@ -1131,7 +1178,7 @@ function LocalMachine({ machines }: { machines: Machine[] }) {
   const router = useRouter();
   const home = machines.find((m) => m.home) ?? null;
   const [setup, setSetup] = useState<SetupState | null>(null);
-  const [status, setStatus] = useState<{ version: string | null; system: string | null } | null>(null);
+  const [status, setStatus] = useState<{ version: string | null; system: string | null; name: string | null } | null>(null);
   const refresh = useCallback(() => {
     void getSetup().then((s) => (s && "auth" in s ? setSetup(s) : null));
     void getLocalStatus().then((s) => ("error" in s ? null : setStatus(s)));
@@ -1169,9 +1216,9 @@ function LocalMachine({ machines }: { machines: Machine[] }) {
           </span>
           <div className="md-title">
             <div className="md-name">
-              <h2>This machine</h2>
+              {status ? <MachineName name={status.name} fallback="This machine" save={(n) => nameThisMachine(n).then((r) => (refresh(), router.refresh(), r))} /> : <h2>This machine</h2>}
             </div>
-            <span className="meta">where this app and its daemon run</span>
+            <span className="meta">{status?.name ? "this machine: " : ""}where this app and its daemon run</span>
           </div>
           <div className="md-actions">
             <button type="button" className="button small" onClick={() => router.push("/setup")}>
@@ -1212,7 +1259,7 @@ function LocalMachine({ machines }: { machines: Machine[] }) {
 }
 
 /** Remote machines: add one by its ssh host, watch it set up, sign in, and open it. */
-export function Machines({ machines, selected }: { machines: Machine[]; selected: string | null }) {
+export function Machines({ machines, selected, localName }: { machines: Machine[]; selected: string | null; localName: string | null }) {
   const router = useRouter();
   const [host, setHost] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -1232,7 +1279,8 @@ export function Machines({ machines, selected }: { machines: Machine[]; selected
         <aside className="machines-list">
           <button type="button" className={`machines-item ${pick === "local" ? "is-selected" : ""}`} onClick={() => setPick("local")}>
             <Monitor size={14} />
-            <span className="machines-item-name">This machine</span>
+            <span className="machines-item-name">{localName ?? "This machine"}</span>
+            {localName && <span className="meta">this machine</span>}
           </button>
           {machines.map((m) => {
             const s = machineState(m);
@@ -1278,7 +1326,7 @@ export function Machines({ machines, selected }: { machines: Machine[]; selected
           {pick === "local" ? (
             <LocalMachine machines={machines} />
           ) : chosen ? (
-            <MachineDetail key={chosen.id} initial={chosen} homeLabel={machines.find((x) => x.home)?.label ?? "this machine"} onRemoved={() => (setPick(null), router.refresh())} />
+            <MachineDetail key={chosen.id} initial={chosen} homeLabel={machines.find((x) => x.home)?.label ?? localName ?? "this machine"} onRemoved={() => (setPick(null), router.refresh())} />
           ) : (
             <Empty place="pane" icon={Server} title="Add a machine you reach with ssh">
               <p>A dev VM, a box under your desk: its tasks, Claude Code sessions and terminals run there, and keep running when this machine sleeps.</p>

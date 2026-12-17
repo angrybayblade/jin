@@ -12,8 +12,14 @@
  *   password gets that far.
  * - The cookie is the session id and its HMAC (HttpOnly, Secure, SameSite=Strict, 30 days);
  *   a session is good while it is listed in the file and the key that signed it is current.
+ * - While another device is signed in, a new one also needs its approval: the password and code
+ *   make a request, a signed-in device approves or denies it, and only then does the new one get
+ *   its session. Both show the same two words, so you approve the device in front of you, not
+ *   someone else's request made at the same time. The first device (none signed in) needs none,
+ *   and neither does a recovery code: for when no signed-in device is at hand. Every signed-in
+ *   device is trusted to approve (it already opens everything jin does).
  */
-import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,14 +31,31 @@ interface LoginFile {
   recovery: string[];
   key: string;
   sessions: Record<string, { createdAt: string; seenAt: string; agent: string }>;
+  /** Sign-ins waiting for a signed-in device's approval, by request id. */
+  requests?: Record<string, SignInRequest>;
   lastStep?: number;
   failures?: number[];
   lockedUntil?: number;
   sources?: Record<string, { failures: number[]; lockedUntil?: number }>;
 }
 
+interface SignInRequest {
+  at: number;
+  agent: string;
+  source: string;
+  /** What the waiting device and the approving one both show. */
+  words: string;
+  state: "waiting" | "approved" | "denied";
+}
+
 export const COOKIE = "jin_session";
+/** The device waiting for approval holds its request in this (the request id and its HMAC). */
+const WAITING = "jin_waiting";
 const DAYS = 30;
+/** How long a request waits for approval. */
+const REQUEST_MS = 5 * 60_000;
+/** Short, distinct words, easy to compare at a glance. */
+const WORDS = "amber birch cedar delta ember fern grove harbor iris jade kelp lark maple nova olive pine quartz river sage tide umber violet willow yarrow zinc coral dune flint gale heron ivy juniper".split(" ");
 const STEP = 30;
 const LOCK_AFTER = 5;
 const WINDOW_MS = 10 * 60_000;
@@ -96,29 +119,39 @@ export function totp(secret: string, step: number): string {
 const sign = (key: string, id: string) => createHmac("sha256", key).update(id).digest("base64url");
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-function cookieValue(header: string | null | undefined): string | null {
+function cookieValue(header: string | null | undefined, name = COOKIE): string | null {
   for (const part of (header ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === COOKIE) return v.join("=");
+    if (k === name) return v.join("=");
   }
   return null;
 }
 
+/** The id in a signed cookie (`<id>.<hmac>`), when the current key signed it. */
+function signedId(l: LoginFile, header: string | null | undefined, name: string): string | null {
+  const [id, sig] = (cookieValue(header, name) ?? "").split(".");
+  return id && sig && same(sig, sign(l.key, id)) ? id : null;
+}
+
+const live = (s: { createdAt: string } | undefined, now = Date.now()) => Boolean(s) && now - Date.parse(s!.createdAt) < DAYS * 86_400_000;
+
 /** Whether the request's cookie is a signed-in device's. */
 export function signedIn(cookieHeader: string | null | undefined): boolean {
   const l = readLogin();
-  const v = cookieValue(cookieHeader);
-  if (!l || !v) return false;
-  const [id, sig] = v.split(".");
-  if (!id || !sig || !same(sig, sign(l.key, id))) return false;
-  const s = l.sessions[id];
-  return Boolean(s) && Date.now() - Date.parse(s!.createdAt) < DAYS * 86_400_000;
+  const id = l && signedId(l, cookieHeader, COOKIE);
+  return Boolean(l && id && live(l.sessions[id]));
 }
 
 /** Whether the sign-in is set up here (without it, jin is not opened from another device at all). */
 export const enrolled = () => Boolean(readLogin());
 
-export type Attempt = { ok: true; cookie: string } | { ok: false; status: 401 | 403 | 429; error: string };
+/**
+ * Signed in (`cookie`), or waiting for a signed-in device's approval (`waiting`: the words both
+ * show; `cookie` holds the request), or refused. `notice` is for your Mac (src/app/api/login/route.ts).
+ */
+export type Attempt =
+  | { ok: true; cookie: string; waiting?: string; notice?: { kind: "request" | "recovery"; device: string; source: string } }
+  | { ok: false; status: 401 | 403 | 429; error: string };
 
 /** Longer than any password jin takes (apps/daemon/src/login.ts): not worth hashing. */
 const PASSWORD_MAX = 1024;
@@ -186,6 +219,7 @@ function settle(right: boolean, given: { password: string; code: string; source:
   }
   const code = given.code.trim().toLowerCase().replace(/\s+/g, "");
   let ok = false;
+  let byRecovery = false;
   let next: LoginFile = { ...l, sources };
   if (/^\d{6}$/.test(code)) {
     const step = Math.floor(now / 1000 / STEP);
@@ -200,6 +234,7 @@ function settle(right: boolean, given: { password: string; code: string; source:
     const hash = createHash("sha256").update(code).digest("hex");
     if (l.recovery.includes(hash)) {
       ok = true;
+      byRecovery = true;
       next.recovery = l.recovery.filter((h) => h !== hash);
     }
   }
@@ -212,10 +247,79 @@ function settle(right: boolean, given: { password: string; code: string; source:
     return { ok: false, status: locked ? 429 : 401, error: locked ? "Too many wrong codes: sign-in is locked for 15 minutes." : "That password and code are not right." };
   }
   const { [source]: _cleared, ...others } = sources;
+  next = { ...next, sources: others, failures: [], lockedUntil: undefined };
+  const device = agent.slice(0, 120);
+  // Another device is signed in: it approves this one first.
+  if (!byRecovery && Object.values(l.sessions).some((s) => live(s, now))) {
+    const id = randomBytes(18).toString("base64url");
+    const words = `${WORDS[randomInt(WORDS.length)]} ${WORDS[randomInt(WORDS.length)]}`;
+    write({ ...next, requests: { ...waitingNow(l, now), [id]: { at: now, agent: device, source, words, state: "waiting" } } });
+    return { ok: true, waiting: words, cookie: `${WAITING}=${id}.${sign(l.key, id)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${REQUEST_MS / 1000}`, notice: { kind: "request", device: describe(device), source } };
+  }
+  const [cookie, sessions] = session(l, device, now);
+  write({ ...next, sessions });
+  return { ok: true, cookie, ...(byRecovery ? { notice: { kind: "recovery" as const, device: describe(device), source } } : {}) };
+}
+
+/** A new session for a device: its cookie, and the sessions with it. */
+function session(l: LoginFile, agent: string, now: number): [string, LoginFile["sessions"]] {
   const id = randomBytes(18).toString("base64url");
   const at = new Date(now).toISOString();
-  write({ ...next, sources: others, failures: [], lockedUntil: undefined, sessions: { ...l.sessions, [id]: { createdAt: at, seenAt: at, agent: agent.slice(0, 120) } } });
-  return { ok: true, cookie: `${COOKIE}=${id}.${sign(l.key, id)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${DAYS * 86_400}` };
+  return [`${COOKIE}=${id}.${sign(l.key, id)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${DAYS * 86_400}`, { ...l.sessions, [id]: { createdAt: at, seenAt: at, agent } }];
+}
+
+/** The requests not yet expired (the rest are forgotten; there are never many). */
+function waitingNow(l: LoginFile, now: number): Record<string, SignInRequest> {
+  return Object.fromEntries(Object.entries(l.requests ?? {}).filter(([, r]) => now - r.at < REQUEST_MS).slice(-20));
+}
+
+const clearWaiting = `${WAITING}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+
+/**
+ * Where this device's request stands (the sign-in page asks every few seconds). Approved: it is
+ * signed in now (`cookies` set its session and clear the request), and the request goes.
+ */
+export function waitingFor(cookieHeader: string | null | undefined): { state: "waiting" | "denied" | "gone" } | { state: "approved"; cookies: string[] } {
+  const now = Date.now();
+  const l = readLogin();
+  const id = l && signedId(l, cookieHeader, WAITING);
+  const r = id ? waitingNow(l!, now)[id] : undefined;
+  if (!l || !id || !r) return { state: "gone" };
+  if (r.state === "waiting") return { state: "waiting" };
+  const { [id]: _done, ...rest } = waitingNow(l, now);
+  if (r.state === "denied") {
+    write({ ...l, requests: rest });
+    return { state: "denied" };
+  }
+  const [cookie, sessions] = session(l, r.agent, now);
+  write({ ...l, sessions, requests: rest });
+  return { state: "approved", cookies: [cookie, clearWaiting] };
+}
+
+/** The sign-ins waiting for approval, for a signed-in device to see (none for anyone else). */
+export function requestsFor(cookieHeader: string | null | undefined): { id: string; at: number; device: string; source: string; words: string }[] {
+  const l = readLogin();
+  if (!l || !signedIn(cookieHeader)) return [];
+  return Object.entries(waitingNow(l, Date.now()))
+    .filter(([, r]) => r.state === "waiting")
+    .map(([id, r]) => ({ id, at: r.at, device: describe(r.agent), source: r.source, words: r.words }));
+}
+
+/** A browser's user agent, as a person names it ("Safari on iPhone"). */
+export function describe(agent: string): string {
+  const browser = /Edg\//.test(agent) ? "Edge" : /Firefox\/|FxiOS/.test(agent) ? "Firefox" : /Chrome\/|CriOS/.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : "A browser";
+  const os = /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) ? "iPad" : /Android/.test(agent) ? "Android" : /Mac OS X|Macintosh/.test(agent) ? "a Mac" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : null;
+  return os ? `${browser} on ${os}` : browser;
+}
+
+/** A signed-in device approves or denies a waiting sign-in; false when it is not one, or the request is gone. */
+export function decide(cookieHeader: string | null | undefined, id: string, approve: boolean): boolean {
+  const l = readLogin();
+  if (!l || !signedIn(cookieHeader)) return false;
+  const requests = waitingNow(l, Date.now());
+  if (requests[id]?.state !== "waiting") return false;
+  write({ ...l, requests: { ...requests, [id]: { ...requests[id]!, state: approve ? "approved" : "denied" } } });
+  return true;
 }
 
 /** Sign this device out (its session goes); the cookie that clears it. */
@@ -227,4 +331,15 @@ export function signOut(cookieHeader: string | null | undefined): string {
     write({ ...l, sessions: rest });
   }
   return `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
+}
+
+/** The waiting device gives up (it signs in another way): its request goes. */
+export function giveUp(cookieHeader: string | null | undefined): string {
+  const l = readLogin();
+  const id = l && signedId(l, cookieHeader, WAITING);
+  if (l && id && l.requests?.[id]) {
+    const { [id]: _gone, ...rest } = l.requests;
+    write({ ...l, requests: rest });
+  }
+  return clearWaiting;
 }

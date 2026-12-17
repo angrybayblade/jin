@@ -293,3 +293,42 @@ test("Reach from web: the web app goes on the home, for that name only; a failur
   expect((await machines.setWeb("box", null)).web).toBeNull();
   expect(ran.at(-1)!.script).toContain("disable --now jin-web");
 });
+
+test("names: another machine is renamed here and keeps that name when it attaches again; this machine's own name is told to the home", async () => {
+  const { rmSync } = await import("node:fs");
+  const { ownName } = await import("../src/machines");
+  const home = mkdtempSync(join(tmpdir(), "jin-names-"));
+  mkdirSync(join(home, "machines"));
+  const never = new Promise<number>(() => {});
+  const spawn = (() => ({ exited: never, kill() {}, stdout: new ReadableStream(), stderr: new ReadableStream() })) as never;
+  const machines = new Machines({ home, machines: { port: 7317 } } as never, [], spawn);
+  const router = new Router();
+  machineRoutes(router, machines);
+  const call = async (method: string, path: string, body: unknown) => {
+    const url = new URL(`http://x${path}`);
+    const m = router.match(method, url.pathname)!;
+    const req = new Request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const res = await Promise.resolve(m.handler(req, m.params, url)).catch((err: { status?: number; message: string }) => Response.json({ error: err.message }, { status: err.status ?? 500 }));
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
+  // A machine that attached itself under its hostname.
+  machines.attach({ id: "mbp", label: "mbp", port: 40123, token: "t" });
+  expect((await call("PUT", "/api/machines/mbp/name", { name: "  Work   laptop " })).body).toMatchObject({ label: "Work laptop", renamed: true });
+  for (const bad of ["", "   ", "x".repeat(41)]) expect((await call("PUT", "/api/machines/mbp/name", { name: bad })).status).toBe(400);
+  // It attaches again (a restart, a new line back): the name given here stays.
+  machines.attach({ id: "mbp", label: "mbp", port: 40123, token: "t" });
+  expect(machines.view("mbp").label).toBe("Work laptop");
+  // Not renamed here: the name it gives itself, each time.
+  machines.attach({ id: "box", label: "box", port: 40124, token: "t" });
+  machines.attach({ id: "box", label: "Studio Mac", port: 40124, token: "t" });
+  expect(machines.view("box")).toMatchObject({ label: "Studio Mac", host: "box" });
+  // This machine: a name of its own (in $JIN_HOME/name, not part of the home), and back to none.
+  machines.identity = { id: "here", label: "here-host", port: 7317, token: "t" };
+  expect((await call("PUT", "/api/name", { name: "Desk Mac" })).body).toEqual({ name: "Desk Mac" });
+  expect(ownName(home)).toBe("Desk Mac");
+  expect(machines.identity.label).toBe("Desk Mac");
+  expect((await call("PUT", "/api/name", { name: null })).body).toEqual({ name: null });
+  expect(ownName(home)).toBeNull();
+  for (const id of ["mbp", "box"]) machines.closeTunnel(id);
+  rmSync(home, { recursive: true, force: true });
+});

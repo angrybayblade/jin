@@ -550,3 +550,15 @@
   white-space: pre;
   text-align: left;
 }
+
+/* Approving a sign-in: the words both devices show, to compare at a glance. */
+.sign-in-words {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--canvas);
+  width: 100%;
+  font: 600 20px/1.2 var(--font-code);
+  text-align: center;
+}

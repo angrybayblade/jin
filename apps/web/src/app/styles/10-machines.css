@@ -1289,3 +1289,17 @@ p.machine-auth-body {
 .home-panel-body > .button {
   justify-self: start;
 }
+
+/* Renaming a machine, in place of its name. */
+.md-rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.md-rename .machine-input {
+  flex: 1 1 120px;
+  max-width: 220px;
+}

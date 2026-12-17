@@ -28,6 +28,8 @@ export interface LoginFile {
   key: string;
   /** Signed-in devices, by session id. */
   sessions: Record<string, { createdAt: string; seenAt: string; agent: string }>;
+  /** Sign-ins waiting for a signed-in device's approval (the web server keeps these: apps/web/src/lib/login.ts). */
+  requests?: Record<string, unknown>;
   /** The last TOTP step used (a code works once). */
   lastStep?: number;
   /** Wrong codes after the right password (epoch ms), and the lockout they bring, for every device: only someone with the password gets that far. */
@@ -174,7 +176,15 @@ function newSecrets(label: string): { secret: string; uri: string; recovery: str
   return { secret, uri: `otpauth://totp/${name}?secret=${secret}&issuer=jin&algorithm=SHA1&digits=6&period=30`, recovery };
 }
 
-export function loginRoutes(router: Router, home: string, label: () => string) {
+/** What your Mac hears of a sign-in (the web server tells it here): someone waits for approval, or used a recovery code. */
+export interface SignInNotice {
+  key: string;
+  title: string;
+  body: string;
+  path: string;
+}
+
+export function loginRoutes(router: Router, home: string, label: () => string, notify: (n: SignInNotice) => void = () => {}) {
   router
     .on("GET", "/api/login", () => {
       const l = readLogin(home);
@@ -232,6 +242,18 @@ export function loginRoutes(router: Router, home: string, label: () => string) {
       if (!l) throw new HttpError(409, "the sign-in is not set up yet: set it up first");
       writeLogin(home, { ...l, password: hashPassword(checkPassword(b.password)), key: randomBytes(32).toString("base64url"), sessions: {}, sources: {} });
       endClaim(home);
+      return json({ ok: true });
+    })
+    // From the web server: a sign-in waits for a signed-in device's approval, or a recovery code was used.
+    // Kept for jin on your Mac to show (the home has no screen); the text is built here, from plain fields.
+    .on("POST", "/api/login/notice", async (req) => {
+      const b = await body<{ kind?: string; device?: string; source?: string }>(req);
+      const device = String(b.device ?? "A browser").slice(0, 60);
+      const from = String(b.source ?? "").slice(0, 60);
+      const where = from ? `${device}, from ${from}` : device;
+      if (b.kind === "request") notify({ key: `login:${Date.now()}`, title: "Sign-in waiting for approval", body: `${where} wants to sign in to jin on ${label()}. Approve or deny it on a device that is signed in there.`, path: "/machines" });
+      else if (b.kind === "recovery") notify({ key: `login:${Date.now()}`, title: "Signed in with a recovery code", body: `${where} signed in to jin on ${label()} with a recovery code. If this was not you, sign every device out and claim the sign-in again.`, path: "/machines" });
+      else throw new HttpError(400, "kind is request or recovery");
       return json({ ok: true });
     })
     // One device signs in again (the id is the start of its session's, as the list shows it).

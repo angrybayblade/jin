@@ -1,4 +1,7 @@
+import { headers } from "next/headers";
 import { Suspense, type ReactNode } from "react";
+import { isLoopback } from "@/gate";
+import { enrolled } from "@/lib/login";
 import { PresenceReporter } from "@/components/Notifications";
 import { AutoRefresh, RetrySoon } from "@/components/AutoRefresh";
 import { ContextMenuHost } from "@/components/ContextMenu";
@@ -7,6 +10,7 @@ import { Palette } from "@/components/Palette";
 import { HoverPrefetch } from "@/components/HoverPrefetch";
 import { PendingLinks } from "@/components/PendingLinks";
 import { SidebarResizer } from "@/components/ShellControls";
+import { SignInRequests } from "@/components/SignInRequests";
 import { Sidebar } from "@/components/Sidebar";
 import { ThermalMark } from "@/components/ThermalMark";
 import { currentMachine, daemon, DaemonUnavailable, homeMachine, view, type MachineTasks, type Machine, type Approval, type DocSummary, type NotificationSettings, type TaskPR, type Session, type Status, type Task, type TaskJob, type TerminalInfo } from "@/lib/daemon";
@@ -17,6 +21,8 @@ export const dynamic = "force-dynamic";
 export default async function WorkspaceLayout({ children }: { children: ReactNode }) {
   // The machine of the page being shown (from its URL): only for where a new task goes by default.
   const here = await currentMachine();
+  // Signed in from another device (the proxy let it through): it approves the next one to sign in.
+  const approves = enrolled() && !isLoopback((await headers()).get("host"));
   const machines = await daemon<Machine[]>("/api/machines", { local: true }).catch(() => [] as Machine[]);
   // Every machine's tasks, listed the same way: this one, then each connected one. There is no
   // machine to switch to; a task opens on the machine it is on.
@@ -39,7 +45,8 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
         },
         o,
       );
-      return { ...m, tasks, terminals, jobs, prs, hasWorkspace: (status?.workspaces.length ?? 0) > 0 };
+      // This machine goes by the name you gave it, if any.
+      return { ...m, label: (m.id === "local" && status?.name) || m.label, tasks, terminals, jobs, prs, hasWorkspace: (status?.workspaces.length ?? 0) > 0 };
     } catch (err) {
       if (required) throw err;
       return { ...m, tasks: [], terminals: [], jobs: [], prs: [], hasWorkspace: false, down: true };
@@ -116,6 +123,7 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
       <Palette tasks={shell.groups.flatMap((g) => g.tasks.map((t) => ({ ...t, machine: g.id, machineLabel: g.label })))} />
       <ContextMenuHost />
       <Notices />
+      {approves && <SignInRequests />}
       <Suspense fallback={null}>
         <PresenceReporter />
       </Suspense>

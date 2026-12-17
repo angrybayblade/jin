@@ -279,13 +279,26 @@ ways, so that a stranger cannot lock you out:
   for fifteen). The place is the connection's address, which the web server
   records itself (`x-jin-peer`, replacing any a client sends); when that is a
   tunnel or proxy on the same machine, the visitor it reports (Cloudflare's
-  `CF-Connecting-IP`, else the first `X-Forwarded-For`). A guesser who makes up
+  `CF-Connecting-IP`, else the last `X-Forwarded-For`, the one the proxy added). A guesser who makes up
   addresses only spreads guesses that each still need the password.
 - **Wrong codes after the right password** lock every device: only someone who has
   your password gets that far. The panel says so; change the password then.
 
 Both answers read the same ("That password and code are not right"), so a guesser
 does not learn which was wrong.
+
+**Approval from a signed-in device.** While another device is signed in, the
+password and code are not enough: they make a request (`jin_waiting`, a cookie
+for 5 minutes), and a signed-in device approves or denies it, in a prompt that
+shows the browser, the address it came from and two words. The waiting device
+shows the same two words, so you approve the device in front of you, not a
+stranger's request made at the same moment. Only then does the new device get its
+session; only a signed-in device sees the requests or decides them. Two cases need
+no approval: the first device (none signed in, so there is nobody to ask), and a
+recovery code in place of the code, for when no signed-in device is at hand. jin
+on your Mac is told of both, a request waiting and a recovery code used (the home
+keeps the notice; jin there shows it). Every signed-in device is trusted to
+approve: it already opens everything jin does.
 
 **Claiming it, on localhost only.** The password and the authenticator are set on
 the web server's claim page (`/claim`), which answers only requests addressed to

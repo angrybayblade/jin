@@ -2,8 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { isAsset, isClaim, isLoopback, refusal } from "./gate";
 import { signedIn } from "./lib/login";
 
-/** What a device that is not signed in may still load: the sign-in page and its route, the claim page (on localhost only: src/gate.ts), and what they need. */
-const open = (path: string) => /^\/(login|api\/login)$/.test(path) || isClaim(path) || isAsset(path);
+/** What a device that is not signed in may still load: the sign-in page and its routes (waiting for approval too), the claim page (on localhost only: src/gate.ts), and what they need. */
+const open = (path: string) => /^\/(login|api\/login|api\/login\/wait)$/.test(path) || isClaim(path) || isAsset(path);
 
 /**
  * Every request passes here first.

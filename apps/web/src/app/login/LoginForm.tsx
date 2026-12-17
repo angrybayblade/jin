@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ThermalMark } from "@/components/ThermalMark";
 
 export function LoginForm({ next }: { next: string }) {
@@ -8,16 +8,54 @@ export function LoginForm({ next }: { next: string }) {
   const [recovery, setRecovery] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Waiting for a signed-in device's approval: the words both show.
+  const [waiting, setWaiting] = useState<string | null>(null);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(async () => {
+      const res = await fetch("/api/login/wait", { cache: "no-store" }).catch(() => null);
+      const { state } = ((await res?.json().catch(() => null)) as { state?: string } | null) ?? {};
+      if (state === "approved") return window.location.replace(next);
+      if (state === "denied" || state === "gone") {
+        setWaiting(null);
+        setError(state === "denied" ? "The sign-in was denied." : "Nobody approved it in time: sign in again.");
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [waiting, next]);
+  const recoveryInstead = async () => {
+    await fetch("/api/login/wait", { method: "DELETE" }).catch(() => null);
+    setWaiting(null);
+    setRecovery(true);
+    setCode("");
+    setError(null);
+  };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     const res = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password, code }) }).catch(() => null);
     setBusy(false);
+    if (res?.status === 202) return setWaiting(((await res.json()) as { waiting: string }).waiting);
     if (res?.ok) return window.location.replace(next);
     setError(((await res?.json().catch(() => null)) as { error?: string } | null)?.error ?? "Could not reach jin.");
     setCode("");
   };
+  if (waiting)
+    return (
+      <main className="login-page">
+        <div className="login-card" role="status">
+          <ThermalMark size={36} animated variant="blob" />
+          <h1>Approve this sign-in</h1>
+          <p className="meta">On a device that is signed in to jin, approve it. That device shows these words:</p>
+          <p className="sign-in-words">{waiting}</p>
+          <p className="meta">Waiting… (the request lasts 5 minutes)</p>
+          <button type="button" className="button quiet small" onClick={() => void recoveryInstead()}>
+            No signed-in device at hand? Use a recovery code
+          </button>
+        </div>
+      </main>
+    );
   return (
     <main className="login-page">
       <form className="login-card" onSubmit={submit}>

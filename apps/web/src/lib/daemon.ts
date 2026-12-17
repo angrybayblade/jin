@@ -397,6 +397,15 @@ export interface Status {
   mode: "local" | "vm";
   jobs: number;
   workspaces: string[];
+  /** The name you gave this machine; null: none (jin calls it "This machine"). */
+  name?: string | null;
+}
+
+/** What jin calls this machine: the name you gave it, else "This machine". */
+export async function thisMachineName(): Promise<string> {
+  return daemon<Status>("/api/status", { local: true })
+    .then((s) => s.name ?? "This machine")
+    .catch(() => "This machine");
 }
 
 export class DaemonUnavailable extends Error {}
