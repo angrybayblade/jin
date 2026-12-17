@@ -990,8 +990,11 @@ p.machine-auth-body {
   flex: none;
   color: var(--secondary);
 }
+/* The name sits in a column as wide as a tab stop, so the details after it line up across rows.
+   A longer name pushes its detail on, up to half the row. */
 .pick-name {
   flex: none;
+  min-width: 7rem;
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
