@@ -296,6 +296,8 @@ export interface LoginStatus {
   enrolled: boolean;
   /** Without a password no device signs in. */
   hasPassword: boolean;
+  /** Sign-ins waiting for approval (`agent` is the browser's user agent). */
+  requests?: { id: string; at: string; agent: string; source: string; words: string }[];
   /** Claims waiting for jin on your Mac to approve them (the claim page shows the same words). */
   claims?: { id: string; at: string; device: string; source: string; words: string }[];
   enrolledAt: string | null;

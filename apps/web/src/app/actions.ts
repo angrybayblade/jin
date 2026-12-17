@@ -823,6 +823,39 @@ export async function signOutEverywhere(): Promise<{ ok: true } | { error: strin
   }
 }
 
+/** What waits for jin on your Mac to approve at the home's address: sign-ins and claims (none from another device). */
+export async function pendingApprovals(): Promise<{ requests: Approval[]; claims: Approval[] } | { error: string }> {
+  if (!(await fromHere())) return notHere;
+  try {
+    const { describe } = await import("@/lib/login");
+    const s = await daemon<LoginStatus>("/api/login");
+    const at = (x: { at: string }) => Date.parse(x.at);
+    return {
+      requests: (s.requests ?? []).map((r) => ({ id: r.id, at: at(r), device: describe(r.agent), source: r.source, words: r.words })),
+      claims: (s.claims ?? []).map((c) => ({ id: c.id, at: at(c), device: c.device, source: c.source, words: c.words })),
+    };
+  } catch (err) {
+    return fail(err);
+  }
+}
+export interface Approval {
+  id: string;
+  at: number;
+  device: string;
+  source: string;
+  words: string;
+}
+
+/** Approve or deny a sign-in waiting at the home's address: from this jin's own pages only. */
+export async function decideSignIn(id: string, approve: boolean): Promise<{ ok: true } | { error: string }> {
+  if (!(await fromHere())) return notHere;
+  try {
+    return await daemon<{ ok: true }>(`/api/login/requests/${encodeURIComponent(id)}`, { method: "POST", json: { approve } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
 /** Approve or deny a claim made at the home's address (a new password or authenticator): from this jin's own pages only. */
 export async function decideClaim(id: string, approve: boolean): Promise<{ ok: true } | { error: string }> {
   if (!(await fromHere())) return notHere;

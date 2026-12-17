@@ -297,7 +297,10 @@ session; only a signed-in device sees the requests or decides them. Two cases ne
 no approval: the first device (none signed in, so there is nobody to ask), and a
 recovery code in place of the code, for when no signed-in device is at hand. jin
 on your Mac is told of both, a request waiting and a recovery code used (the home
-keeps the notice; jin there shows it). Every signed-in device is trusted to
+keeps the notice; jin there shows it), and approves or denies a waiting request
+too: the same prompt shows in jin's own pages on loopback, which ask the home's
+daemon (`GET /api/login`, `POST /api/login/requests/<id>`), with claims (below)
+in it as well. Every signed-in device is trusted to
 approve: it already opens everything jin does.
 
 **Claiming it, approved from your Mac.** The password and the authenticator are

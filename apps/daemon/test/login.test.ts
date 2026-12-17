@@ -104,3 +104,20 @@ test("a claim: five wrong codes spend it, at most five wait at once, and it expi
   }
 });
 
+
+test("jin on your Mac sees the sign-ins waiting at the home's address and approves or denies them", async () => {
+  const { home, call, claim } = setUp();
+  const token = await claim();
+  const { secret } = (await call("POST", "/api/login/claim/start", { token, password: "correct horse battery" })).body;
+  await call("POST", "/api/login/claim/finish", { token, code: totp(secret, Math.floor(Date.now() / 30_000)) });
+  // The web server writes the requests (apps/web/src/lib/login.ts); an old one has expired.
+  const now = Date.now();
+  const request = (at: number, words: string) => ({ at, agent: "Mozilla/5.0 (iPhone)", source: "203.0.113.1", words, state: "waiting" });
+  writeFileSync(join(home, "login.json"), JSON.stringify({ ...readLogin(home)!, requests: { one: request(now, "amber birch"), two: request(now, "iris jade"), old: request(now - 6 * 60_000, "sage tide") } }));
+  expect((await call("GET", "/api/login")).body.requests).toEqual([expect.objectContaining({ id: "one", words: "amber birch", agent: "Mozilla/5.0 (iPhone)" }), expect.objectContaining({ id: "two", words: "iris jade" })]);
+  expect((await call("POST", "/api/login/requests/one", { approve: true })).status).toBe(200);
+  expect((await call("POST", "/api/login/requests/two", { approve: false })).status).toBe(200);
+  expect(readLogin(home)!.requests).toMatchObject({ one: { state: "approved" }, two: { state: "denied" } });
+  expect((await call("GET", "/api/login")).body.requests).toEqual([]);
+  for (const id of ["one", "old", "made-up"]) expect((await call("POST", `/api/login/requests/${id}`, { approve: true })).status).toBe(409);
+});

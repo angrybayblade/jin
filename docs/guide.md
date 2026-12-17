@@ -262,8 +262,9 @@ jin listens on loopback only. With a home (an always-on machine), open it at an 
    browser can open it there). **Ask to claim** shows two words; the panel here shows the same
    two with **Approve** and **Deny** (and jin notifies you). Once approved, set a password, scan
    the code with your authenticator, keep the recovery codes, and type a code to finish. Another device signs in with both: the password
-   and the authenticator's code. Once one device is signed in, each next one also needs its
-   approval: it shows two words, and a prompt on the signed-in device shows the same two (a
+   and the authenticator's code. Once one device is signed in, each next one also needs
+   approval: it shows two words, and a prompt on a signed-in device, or in jin on this Mac,
+   shows the same two (a
    recovery code skips this, for when none is at hand). **Change…** (or the sign-in page's
    "Lost the password or the authenticator?") opens it again, for a new password or a new
    authenticator, approved here the same way.

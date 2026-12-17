@@ -22,7 +22,9 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   // The machine of the page being shown (from its URL): only for where a new task goes by default.
   const here = await currentMachine();
   // Signed in from another device (the proxy let it through): it approves the next one to sign in.
-  const approves = enrolled() && !isLoopback((await headers()).get("host"));
+  // jin on your Mac (loopback) approves them too, and the claims, asking the home's daemon.
+  const onMac = isLoopback((await headers()).get("host"));
+  const approves = onMac || enrolled();
   const machines = await daemon<Machine[]>("/api/machines", { local: true }).catch(() => [] as Machine[]);
   // Every machine's tasks, listed the same way: this one, then each connected one. There is no
   // machine to switch to; a task opens on the machine it is on.
@@ -123,7 +125,7 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
       <Palette tasks={shell.groups.flatMap((g) => g.tasks.map((t) => ({ ...t, machine: g.id, machineLabel: g.label })))} />
       <ContextMenuHost />
       <Notices />
-      {approves && <SignInRequests />}
+      {approves && <SignInRequests here={onMac} />}
       <Suspense fallback={null}>
         <PresenceReporter />
       </Suspense>

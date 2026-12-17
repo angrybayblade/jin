@@ -27,8 +27,8 @@ export interface LoginFile {
   key: string;
   /** Signed-in devices, by session id. */
   sessions: Record<string, { createdAt: string; seenAt: string; agent: string }>;
-  /** Sign-ins waiting for a signed-in device's approval (the web server keeps these: apps/web/src/lib/login.ts). */
-  requests?: Record<string, unknown>;
+  /** Sign-ins waiting for approval (the web server makes these: apps/web/src/lib/login.ts); jin on your Mac decides them too. */
+  requests?: Record<string, SignInRequest>;
   /** The last TOTP step used (a code works once). */
   lastStep?: number;
   /** Wrong codes after the right password (epoch ms), and the lockout they bring, for every device: only someone with the password gets that far. */
@@ -179,6 +179,19 @@ function newSecrets(label: string): { secret: string; uri: string; recovery: str
   return { secret, uri: `otpauth://totp/${name}?secret=${secret}&issuer=jin&algorithm=SHA1&digits=6&period=30`, recovery };
 }
 
+/** A sign-in waiting for approval, as the web server keeps it. */
+interface SignInRequest {
+  at: number;
+  agent: string;
+  source: string;
+  words: string;
+  state: "waiting" | "approved" | "denied";
+}
+/** How long a sign-in waits for approval (as the web server has it). */
+const REQUEST_MS = 5 * 60_000;
+/** The sign-ins still waiting, by id. */
+const waitingSignIns = (l: LoginFile | null, now = Date.now()) => Object.entries(l?.requests ?? {}).filter(([, r]) => r.state === "waiting" && now - r.at < REQUEST_MS);
+
 /** What your Mac hears of a sign-in (the web server tells it here): someone waits for approval, or used a recovery code. */
 export interface SignInNotice {
   key: string;
@@ -194,6 +207,8 @@ export function loginRoutes(router: Router, home: string, label: () => string, n
       return json({
         enrolled: Boolean(l),
         hasPassword: Boolean(l?.password),
+        // Sign-ins waiting for approval: a signed-in device decides them, or jin on your Mac.
+        requests: waitingSignIns(l).map(([id, r]) => ({ id, at: new Date(r.at).toISOString(), agent: r.agent, source: r.source, words: r.words })),
         // Claims waiting for jin on your Mac to approve them.
         claims: Object.entries(readClaims(home))
           .filter(([, c]) => c.state === "waiting")
@@ -227,6 +242,15 @@ export function loginRoutes(router: Router, home: string, label: () => string, n
       const c = claims[String(b.id ?? "")];
       if (c?.state !== "waiting") throw new HttpError(409, "That claim is decided or has expired.");
       saveClaims(home, { ...claims, [b.id!]: { ...c, state: b.approve === true ? "approved" : "denied" } });
+      return json({ ok: true });
+    })
+    // jin on your Mac approves or denies a waiting sign-in (only its own pages on loopback ask this: decideSignIn).
+    .on("POST", "/api/login/requests/:id", async (req, p) => {
+      const b = await body<{ approve?: boolean }>(req);
+      const l = readLogin(home);
+      const r = waitingSignIns(l).find(([id]) => id === p.id)?.[1];
+      if (!l || !r) throw new HttpError(409, "That sign-in is no longer waiting.");
+      writeLogin(home, { ...l, requests: { ...l.requests, [p.id!]: { ...r, state: b.approve === true ? "approved" : "denied" } } });
       return json({ ok: true });
     })
     // Where a claim stands (the claim page asks every few seconds while it waits).
