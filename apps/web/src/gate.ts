@@ -13,9 +13,7 @@
  *   one of them, whatever host it names, or it is refused.
  * - Opened only from other devices (JIN_WEB_REMOTE_ONLY: jin's web app on its home, behind a tunnel),
  *   no name stands for this machine's own user: a tunnel that rewrites the host to localhost gets
- *   nobody past the sign-in. On localhost (from your Mac, through a forwarded port) it answers only
- *   the claim page, where the sign-in is set up with a one-time link from your Mac.
- * - The claim page answers on localhost only, here and everywhere: never at a public address.
+ *   nobody past the sign-in, and on localhost it answers only what a page loads (healthz included).
  */
 const REMOTE_ONLY = process.env.JIN_WEB_REMOTE_ONLY === "1";
 const LOCAL_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -42,7 +40,7 @@ export const isLocalName = (header: string | null | undefined) => LOCAL_NAMES.ha
 /** Addressed to this machine's own loopback, standing for its own user (jin opened here, or through an SSH tunnel): no sign-in asked. Never on a home opened only from other devices. */
 export const isLoopback = (header: string | null | undefined) => !REMOTE_ONLY && isLocalName(header);
 
-/** The claim page and its steps (src/app/claim, src/app/api/claim). */
+/** The claim page and its steps (src/app/claim, src/app/api/claim): open to anyone, approved from your Mac. */
 export const isClaim = (path: string) => /^\/(claim|api\/claim\/[a-z]+)$/.test(path);
 /** What a page needs to load before anyone is signed in (the sign-in and claim pages' scripts, styles, fonts, icons). */
 export const isAsset = (path: string) => /^\/(manifest\.webmanifest|favicon\.ico|icon\.svg|icon-\d+\.png|apple-touch-icon\.png|healthz)$|^\/(_next\/static|fonts)\//.test(path);
@@ -54,18 +52,13 @@ export const allowedPerson = (email: string | null | undefined) => !emails.size 
 
 /**
  * Why a request is refused (421: not addressed here, or not answered at that address; 403: not
- * signed in to the proxy as someone listed; 404: the claim page, asked for at a public address),
- * or null. `path` is a page's (a live connection has none: never the claim's).
+ * signed in to the proxy as someone listed), or null. `path` is a page's (a live connection has none).
  */
-export function refusal(host: string | null | undefined, email: string | null | undefined, path?: string): { status: 421 | 403 | 404; text: string } | null {
+export function refusal(host: string | null | undefined, email: string | null | undefined, path?: string): { status: 421 | 403; text: string } | null {
   if (!allowedHost(host)) return { status: 421, text: `jin answers only requests addressed to ${REMOTE_ONLY ? "its own address" : "this machine (127.0.0.1 or localhost)"}${extraHosts.size ? `${REMOTE_ONLY ? "," : " or"} ${[...extraHosts].join(", ")}` : ""}; this one named ${hostOf(host) || "no host"}.` };
-  const local = isLocalName(host);
-  const claim = path !== undefined && isClaim(path);
-  if (claim && !local) return { status: 404, text: "Not found." };
-  // Localhost on the home (the forwarded port from your Mac): the claim page, and what it loads; nothing else.
-  if (local && REMOTE_ONLY) return claim || (path !== undefined && isAsset(path)) ? null : { status: 421, text: `On localhost, jin here answers only its claim page: open it from jin on your Mac. Everything else is at ${[...extraHosts].join(", ") || "its own address"}.` };
-  // Not through the proxy (from this machine itself): the claim page needs no proxy sign-in.
-  if (!allowedPerson(email) && !(local && claim)) return { status: 403, text: email ? "jin is not shared with the exe.dev account you are signed in as." : "Sign in to exe.dev to use jin here (the request came without an exe.dev sign-in)." };
+  // Localhost on the home: what a page loads (healthz too), nothing else.
+  if (isLocalName(host) && REMOTE_ONLY) return path !== undefined && isAsset(path) ? null : { status: 421, text: `On localhost, jin here answers nothing: it is at ${[...extraHosts].join(", ") || "its own address"}.` };
+  if (!allowedPerson(email)) return { status: 403, text: email ? "jin is not shared with the exe.dev account you are signed in as." : "Sign in to exe.dev to use jin here (the request came without an exe.dev sign-in)." };
   return null;
 }
 

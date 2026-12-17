@@ -257,8 +257,8 @@ home. No port is opened, and the daemon is still reached by nothing but that web
 server. It answers only the address you gave (`JIN_WEB_HOSTS`), and with
 `JIN_WEB_REMOTE_ONLY=1` no loopback name stands for you: on the Mac `127.0.0.1`
 skips the sign-in, so a tunnel that rewrites the host to `localhost` would
-otherwise let in whoever finds the address. There, localhost answers only the
-claim page (below). Every device needs jin's own sign-in
+otherwise let in whoever finds the address. There, localhost answers only
+what a page loads (healthz included). Every device needs jin's own sign-in
 (below). That is one lock, on a page that can run commands on your machines: put a
 second one in front (Cloudflare Access, allowing only you), so nobody else reaches
 jin's sign-in page at all. The address is set only from jin's own pages on loopback,
@@ -300,24 +300,25 @@ on your Mac is told of both, a request waiting and a recovery code used (the hom
 keeps the notice; jin there shows it). Every signed-in device is trusted to
 approve: it already opens everything jin does.
 
-**Claiming it, on localhost only.** The password and the authenticator are set on
-the web server's claim page (`/claim`), which answers only requests addressed to
-localhost: at the public address it is not found, whoever asks, signed in or not.
-On the home, localhost answers nothing else (`JIN_WEB_REMOTE_ONLY`), so a tunnel
-that rewrites the host gets no further than that page. jin on your Mac forwards
-the home's web app to a port on the Mac (a port forward, over SSH), asks the home's
-daemon for a one-time link over its tunnel (`POST /api/login/claim`, which needs
-the daemon's token), and opens `http://localhost:<port>/claim#<token>`. The token
-is in the fragment, so it reaches no server log; it works once, for 15 minutes,
-and a newer one replaces it. The page sets a password, then shows a new
-authenticator key and recovery codes, which count only once a code from that
-authenticator is typed there (five wrong codes spend the link). Changing the
-password or the authenticator goes the same way, and signs every device out. The
-panel on your Mac shows the devices signed in (**Sign out** for one, **Sign out
-everywhere** for all) and turns it off; the secret, the password's hash, the
-sessions and a claim under way are in `$JIN_HOME/login.json` and
-`login-claim.json` (mode 0600) on the machine whose web server is reached, which
-agents cannot read.
+**Claiming it, approved from your Mac.** The password and the authenticator are
+set on the web server's claim page (`/claim`), at the public address like the
+sign-in page. A browser there asks to claim; that asks nothing of it and sets
+nothing. The home's daemon keeps the claim (the browser holds a random token, kept
+there only as a hash), and jin on your Mac shows it under Machines → the home →
+Sign-in, with the browser, the address it came from and two words, and notifies
+you. The claim page shows the same two words, so you approve the browser in front
+of you, not a stranger's claim made at the same moment. Only jin's own pages on
+loopback approve or deny a claim: not a device signed in at the public address.
+Once approved, the page sets a password, then shows a new authenticator key and
+recovery codes, which count only once a code from that authenticator is typed
+there (five wrong codes spend the claim). A claim lasts 15 minutes; at most five
+wait at once, since anyone who reaches the address can ask (each one tells your
+Mac). Changing the password or the authenticator goes the same way, and signs
+every device out. The panel on your Mac shows the devices signed in (**Sign out**
+for one, **Sign out everywhere** for all) and turns it off; the secret, the
+password's hash, the sessions and claims under way are in `$JIN_HOME/login.json`
+and `login-claim.json` (mode 0600) on the machine whose web server is reached,
+which agents cannot read.
 
 **The home reaching your machines (the hub setting) and the kill switch.** With
 "Reach your machines" on, the home holds a key of its own into every machine set

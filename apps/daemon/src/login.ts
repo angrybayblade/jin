@@ -5,11 +5,10 @@
  * web server checks codes and keeps the signed-in devices there (apps/web/src/lib/login.ts). This
  * side sets it up, sets the password, says whether it is, signs devices out, and turns it off.
  *
- * Claiming it (the password, the authenticator) is done on the web server's own claim page, which
- * answers only on localhost (reached from your Mac through a forwarded port), with a one-time link
- * that only this daemon's API hands out (to jin on your Mac, over its tunnel). Nobody who reaches
- * the public address can claim it, nor anyone signed in there. Turning it off is asked only
- * through jin's own pages on loopback.
+ * Claiming it (the password, the authenticator) is done on the web server's claim page, at its
+ * public address: a browser asks, jin on your Mac approves (both show the same two words), and
+ * only then does that browser set them. Approving, and turning it off, are asked only through
+ * jin's own pages on loopback.
  */
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -99,51 +98,55 @@ export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex"
 const file = (home: string) => join(home, "login.json");
 const claimFile = (home: string) => join(home, "login-claim.json");
 
-/** A claim under way: the one-time link's hash, and what is being set up until a code confirms it. */
+/**
+ * A claim: a browser at the public address asks to set up the sign-in (or to change it), and jin
+ * on your Mac approves or denies it, comparing the two words both show. Approved, the browser
+ * sets the password and the authenticator; the token it holds is kept here only as a hash.
+ */
 interface Claim {
   token: string;
-  expires: number;
+  at: number;
+  device: string;
+  source: string;
+  words: string;
+  state: "waiting" | "approved" | "denied";
   pending?: { secret: string; recovery: string[]; password: string; wrong: number };
 }
-/** How long a claim link works. */
+/** How long a claim lasts, from the request to the last step. */
 const CLAIM_MS = 15 * 60_000;
+/** At most this many wait at once: anyone at the address can ask, and each one tells your Mac. */
+const CLAIMS_WAITING = 5;
 
-/** A new one-time link to claim the sign-in (any earlier one stops working). */
-export function issueClaim(home: string): string {
-  const token = randomBytes(24).toString("base64url");
-  saveClaim(home, { token: sha256(token), expires: Date.now() + CLAIM_MS });
-  return token;
-}
-
-/** The claim this link is for, or why not. */
-function claimFor(home: string, token: unknown): Claim {
-  let c: Claim | null = null;
+/** The claims not yet expired, by id (an older file, or a broken one, holds none). */
+function readClaims(home: string, now = Date.now()): Record<string, Claim> {
   try {
-    c = existsSync(claimFile(home)) ? (JSON.parse(readFileSync(claimFile(home), "utf8")) as Claim) : null;
+    const all = (JSON.parse(readFileSync(claimFile(home), "utf8")) as { claims?: Record<string, Claim> }).claims ?? {};
+    return Object.fromEntries(Object.entries(all).filter(([, c]) => now - c.at < CLAIM_MS));
   } catch {
-    c = null;
-  }
-  const given = Buffer.from(sha256(typeof token === "string" ? token : ""));
-  const want = Buffer.from(c?.token ?? "");
-  if (!c || c.expires < Date.now() || want.length !== given.length || !timingSafeEqual(given, want))
-    throw new HttpError(403, "This link is used or has expired: open it again from jin on your Mac (Machines → the home → Sign-in).");
-  return c;
-}
-/** Whether a claim link is out and unused (it has not expired nor been used). */
-function claimOpen(home: string): boolean {
-  try {
-    return existsSync(claimFile(home)) && (JSON.parse(readFileSync(claimFile(home), "utf8")) as Claim).expires > Date.now();
-  } catch {
-    return false;
+    return {};
   }
 }
 /** Written whole (a reader never sees half of it), readable only by you. */
-function saveClaim(home: string, c: Claim) {
+function saveClaims(home: string, claims: Record<string, Claim>) {
   const tmp = `${claimFile(home)}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
+  writeFileSync(tmp, JSON.stringify({ claims }), { mode: 0o600 });
   renameSync(tmp, claimFile(home));
 }
-const endClaim = (home: string) => rmSync(claimFile(home), { force: true });
+
+/** The claim this token is for, or why not. */
+function claimFor(home: string, token: unknown): [string, Claim] {
+  const given = Buffer.from(sha256(typeof token === "string" ? token : ""));
+  const hit = Object.entries(readClaims(home)).find(([, c]) => c.token.length === given.length && timingSafeEqual(given, Buffer.from(c.token)));
+  if (!hit) throw new HttpError(403, "This claim is done or has expired: ask again.");
+  return hit;
+}
+/** The claim, approved: only then are the password and the authenticator set. */
+function approvedFor(home: string, token: unknown): [string, Claim] {
+  const [id, c] = claimFor(home, token);
+  if (c.state !== "approved") throw new HttpError(403, c.state === "denied" ? "This claim was denied." : "This claim waits for jin on your Mac to approve it.");
+  return [id, c];
+}
+const endClaims = (home: string) => rmSync(claimFile(home), { force: true });
 const checkPassword = (password: unknown): string => {
   if (typeof password !== "string" || [...password].length < PASSWORD_MIN) throw new HttpError(400, `a password has at least ${PASSWORD_MIN} characters`);
   if (password.length > PASSWORD_MAX) throw new HttpError(400, `a password has at most ${PASSWORD_MAX} characters`);
@@ -191,57 +194,83 @@ export function loginRoutes(router: Router, home: string, label: () => string, n
       return json({
         enrolled: Boolean(l),
         hasPassword: Boolean(l?.password),
-        claimOpen: claimOpen(home),
+        // Claims waiting for jin on your Mac to approve them.
+        claims: Object.entries(readClaims(home))
+          .filter(([, c]) => c.state === "waiting")
+          .map(([id, c]) => ({ id, at: new Date(c.at).toISOString(), device: c.device, source: c.source, words: c.words })),
         enrolledAt: l?.enrolledAt ?? null,
         recoveryLeft: l?.recovery.length ?? 0,
         lockedUntil: l?.lockedUntil && l.lockedUntil > Date.now() ? new Date(l.lockedUntil).toISOString() : null,
         devices: l ? Object.entries(l.sessions).map(([id, s]) => ({ id: id.slice(0, 6), ...s })) : [],
       });
     })
-    // Claiming, step by step (the web server's claim page, on localhost, passes the link's token on).
-    // A one-time link, for jin on your Mac (over its tunnel); it reaches a browser only through localhost.
-    .on("POST", "/api/login/claim", () => json({ token: issueClaim(home) }))
+    // Claiming, from the claim page at the public address (the web server passes these on). A
+    // browser asks first (`device`, `source` and `words` from the web server); it holds the token.
+    .on("POST", "/api/login/claim", async (req) => {
+      const b = await body<{ device?: string; source?: string; words?: string }>(req);
+      const now = Date.now();
+      const claims = readClaims(home, now);
+      if (Object.values(claims).filter((c) => c.state === "waiting").length >= CLAIMS_WAITING) throw new HttpError(429, "Too many claims are waiting: try again in a few minutes.");
+      const token = randomBytes(24).toString("base64url");
+      const id = randomBytes(6).toString("base64url");
+      const device = String(b.device ?? "A browser").slice(0, 60);
+      const source = String(b.source ?? "").slice(0, 60);
+      const words = String(b.words ?? "").slice(0, 40);
+      saveClaims(home, { ...claims, [id]: { token: sha256(token), at: now, device, source, words, state: "waiting" } });
+      notify({ key: `claim:${id}`, title: "Claim waiting for approval", body: `${source ? `${device}, from ${source}` : device} asks to set up the sign-in for jin on ${label()}. Approve or deny it in jin on your Mac: Machines → ${label()} → Sign-in.`, path: "/machines" });
+      return json({ token, words });
+    })
+    // jin on your Mac decides (the web server lets only its own pages on loopback ask this: decideClaim).
+    .on("POST", "/api/login/claim/decide", async (req) => {
+      const b = await body<{ id?: string; approve?: boolean }>(req);
+      const claims = readClaims(home);
+      const c = claims[String(b.id ?? "")];
+      if (c?.state !== "waiting") throw new HttpError(409, "That claim is decided or has expired.");
+      saveClaims(home, { ...claims, [b.id!]: { ...c, state: b.approve === true ? "approved" : "denied" } });
+      return json({ ok: true });
+    })
+    // Where a claim stands (the claim page asks every few seconds while it waits).
     .on("POST", "/api/login/claim/status", async (req) => {
-      claimFor(home, (await body<{ token?: string }>(req)).token);
+      const [, c] = claimFor(home, (await body<{ token?: string }>(req)).token);
       const l = readLogin(home);
-      return json({ enrolled: Boolean(l), hasPassword: Boolean(l?.password), label: label() });
+      return json({ state: c.state, words: c.words, enrolled: Boolean(l), hasPassword: Boolean(l?.password), label: label() });
     })
     // A password and a new authenticator: shown here, kept only once a code from it confirms it.
     .on("POST", "/api/login/claim/start", async (req) => {
       const b = await body<{ token?: string; password?: string }>(req);
-      const c = claimFor(home, b.token);
+      const [id, c] = approvedFor(home, b.token);
       const password = checkPassword(b.password);
       const n = newSecrets(label());
-      saveClaim(home, { ...c, pending: { secret: n.secret, recovery: n.recovery.map(sha256), password: hashPassword(password), wrong: 0 } });
+      saveClaims(home, { ...readClaims(home), [id]: { ...c, pending: { secret: n.secret, recovery: n.recovery.map(sha256), password: hashPassword(password), wrong: 0 } } });
       return json(n);
     })
-    // A code from the new authenticator: it is the sign-in now (every device signs in again), and the link is used.
+    // A code from the new authenticator: it is the sign-in now (every device signs in again), and the claim is done (any other with it).
     .on("POST", "/api/login/claim/finish", async (req) => {
       const b = await body<{ token?: string; code?: string }>(req);
-      const c = claimFor(home, b.token);
+      const [id, c] = approvedFor(home, b.token);
       if (!c.pending) throw new HttpError(409, "set the password and scan the code first");
       const step = Math.floor(Date.now() / 30_000);
       const code = String(b.code ?? "").replace(/\s+/g, "");
       const hit = [step - 1, step, step + 1].find((st) => totp(c.pending!.secret, st) === code);
       if (hit === undefined) {
-        // Five wrong codes and this link is spent: a fresh one comes from your Mac.
-        if (c.pending.wrong + 1 >= 5) endClaim(home);
-        else saveClaim(home, { ...c, pending: { ...c.pending, wrong: c.pending.wrong + 1 } });
+        // Five wrong codes and this claim is spent: ask again.
+        const { [id]: _spent, ...others } = readClaims(home);
+        saveClaims(home, c.pending.wrong + 1 >= 5 ? others : { ...others, [id]: { ...c, pending: { ...c.pending, wrong: c.pending.wrong + 1 } } });
         throw new HttpError(401, "That code is not right: check the authenticator, and type the code it shows now.");
       }
       const { secret, recovery, password } = c.pending;
       writeLogin(home, { secret, password, recovery, enrolledAt: new Date().toISOString(), key: randomBytes(32).toString("base64url"), sessions: {}, lastStep: hit });
-      endClaim(home);
+      endClaims(home);
       return json({ ok: true });
     })
-    // A new password only (every device signs in again with it); the link is used.
+    // A new password only (every device signs in again with it); the claim is done.
     .on("POST", "/api/login/claim/password", async (req) => {
       const b = await body<{ token?: string; password?: string }>(req);
-      claimFor(home, b.token);
+      approvedFor(home, b.token);
       const l = readLogin(home);
       if (!l) throw new HttpError(409, "the sign-in is not set up yet: set it up first");
       writeLogin(home, { ...l, password: hashPassword(checkPassword(b.password)), key: randomBytes(32).toString("base64url"), sessions: {}, sources: {} });
-      endClaim(home);
+      endClaims(home);
       return json({ ok: true });
     })
     // From the web server: a sign-in waits for a signed-in device's approval, or a recovery code was used.

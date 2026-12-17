@@ -7,8 +7,8 @@
 #   scripts/web-on-machine.sh <ssh-host> --host <name> [--port 3917]
 #       For a name of yours (jin.example.com), on the machine's loopback only: what reaches it is
 #       a tunnel or a reverse proxy on the machine, which brings the https. On localhost it
-#       answers only its claim page, where the sign-in is set up from your Mac through a
-#       forwarded port. jin runs this itself for its home: Machines → the home → Reach from web.
+#       answers nothing but healthz. The sign-in is claimed at that name (/claim) and approved
+#       from your Mac. jin runs this itself for its home: Machines → the home → Reach from web.
 #
 #   scripts/web-on-machine.sh <ssh-host> --host <vm>.exe.xyz --email <you@example.com> [--port 8000]
 #       Behind exe.dev's private HTTP proxy, which signs people in: it listens on the VM's network

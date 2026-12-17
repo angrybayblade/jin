@@ -15,7 +15,7 @@ import {
   loginStatus,
   signOutEverywhere,
   signOutDevice,
-  claimLink,
+  decideClaim,
   turnOffLogin,
   isolateMachine,
   clearMachineIsolation,
@@ -680,21 +680,19 @@ function openOutside(url: string) {
 
 /**
  * The sign-in for jin opened from another device (at the home's address): your password and a code
- * from your authenticator. Claimed on the home's own web app, on this machine's localhost (a
- * forwarded port) with a one-time link: never at the public address. Here: how it stands, the
- * devices signed in, signing them out, and turning it off.
+ * from your authenticator. Claimed at that address (/claim): a browser asks, and you approve it
+ * here, where the same two words show. Here too: how it stands, the devices signed in, signing
+ * them out, and turning it off.
  */
 function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: boolean) => void }) {
   const home = machine.label;
   const [status, setStatus] = useState<LoginStatus | null>(null);
-  // The link last opened here: shown while the home says it is still unused.
-  const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState<"off" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => void loginStatus().then((r) => ("error" in r ? setError(r.error) : (setStatus(r), onStatus(r.enrolled && r.hasPassword)))), [onStatus]);
   const ready = Boolean(status?.enrolled && status.hasPassword);
-  // Devices sign in elsewhere (and the claim finishes in the browser) while this is open: asked again every few seconds.
+  // Devices sign in and claims come in elsewhere while this is open: asked again every few seconds.
   useEffect(() => {
     load();
     const t = setInterval(() => document.visibilityState === "visible" && load(), 5000);
@@ -710,13 +708,8 @@ function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: 
     else done(r as T);
     load();
   };
-  const claim = () =>
-    void run(claimLink(machine.id), (r) => {
-      setLink(r.url);
-      openOutside(r.url);
-    });
-  const linkLive = Boolean(link && status?.claimOpen);
   const webReady = Boolean(machine.web?.since);
+  const claim = () => openOutside(`https://${machine.web!.host}/claim`);
   return (
     <li className="home-step">
       <span className="home-step-icon">{ready ? <Check size={14} className="step-done" /> : <Circle size={14} className="step-pending" />}</span>
@@ -731,21 +724,28 @@ function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: 
         </span>
       </div>
       {!ready && (
-        <button type="button" className="button small" disabled={busy || !webReady || !machine.connected} onClick={claim} title={webReady ? "Set the password and the authenticator, on this machine's localhost" : "Turn on Reach from web first"}>
+        <button type="button" className="button small" disabled={busy || !webReady || !machine.connected} onClick={claim} title={webReady ? `Open ${machine.web!.host}/claim: set the password and the authenticator there, and approve it here` : "Turn on Reach from web first"}>
           {busy ? <LoaderCircle size={12} className="spin" /> : null} Claim
         </button>
       )}
       <div className="home-step-detail">
-        {!webReady && !ready && <p className="meta">Turn on Reach from web first: the sign-in is claimed on {home}&apos;s web app, reached from this machine only.</p>}
-        {linkLive && (
-          <p className="meta">
-            The claim page, on this machine only (a forwarded port; it is never at the public address). The link works once, for 15 minutes. If your browser did not open it:{" "}
-            <a href={link!} target="_blank" rel="noreferrer noopener" className="machine-link">
-              open the claim page
-            </a>
-            .
-          </p>
-        )}
+        {!webReady && !ready && <p className="meta">Turn on Reach from web first: the sign-in is claimed at {home}&apos;s address.</p>}
+        {(status?.claims ?? []).map((c) => (
+          <div key={c.id} className="machine-notice claim-ask">
+            <span>
+              {c.device}
+              {c.source ? `, from ${c.source},` : ""} asks to claim the sign-in. Approve it only if that browser shows <b>{c.words}</b>.
+            </span>
+            <span className="claim-ask-actions">
+              <button type="button" className="button small quiet" disabled={busy} onClick={() => void run(decideClaim(c.id, false), () => {})}>
+                Deny
+              </button>
+              <button type="button" className="button small primary" disabled={busy} onClick={() => void run(decideClaim(c.id, true), () => {})}>
+                Approve
+              </button>
+            </span>
+          </div>
+        ))}
         {ready && status && (
           <>
             {status.lockedUntil && <p className="machine-notice">Locked for every device after wrong codes (given with the right password) until {new Date(status.lockedUntil).toLocaleTimeString()}. If that was not you, change the password.</p>}
@@ -767,7 +767,7 @@ function LoginStep({ machine, onStatus }: { machine: Machine; onStatus: (ready: 
               <button type="button" className="button small quiet" disabled={busy || !status.devices.length} onClick={() => void run(signOutEverywhere(), () => {})}>
                 Sign out everywhere
               </button>
-              <button type="button" className="button small quiet" disabled={busy || !webReady || !machine.connected} onClick={claim} title="A new password, or a new authenticator: on this machine's localhost">
+              <button type="button" className="button small quiet" disabled={busy || !webReady || !machine.connected} onClick={claim} title={`A new password, or a new authenticator: at ${machine.web?.host ?? "its address"}/claim, approved here`}>
                 Change…
               </button>
               <button type="button" className={`button small quiet ${armed === "off" ? "is-armed" : ""}`} disabled={busy} onClick={() => (armed === "off" ? void run(turnOffLogin(), () => {}) : setArmed("off"))} title={`Then jin on ${home} does not open on another device at all`}>

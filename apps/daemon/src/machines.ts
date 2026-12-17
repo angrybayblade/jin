@@ -646,7 +646,7 @@ export class Machines {
   /** What the last home move brought over, for the machine's page. */
   private lastMove = new Map<string, { at: string; from: string; moved: Moved }>();
   /** The machines' port forwards (shown in each one's view, dropped with it). */
-  forwards: { list(machine: string): ForwardView[]; forget(machine: string): void; add(machine: string, o: { remotePort: number; label?: string | null }): Promise<ForwardView>; remove(id: string): void } | null = null;
+  forwards: { list(machine: string): ForwardView[]; forget(machine: string): void; remove(id: string): void } | null = null;
 
   constructor(
     private config: Config,
@@ -1353,8 +1353,6 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
         const now = existsSync(this.file(id)) ? this.record(id).web : null;
         if (!now) return;
         this.update(id, { web: { ...now, since: new Date().toISOString() } });
-        // Its claim page is on its localhost only: reached from here through a forwarded port.
-        if (this.forwards) void this.forwardWeb(id).catch(problems.catch(`forwarding ${m.label}'s web app here`));
       },
       (err) => {
         step.error = err instanceof Error ? err.message : String(err);
@@ -1363,32 +1361,6 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     );
     this.webRuns.set(id, run);
     void run.finally(() => this.webRuns.get(id) === run && this.webRuns.delete(id));
-  }
-
-  /** The home's web app on this machine's loopback (a port forward, listed with its ports), for claiming its sign-in; the forward as it is. */
-  private async forwardWeb(id: string): Promise<ForwardView> {
-    const m = this.record(id);
-    if (!m.web || !this.forwards) throw new HttpError(409, `jin's web app does not run on ${m.label}`);
-    const have = this.forwards.list(id).find((f) => f.remotePort === m.web!.port);
-    return have ?? (await this.forwards.add(id, { remotePort: m.web.port, label: "jin web (claim)" }));
-  }
-
-  /**
-   * A one-time link to claim the home's sign-in (its password and authenticator), on this
-   * machine's localhost: the home's daemon hands it out over the tunnel, and the page answers only
-   * on localhost, here through the forwarded port. Never at the public address.
-   */
-  async claimWeb(id: string): Promise<{ url: string }> {
-    const m = this.record(id);
-    if (!m.home || !m.web?.since) throw new HttpError(409, `turn on Reach from web on ${m.label} first: the sign-in is claimed on its web app`);
-    let f = await this.forwardWeb(id);
-    for (let i = 0; i < 40 && f.state !== "up"; i++) {
-      await Bun.sleep(250);
-      f = this.forwards!.list(id).find((x) => x.id === f.id) ?? f;
-    }
-    if (f.state !== "up") throw new HttpError(502, `the forward to ${m.label}'s web app did not come up${f.error ? `: ${f.error}` : ""}`);
-    const { token } = await this.call<{ token: string }>(id, "POST", "/api/login/claim");
-    return { url: `http://localhost:${f.localPort}/claim#${token}` };
   }
 
   /** The machine is not the home any more (or not yours): its web app goes too, and if it would not stop, you hear of it. */
@@ -1411,6 +1383,7 @@ systemctl --user is-active ${web} >/dev/null 2>&1 && exit 1
 rm -rf "$HOME/.config/systemd/user/${web}.service" "$HOME/${home}/web" "$HOME/${home}/web.new"
 systemctl --user daemon-reload >/dev/null 2>&1 || true`, () => {}).catch(() => ({ code: 1 }));
     if (code !== 0) return false;
+    // The forward an earlier jin made for its claim page (the claim is at the public address now).
     this.forwards?.remove(`${id}-${m.web.port}`);
     if (existsSync(this.file(id))) this.update(id, { web: null });
     this.webSteps.delete(id);
@@ -1958,7 +1931,6 @@ export function machineRoutes(router: Router, machines: Machines) {
       if (address !== null && typeof address !== "string") throw new HttpError(400, "address must be a domain name, or null to stop");
       return json(await machines.setWeb(p.id!, address), 202);
     })
-    .on("POST", "/api/machines/:id/web/claim", async (_req, p) => json(await machines.claimWeb(p.id!)))
     // The hub's own key, asked of the hub through its tunnel.
     .on("POST", "/api/machines/:id/hub-key", async (_req, p) => json(await machines.call(p.id!, "POST", "/api/machines/key")))
     .on("POST", "/api/machines/:id/move", async (_req, p) => json(await machines.connectHomeToMachines(p.id!)))

@@ -4,9 +4,9 @@ export const metadata = { title: "Claim · jin" };
 export const dynamic = "force-dynamic";
 
 /**
- * Claiming jin's sign-in on its home: on localhost only (src/gate.ts), opened from jin on your Mac
- * through a forwarded port, with a one-time link (#token). Here you set the password and the
- * authenticator that every other device then signs in with.
+ * Claiming jin's sign-in, at its public address: a browser asks, jin on your Mac approves it
+ * (both show the same two words), and then this browser sets the password and the authenticator
+ * that every device signs in with.
  */
 export default function ClaimPage() {
   const address = (process.env.JIN_WEB_HOSTS ?? "").split(",")[0]?.trim() || null;

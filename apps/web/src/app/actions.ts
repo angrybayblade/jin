@@ -823,11 +823,11 @@ export async function signOutEverywhere(): Promise<{ ok: true } | { error: strin
   }
 }
 
-/** A one-time link to claim the home's sign-in, on this machine's localhost (a forwarded port): from this jin's own pages only. */
-export async function claimLink(id: string): Promise<{ url: string } | { error: string }> {
+/** Approve or deny a claim made at the home's address (a new password or authenticator): from this jin's own pages only. */
+export async function decideClaim(id: string, approve: boolean): Promise<{ ok: true } | { error: string }> {
   if (!(await fromHere())) return notHere;
   try {
-    return await daemon<{ url: string }>(machinePath(id, "/web/claim"), { method: "POST", local: true, timeoutMs: 30_000 });
+    return await daemon<{ ok: true }>("/api/login/claim/decide", { method: "POST", json: { id, approve } });
   } catch (err) {
     return fail(err);
   }

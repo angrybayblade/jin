@@ -84,6 +84,9 @@ export function LoginForm({ next }: { next: string }) {
         <button type="button" className="button quiet small" onClick={() => (setRecovery(!recovery), setCode(""), setError(null))}>
           {recovery ? "Use a code from the authenticator" : "Use a recovery code"}
         </button>
+        <a className="button quiet small" href="/claim">
+          Lost the password or the authenticator? Claim jin again
+        </a>
       </form>
     </main>
   );

@@ -187,8 +187,8 @@ export async function attempt(given: { password: string; code: string; source: s
 
 /** Why no attempt is checked now (not set up, no password, locked out), or the password to check. */
 function check(l: LoginFile | null, source: string, now: number): Attempt | { password: string } {
-  if (!l) return { ok: false, status: 403, error: "The sign-in is not set up: claim it from jin on your Mac (Machines → the home → Sign-in)." };
-  if (!l.password) return { ok: false, status: 403, error: "The sign-in has no password yet: claim it from jin on your Mac (Machines → the home → Sign-in)." };
+  if (!l) return { ok: false, status: 403, error: "The sign-in is not set up: claim it first (at /claim)." };
+  if (!l.password) return { ok: false, status: 403, error: "The sign-in has no password yet: claim it again (at /claim)." };
   const mine = l.sources?.[source];
   if (mine?.lockedUntil && mine.lockedUntil > now) return { ok: false, status: 429, error: `Too many wrong passwords from here: try again after ${later(mine.lockedUntil)}.` };
   if (l.lockedUntil && l.lockedUntil > now) return { ok: false, status: 429, error: `Too many wrong codes: try again after ${later(l.lockedUntil)}.` };
@@ -252,7 +252,7 @@ function settle(right: boolean, given: { password: string; code: string; source:
   // Another device is signed in: it approves this one first.
   if (!byRecovery && Object.values(l.sessions).some((s) => live(s, now))) {
     const id = randomBytes(18).toString("base64url");
-    const words = `${WORDS[randomInt(WORDS.length)]} ${WORDS[randomInt(WORDS.length)]}`;
+    const words = twoWords();
     write({ ...next, requests: { ...waitingNow(l, now), [id]: { at: now, agent: device, source, words, state: "waiting" } } });
     return { ok: true, waiting: words, cookie: `${WAITING}=${id}.${sign(l.key, id)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${REQUEST_MS / 1000}`, notice: { kind: "request", device: describe(device), source } };
   }
@@ -260,6 +260,9 @@ function settle(right: boolean, given: { password: string; code: string; source:
   write({ ...next, sessions });
   return { ok: true, cookie, ...(byRecovery ? { notice: { kind: "recovery" as const, device: describe(device), source } } : {}) };
 }
+
+/** What a waiting device and the one that approves it both show (a sign-in, or a claim: src/app/api/claim). */
+export const twoWords = () => `${WORDS[randomInt(WORDS.length)]} ${WORDS[randomInt(WORDS.length)]}`;
 
 /** A new session for a device: its cookie, and the sessions with it. */
 function session(l: LoginFile, agent: string, now: number): [string, LoginFile["sessions"]] {

@@ -239,24 +239,31 @@ test("S05 jin opened from another device asks for your password and a code (TOTP
     [200, null],
   ]);
   // On the home, opened only from other devices (Reach from web): no host stands for this machine's own user, so a tunnel that rewrites it to localhost gets nobody past the sign-in.
-  // On localhost there it answers only the claim page and what it loads (reached from your Mac through a forwarded port); the claim page is never at the public address.
-  const remoteOnly = Bun.spawnSync(["bun", "-e", `${at} console.log(JSON.stringify([at("phone.example", "/desk"), at("phone.example", "/healthz"), at("127.0.0.1", "/desk"), at("localhost:3917", "/desk"), at("localhost:51234", "/claim"), at("localhost:51234", "/api/claim/start", { method: "POST" }), at("localhost:51234", "/_next/static/chunks/x.js"), at("phone.example", "/claim"), at("phone.example", "/api/claim/status", { method: "POST" })]))`], { cwd: WEB, env: { ...process.env, JIN_HOME: env.home, JIN_WEB_HOSTS: "phone.example", JIN_WEB_REMOTE_ONLY: "1" }, stdout: "pipe", stderr: "pipe" });
-  expect(JSON.parse(remoteOnly.stdout.toString().trim().split("\n").at(-1)!)).toEqual([[307, "http://phone.example/login?next=%2Fdesk"], [200, null], [421, null], [421, null], [200, null], [200, null], [200, null], [404, null], [404, null]]);
+  // On localhost there it answers only what a page loads (healthz too); the claim page is at the public address, open before anyone signs in.
+  const remoteOnly = Bun.spawnSync(["bun", "-e", `${at} console.log(JSON.stringify([at("phone.example", "/desk"), at("phone.example", "/healthz"), at("127.0.0.1", "/desk"), at("localhost:3917", "/desk"), at("localhost:51234", "/claim"), at("localhost:51234", "/_next/static/chunks/x.js"), at("phone.example", "/claim"), at("phone.example", "/api/claim/status", { method: "POST" })]))`], { cwd: WEB, env: { ...process.env, JIN_HOME: env.home, JIN_WEB_HOSTS: "phone.example", JIN_WEB_REMOTE_ONLY: "1" }, stdout: "pipe", stderr: "pipe" });
+  expect(JSON.parse(remoteOnly.stdout.toString().trim().split("\n").at(-1)!)).toEqual([[307, "http://phone.example/login?next=%2Fdesk"], [200, null], [421, null], [421, null], [421, null], [200, null], [200, null], [200, null]]);
   // Through the real server (Next's own middleware), behind an https proxy: to the sign-in, on the address the browser used.
   const real = await fetch(`${WEB_ORIGIN}/desk`, { redirect: "manual", headers: { host: "phone.example", "x-forwarded-proto": "https" } });
   expect(real.status).toBe(307);
   expect(real.headers.get("location")).toBe("https://phone.example/login?next=%2Fdesk");
   expect((await fetch(`${WEB_ORIGIN}/login`, { headers: { host: "phone.example" } })).status).toBe(200);
-  // Claimed through the real server's claim page, on localhost, with a one-time link from the daemon (jin on your Mac asks it over the tunnel).
-  const claim = (step: string, json: Record<string, unknown>, host = "127.0.0.1") =>
-    fetch(`${WEB_ORIGIN}/api/claim/${step}`, { method: "POST", headers: { host, "content-type": "application/json" }, body: JSON.stringify(json) });
+  // Claimed through the real server's claim page, at the public address: a browser asks, jin on your Mac approves it (the same words), then it sets the password and the authenticator.
+  const claim = (step: string, json: Record<string, unknown>) =>
+    fetch(`${WEB_ORIGIN}/api/claim/${step}`, { method: "POST", headers: { host: "phone.example", "content-type": "application/json", "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1", "cf-connecting-ip": "203.0.113.5" }, body: JSON.stringify(json) });
   const signIn = (c: string, password = "correct horse battery", from = "203.0.113.1") =>
     fetch(`${WEB_ORIGIN}/api/login`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": from, "x-jin-peer": "198.51.100.9" }, body: JSON.stringify({ password, code: c }) });
   expect((await claim("status", { token: "made-up" })).status).toBe(403);
-  const { token } = await d.json<{ token: string }>("/api/login/claim", { method: "POST" });
-  // Never at a public address, link or not.
-  expect((await claim("status", { token }, "phone.example")).status).toBe(404);
-  expect(await (await claim("status", { token })).json()).toMatchObject({ enrolled: false, hasPassword: false });
+  // Nothing to sign in with yet: the sign-in page sends you to claim it.
+  expect((await fetch(`${WEB_ORIGIN}/login`, { redirect: "manual", headers: { host: "phone.example" } })).headers.get("location")).toContain("/claim");
+  const asked0 = (await (await claim("ask", {})).json()) as { token: string; words: string };
+  const { token } = asked0;
+  expect(asked0.words).toMatch(/^[a-z]+ [a-z]+$/);
+  expect(await (await claim("status", { token })).json()).toMatchObject({ state: "waiting", enrolled: false, hasPassword: false });
+  expect((await claim("start", { token, password: "correct horse battery" })).status).toBe(403);
+  const [waitingClaim] = (await d.json<{ claims: { id: string; device: string; source: string; words: string }[] }>("/api/login")).claims;
+  expect(waitingClaim).toMatchObject({ device: "Safari on iPhone", source: "203.0.113.5", words: asked0.words });
+  await d.json("/api/login/claim/decide", { method: "POST", json: { id: waitingClaim!.id, approve: true } });
+  expect(await (await claim("status", { token })).json()).toMatchObject({ state: "approved" });
   expect((await claim("start", { token, password: "too short" })).status).toBe(400);
   const { secret, recovery } = (await (await claim("start", { token, password: "correct horse battery" })).json()) as { secret: string; recovery: string[] };
   expect(secret).toMatch(/^[A-Z2-7]{32}$/);
@@ -267,7 +274,7 @@ test("S05 jin opened from another device asks for your password and a code (TOTP
   expect((await claim("finish", { token, code: code() === "000000" ? "111111" : "000000" })).status).toBe(401);
   expect((await claim("finish", { token, code: code() })).status).toBe(200);
   expect((await d.json<{ enrolled: boolean; hasPassword: boolean }>("/api/login")).hasPassword).toBe(true);
-  // The link is used.
+  // The claim is done.
   expect((await claim("status", { token })).status).toBe(403);
   await Bun.sleep(Math.max(0, 30_000 - (Date.now() % 30_000)) + 50); // the claim's code took this step
   // Signing in through the real route: the password and a code, then the cookie, HttpOnly, Secure, SameSite=Strict.

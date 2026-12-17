@@ -296,8 +296,8 @@ export interface LoginStatus {
   enrolled: boolean;
   /** Without a password no device signs in. */
   hasPassword: boolean;
-  /** A claim link is out, unused and not expired. */
-  claimOpen?: boolean;
+  /** Claims waiting for jin on your Mac to approve them (the claim page shows the same words). */
+  claims?: { id: string; at: string; device: string; source: string; words: string }[];
   enrolledAt: string | null;
   recoveryLeft: number;
   lockedUntil: string | null;

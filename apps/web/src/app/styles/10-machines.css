@@ -1303,3 +1303,16 @@ p.machine-auth-body {
   flex: 1 1 120px;
   max-width: 220px;
 }
+
+/* A claim of the home's sign-in, waiting for you to approve it here (Machines → the home → Sign-in). */
+.claim-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.claim-ask-actions {
+  display: flex;
+  gap: var(--space-2);
+}

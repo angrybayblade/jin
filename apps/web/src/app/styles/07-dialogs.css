@@ -517,7 +517,7 @@
   width: 100%;
 }
 
-/* Claiming jin's sign-in (on its home, from localhost): a password, then the authenticator. */
+/* Claiming jin's sign-in (at its address, approved from your Mac): a password, then the authenticator. */
 .login-card.claim-card {
   width: min(420px, 100%);
 }
