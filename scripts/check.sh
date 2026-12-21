@@ -15,8 +15,8 @@ bunx tsc -p tests --noEmit
 # The desktop app's types come from its devkit, which only a machine that builds the app has.
 if [ -d apps/desktop/.hutch ]; then (cd apps/desktop && bun run typecheck:local); else echo "desktop app: skipped (no devkit on this machine)"; fi
 
-step "daemon tests"
-bun test apps/daemon
+step "daemon and web app tests"
+bun test apps/daemon apps/web/test
 
 step "acceptance tests and browser smoke checks"
 bun test tests/acceptance --timeout 300000

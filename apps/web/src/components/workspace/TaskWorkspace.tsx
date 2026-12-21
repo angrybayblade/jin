@@ -1,9 +1,9 @@
 "use client";
 import { Empty, Failed, Loading } from "@/components/States";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { Activity, Archive, ArchiveRestore, ClipboardCopy, File, FileText, FolderTree, GitCompare, GitPullRequest, MoreHorizontal, Network, PanelRightClose, Users, UserPlus, Square, Trash2, GitFork, PanelRightOpen, Pencil, Play, Plus, RotateCcw, SquareTerminal, X, XCircle } from "lucide-react";
+import { Activity, Archive, ArchiveRestore, ArrowRightLeft, ClipboardCopy, Columns2, Rows2, File, FileText, FolderTree, GitCompare, GitPullRequest, MoreHorizontal, Network, PanelRightClose, Users, UserPlus, Square, Trash2, GitFork, PanelRightOpen, Pencil, Play, Plus, RotateCcw, SquareTerminal, X, XCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { archivedTerminals, listAgents, clearRoom, renameRoom, closeTerminal, createTaskDoc, docTab, getRoom, listDocs, roomAgentAction, roomStatus, relabelTaskDoc, renameDoc, openTerminal, readFile, restartTerminal, startTerminal, updateTerminal, writeFile } from "@/lib/actions";
 import { DocPage } from "../docs/DocPage";
 import { docMenu } from "../docs/docMenu";
@@ -13,11 +13,12 @@ import { AGENT_LABEL, fromTerminal } from "@/lib/agent-state";
 import { harnessLabel } from "@/lib/harnesses";
 import { act } from "@/lib/notices";
 import type { AgentId, MachineAgents, TaskPR, TerminalInfo } from "@/lib/daemon";
-import { setActiveTerminal } from "@/lib/presence";
+import { setVisibleTerminals } from "@/lib/presence";
+import { activate, focusPane, leave as leavePane, move, nextPane, panesOf, parseLayout, reconcile, resize, shownIn, single, split as splitPane, tabsIn, type PaneLayout } from "@/lib/pane-layout";
 import { useTabShortcuts } from "@/lib/shortcuts";
 import { registerTabs, touchTab, unregisterTabs } from "@/lib/tabs";
 import { readLayout, updateLayout } from "@/lib/layout";
-import { isPhone } from "@/lib/phone";
+import { isPhone, usePhone } from "@/lib/phone";
 import { useResolvedTheme } from "@/lib/theme";
 import { contextMenu, openContextMenu, type MenuItem } from "../ContextMenu";
 import { RenameInput } from "../RenameInput";
@@ -28,6 +29,7 @@ import { TaskLabel, TaskPRBadges } from "./TaskPRs";
 import { DiffView } from "./DiffView";
 import { base, defineTheme, language } from "./monaco";
 import { TerminalView } from "./TerminalView";
+import { PaneArea, TAB_MIME, type Zone } from "./PaneArea";
 import { TaskGraph } from "@/components/graph/TaskGraph";
 import { RoomPanel } from "./RoomPanel";
 import { Boundary } from "../Boundary";
@@ -51,7 +53,7 @@ interface Doc {
   error?: string;
 }
 
-/** Tab keys: "t:<terminal id>", "f:<file path>", "graph" or "changes". */
+/** Tab keys: "t:<terminal id>", "f:<file path>", "d:<doc id>", "room", "graph" or "changes". */
 type Key = string;
 const termKey = (id: string) => `t:${id}`;
 const fileKey = (p: string) => `f:${p}`;
@@ -59,9 +61,15 @@ const docKey = (id: string) => `d:${id}`;
 type DocTab = { doc: DocFull; chat: { session: Session; events: SessionEvent[] } | null; wsBase: string } | { error: string };
 
 /**
- * A task as one row of tabs: agent sessions (Claude Code, Codex), terminals, open files and the diff, with
- * one body below. Terminals persist (daemon-side) across reloads and restarts; an interrupted
+ * A task's tabs: agent sessions (Claude Code, Codex), terminals, the room, docs, open files, the
+ * graph and the diff. Terminals persist (daemon-side) across reloads and restarts; an interrupted
  * one starts again when shown, and its agent resumes its conversation.
+ *
+ * The tabs can be split into panes, side by side or stacked, each with its own tab bar and shown
+ * tab (lib/pane-layout.ts; drawn by PaneArea). The tabs are always in their pane's bar, one pane
+ * or several; the top bar holds the task's title, its pull requests and the panel buttons. New
+ * tabs open in the focused pane, and ⌘W, ⌘1–9 and ⌘\ act on it. A tab is in one pane at a time:
+ * a terminal has one size. (A phone keeps the tabs in the top bar, for now.)
  */
 export function TaskWorkspace({
   machine,
@@ -142,35 +150,62 @@ export function TaskWorkspace({
   const [phonePane, setPhonePane] = useState<PhonePane>("left");
   const toBody = () => setPhonePane("left");
 
-  // ---------------------------------------------------------------- the active tab
-  const activeKey = `jin-task-tab:${scope}`;
-  const [active, setActiveState] = useState<Key | null>(null);
-  const activeRef = useRef<Key | null>(null);
-  activeRef.current = active;
-  const setActive = (k: Key | null) => setActiveState(k);
-
+  // ---------------------------------------------------------------- panes, and the tab each shows
+  // Remembered per task (and machine), as the open files are. Before panes, one tab was.
+  const panesKey = `jin-panes:${scope}`;
+  const oldActiveKey = `jin-task-tab:${scope}`;
+  const [layout, setLayout] = useState<PaneLayout>(single);
+  // Nothing is saved until what was saved is read back, so a first render cannot overwrite it.
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(filesKey) ?? "null") as { tabs?: string[]; docs?: string[]; room?: boolean } | null;
       if (saved?.tabs?.length) setFiles(saved.tabs);
       if (saved?.docs?.length) setDocTabs(saved.docs);
-      // ?terminal=<id> (a notification's link) opens that agent tab; else the last one you had open.
+      const stored = localStorage.getItem(panesKey);
+      let l = parseLayout(stored ? JSON.parse(stored) : null);
+      // ?terminal=<id> (a notification's link) shows that agent tab, in its pane.
       const wanted = new URLSearchParams(window.location.search).get("terminal");
-      setActiveState(wanted ? termKey(wanted) : localStorage.getItem(activeKey));
+      const want = wanted ? termKey(wanted) : stored ? null : localStorage.getItem(oldActiveKey);
+      if (want) l = activate(l, want);
+      setLayout(l);
     } catch {}
-  }, [filesKey, activeKey]);
+    setRestored(true);
+  }, [filesKey, panesKey, oldActiveKey]);
+
+  const tabs: Key[] = [...terms.map((t) => termKey(t.id)), ...(roomOpen ? ["room"] : []), ...docTabs.map(docKey), ...files.map(fileKey), ...(graphOpen ? ["graph"] : []), ...(changesOpen ? ["changes"] : [])];
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  // The layout fitted to the open tabs: closed ones dropped, new ones in the focused pane.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const view = useMemo(() => reconcile(layout, tabs), [layout, tabs.join("\n")]);
+  /** Change the layout, from its state fitted to the tabs open now. */
+  const update = useCallback((f: (l: PaneLayout, order: Key[]) => PaneLayout) => setLayout((l) => f(reconcile(l, tabsRef.current), tabsRef.current)), []);
+  /** Show a tab (in its pane, or a new one in the focused pane) and focus its pane. */
+  const setActive = useCallback((k: Key) => update((l) => activate(l, k)), [update]);
   useEffect(() => {
     try {
       localStorage.setItem(filesKey, JSON.stringify({ tabs: files, docs: docTabs }));
-      if (active) localStorage.setItem(activeKey, active);
+      if (restored) localStorage.setItem(panesKey, JSON.stringify(view));
     } catch {}
-  }, [filesKey, activeKey, files, docTabs, active]);
+  }, [filesKey, panesKey, files, docTabs, view, restored]);
 
-  const tabs: Key[] = [...terms.map((t) => termKey(t.id)), ...(roomOpen ? ["room"] : []), ...docTabs.map(docKey), ...files.map(fileKey), ...(graphOpen ? ["graph"] : []), ...(changesOpen ? ["changes"] : [])];
-  const current: Key | null = active && tabs.includes(active) ? active : (tabs[0] ?? null);
-  const currentTerm = current?.startsWith("t:") ? (terms.find((t) => termKey(t.id) === current) ?? null) : null;
+  // A phone shows one pane: every tab in one bar (its own layout for panes is to come).
+  const phone = usePhone();
+  const paneIds = phone ? [view.focus] : panesOf(view.root);
+  const paneTabs = (pane: string) => (phone ? tabs : tabsIn(view, pane, tabs));
+  const shown: Record<string, Key | null> = Object.fromEntries(paneIds.map((p) => [p, shownIn(view, p, tabs)]));
+  const termOf = (k: Key | null | undefined) => (k?.startsWith("t:") ? (terms.find((t) => termKey(t.id) === k) ?? null) : null);
+  // What the focused pane shows: what the keyboard, the side panel and the phone switcher follow.
+  const current: Key | null = shown[view.focus] ?? null;
+  const currentTerm = termOf(current);
   const currentFile = current?.startsWith("f:") ? current.slice(2) : null;
-  const currentDoc = current?.startsWith("d:") ? current.slice(2) : null;
+  // Every pane's shown tab: each is loaded, started and watched (notifications) as it shows.
+  const visible = paneIds.map((p) => shown[p]).filter((k): k is Key => !!k);
+  const visibleTerms = visible.map(termOf).filter((t): t is TerminalInfo => !!t);
+  const visibleFiles = visible.filter((k) => k.startsWith("f:")).map((k) => k.slice(2));
+  const visibleDocs = visible.filter((k) => k.startsWith("d:")).map((k) => k.slice(2));
+  const [dragging, setDragging] = useState<Key | null>(null);
 
   // Every doc tab's title, even before it is shown.
   useEffect(() => {
@@ -180,15 +215,20 @@ export function TaskWorkspace({
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docTabs.join(",")]);
-  // A doc tab loads when first shown.
+  // A doc tab loads when first shown, in whichever pane.
+  const docsLoading = useRef(new Set<string>());
   useEffect(() => {
-    if (!currentDoc || docData[currentDoc]) return;
-    const id = currentDoc;
-    void docTab(id).then((r) => {
-      setDocData((d) => ({ ...d, [id]: r }));
-      if (!("error" in r)) setDocTitles((t) => ({ ...t, [id]: r.doc.title }));
-    });
-  }, [currentDoc, docData]);
+    for (const id of visibleDocs) {
+      if (docData[id] || docsLoading.current.has(id)) continue;
+      docsLoading.current.add(id);
+      void docTab(id).then((r) => {
+        docsLoading.current.delete(id);
+        setDocData((d) => ({ ...d, [id]: r }));
+        if (!("error" in r)) setDocTitles((t) => ({ ...t, [id]: r.doc.title }));
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleDocs.join(","), docData]);
   const openRoom = () => setActive("room");
   // The Room tab says what goes on in it: agents working or waiting on you, and messages you have not seen.
   const [room, setRoom] = useState<{ working: number; waiting: number; lastSeq: number; name: string | null }>({ working: 0, waiting: 0, lastSeq: 0, name: null });
@@ -263,6 +303,7 @@ export function TaskWorkspace({
         setRoomEpoch((n) => n + 1);
       },
     },
+    ...paneItems("room"),
   ];
   /** Open a jin doc as a tab of this task (a doc an agent wrote in the room). */
   const openDocTab = (id: string) => {
@@ -310,7 +351,7 @@ export function TaskWorkspace({
         },
         task: { id: taskId, machine, openInDocs: () => router.push(`/docs/${id}`) },
         onError: setError,
-      }),
+      }).concat(paneItems(docKey(id))),
     );
   };
   const closeDoc = (id: string) => {
@@ -370,28 +411,24 @@ export function TaskWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terms.length, files.length, docTabs.length]);
 
-  // An interrupted tab (daemon restart) starts again when shown, once.
+  // An interrupted tab (daemon restart) starts again when shown, in any pane, once.
   useEffect(() => {
-    if (currentTerm?.status === "interrupted" && !started.current.has(currentTerm.id)) {
-      started.current.add(currentTerm.id);
-      void start(currentTerm.id);
+    for (const t of visibleTerms) {
+      if (t.status !== "interrupted" || started.current.has(t.id)) continue;
+      started.current.add(t.id);
+      void start(t.id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTerm?.id, currentTerm?.status]);
+  }, [visibleTerms.map((t) => `${t.id}:${t.status}`).join(",")]);
 
-  // The agent session on screen: jin does not notify about it while you watch.
-  useEffect(() => {
-    setActiveTerminal(currentTerm?.kind === "agent" ? currentTerm.id : null);
-    return () => setActiveTerminal(null);
-  }, [currentTerm?.id, currentTerm?.kind]);
+  // The agent sessions on screen, the focused pane's first: jin does not notify about them while you watch.
+  const watching = [currentTerm, ...visibleTerms.filter((t) => t !== currentTerm)].filter((t): t is TerminalInfo => t?.kind === "agent").map((t) => t.id);
+  useEffect(() => setVisibleTerminals(watching), [watching.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setVisibleTerminals([]), []);
 
   const confirm = useArmedConfirm();
-  /** Leaving the open tab moves to its neighbour. */
-  const leave = (k: Key) => {
-    if (current !== k) return;
-    const i = tabs.indexOf(k);
-    setActive(tabs[i + 1] ?? tabs[i - 1] ?? null);
-  };
+  /** Before a tab closes: its pane shows its neighbour there instead. */
+  const leave = (k: Key) => update((l, order) => leavePane(l, k, order));
   const closeTerm = async (t: TerminalInfo, confirmed = false) => {
     // A running agent session ends when its tab closes: the first click asks, the second closes.
     if (!confirmed && t.kind === "agent" && running(t) && !confirm.ask(termKey(t.id))) return;
@@ -414,45 +451,64 @@ export function TaskWorkspace({
   };
 
   // ---------------------------------------------------------------- file actions
-  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
-  const pendingLine = useRef<number | null>(null);
+  // One editor per pane that shows a file; switching files in a pane keeps its editor (and each
+  // file's model, so undo and scroll survive), as with one pane. `paneFile` says which file each
+  // pane's editor has, for its typing and ⌘S.
+  const editors = useRef(new Map<string, Parameters<OnMount>[0]>());
+  const paneFile = useRef<Record<string, string>>({});
+  paneFile.current = Object.fromEntries(paneIds.filter((p) => shown[p]?.startsWith("f:")).map((p) => [p, shown[p]!.slice(2)]));
+  const pendingLine = useRef<{ path: string; line: number } | null>(null);
   const revealPending = useCallback(() => {
-    const ed = editorRef.current;
-    const line = pendingLine.current;
-    if (!ed || !line) return;
+    const want = pendingLine.current;
+    if (!want) return;
+    const pane = Object.keys(paneFile.current).find((p) => paneFile.current[p] === want.path);
+    const ed = pane ? editors.current.get(pane) : undefined;
+    if (!ed) return;
     pendingLine.current = null;
-    ed.revealLineInCenter(line);
-    ed.setPosition({ lineNumber: line, column: 1 });
-    ed.focus();
+    try {
+      ed.revealLineInCenter(want.line);
+      ed.setPosition({ lineNumber: want.line, column: 1 });
+      ed.focus();
+    } catch {
+      // that pane's editor was just replaced
+    }
   }, []);
 
   const openFile = useCallback(
     (p: string, line?: number) => {
-      pendingLine.current = line ?? null;
-      if (activeRef.current === fileKey(p)) requestAnimationFrame(revealPending);
+      pendingLine.current = line ? { path: p, line } : null;
+      if (Object.values(paneFile.current).includes(p)) requestAnimationFrame(revealPending);
       setFiles((f) => (f.includes(p) ? f : [...f, p]));
       setActive(fileKey(p));
     },
-    [revealPending],
+    [revealPending, setActive],
   );
   const showChanges = useCallback(() => {
     setChangesOpen(true);
     setActive("changes");
-  }, []);
+  }, [setActive]);
   const showGraph = useCallback(() => {
     setGraphOpen(true);
     setActive("graph");
-  }, []);
+  }, [setActive]);
 
-  // Load a file the first time its tab is shown.
+  // Load a file the first time its tab is shown, in whichever pane.
+  const filesLoading = useRef(new Set<string>());
   useEffect(() => {
-    if (!currentFile || docs[currentFile]) return;
-    const p = currentFile;
-    void readFile(taskId, p).then((res) => setDocs((d) => ({ ...d, [p]: "error" in res ? { content: "", saved: "", error: res.error } : { content: res.content, saved: res.content } })));
-  }, [currentFile, docs, taskId]);
+    for (const p of visibleFiles) {
+      if (docs[p] || filesLoading.current.has(p)) continue;
+      filesLoading.current.add(p);
+      void readFile(taskId, p).then((res) => {
+        filesLoading.current.delete(p);
+        setDocs((d) => ({ ...d, [p]: "error" in res ? { content: "", saved: "", error: res.error } : { content: res.content, saved: res.content } }));
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleFiles.join("\n"), docs, taskId]);
   useEffect(() => {
-    if (currentFile && docs[currentFile] && !docs[currentFile]!.error) requestAnimationFrame(revealPending);
-  }, [currentFile, docs, revealPending]);
+    if (visibleFiles.some((p) => docs[p] && !docs[p]!.error)) requestAnimationFrame(revealPending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleFiles.join("\n"), docs, revealPending]);
 
   const dirty = (p: string) => {
     const d = docsRef.current[p];
@@ -467,26 +523,32 @@ export function TaskWorkspace({
       return rest;
     });
   };
-  const [note, setNote] = useState<string | null>(null);
-  const save = useCallback(async () => {
-    const k = activeRef.current;
-    const p = k?.startsWith("f:") ? k.slice(2) : null;
-    const doc = p ? docsRef.current[p] : undefined;
-    if (!p || !doc || doc.error) return;
-    try {
-      await writeFile(taskId, p, doc.content);
-      setDocs((d) => ({ ...d, [p]: { ...doc, saved: doc.content } }));
-      setNote(`saved ${base(p)}`);
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
-    }
-  }, [taskId]);
+  // What saving said, shown in the bar of that file's editor.
+  const [note, setNote] = useState<{ path: string; text: string } | null>(null);
+  const save = useCallback(
+    async (p: string) => {
+      const doc = docsRef.current[p];
+      if (!doc || doc.error) return;
+      try {
+        await writeFile(taskId, p, doc.content);
+        setDocs((d) => ({ ...d, [p]: { ...doc, saved: doc.content } }));
+        setNote({ path: p, text: `saved ${base(p)}` });
+      } catch (e) {
+        setNote({ path: p, text: e instanceof Error ? e.message : String(e) });
+      }
+    },
+    [taskId],
+  );
 
-  // ⌘T a new agent session, ⌘W close the open tab (as its × does), ⌘1–9 a tab.
+  /** Split the tab's pane at `edge`, the tab moving into the new half. */
+  const splitTab = (k: Key, edge: "right" | "bottom") => update((l, order) => splitPane(l, k, l.where[k] ?? l.focus, edge, order));
+  // ⌘T a new agent session, ⌘W close the open tab (as its × does), ⌘1–9 a tab, ⌘\ split: all in the focused pane.
+  const focusedTabs = paneTabs(view.focus);
   useTabShortcuts({
-    count: tabs.length,
+    count: focusedTabs.length,
     create: () => void create("agent"),
-    select: (i) => tabs[i] && setActive(tabs[i]!),
+    select: (i) => focusedTabs[i] && setActive(focusedTabs[i]!),
+    split: () => current && splitTab(current, "right"),
     close: () => {
       if (!current) return;
       if (current === "changes") {
@@ -554,6 +616,19 @@ export function TaskWorkspace({
   useEffect(() => () => unregisterTabs(owner), [owner]);
 
   // ---------------------------------------------------------------- menus
+  /** Every tab's pane items: split it off (right or down), or move it to the next pane. */
+  const paneItems = (k: Key): MenuItem[] => {
+    const pane = view.where[k];
+    if (!pane || phone) return [];
+    const alone = tabsIn(view, pane, tabs).length < 2;
+    const next = nextPane(view, pane);
+    return [
+      { divider: true },
+      { label: "Split right", icon: Columns2, hint: "⌘\\", disabled: alone, run: () => splitTab(k, "right") },
+      { label: "Split down", icon: Rows2, disabled: alone, run: () => splitTab(k, "bottom") },
+      ...(next ? [{ label: "Move to the next pane", icon: ArrowRightLeft, run: () => update((l, order) => move(l, k, next, order)) }] : []),
+    ];
+  };
   const termMenu = (t: TerminalInfo): MenuItem[] => [
     { label: "Rename", icon: Pencil, run: () => setRenaming(t.id) },
     {
@@ -573,6 +648,7 @@ export function TaskWorkspace({
           ...(t.agentSessionId ? [{ label: "Copy session id", icon: ClipboardCopy, run: () => void navigator.clipboard?.writeText(t.agentSessionId!) }] : []),
         ] satisfies MenuItem[])
       : []),
+    ...paneItems(termKey(t.id)),
     { divider: true },
     { label: "Close", icon: X, ...(t.kind === "agent" && running(t) ? { danger: true, confirm: "Close and end the session?" } : {}), run: () => closeTerm(t, true) },
   ];
@@ -587,6 +663,7 @@ export function TaskWorkspace({
       run: () => files.forEach((o) => o !== p && closeFile(o, true)),
     },
     { label: "Close all files", icon: XCircle, ...(files.some(dirty) ? { danger: true, confirm: "Close all, dropping unsaved changes?" } : {}), run: () => files.forEach((o) => closeFile(o, true)) },
+    ...paneItems(fileKey(p)),
     { divider: true },
     { label: "Copy path", icon: ClipboardCopy, hint: "in the task", run: () => void navigator.clipboard?.writeText(p) },
   ];
@@ -636,78 +713,207 @@ export function TaskWorkspace({
       {confirm.armed === k ? "Close?" : <X size={12} />}
     </button>
   );
-  const doc = currentFile ? docs[currentFile] : undefined;
+
+  // Dragging a tab onto a pane splits it (at an edge) or moves the tab there (its middle): PaneArea.
+  // Not while a name is being edited in a tab: the drag would take the text selection.
+  const editing = Boolean(renaming || roomRenaming || docRenaming);
+  const tabDrag = (k: Key) =>
+    phone || editing
+      ? {}
+      : {
+          draggable: true,
+          onDragStart: (e: React.DragEvent) => {
+            e.dataTransfer.setData(TAB_MIME, k);
+            e.dataTransfer.effectAllowed = "move";
+            // After the drag has started: changing the page in dragstart cancels it in some browsers.
+            setTimeout(() => setDragging(k), 0);
+          },
+          onDragEnd: () => setDragging(null),
+        };
+  const drop = (k: Key, pane: string, zone: Zone) => {
+    setDragging(null);
+    update((l, order) => (zone === "center" ? move(l, k, pane, order) : splitPane(l, k, pane, zone, order)));
+  };
+
+  /** One tab in a pane's bar: `on` when its pane shows it. */
+  const tab = (k: Key, on: boolean) => {
+    const show = () => (setActive(k), toBody());
+    const cls = (extra = "") => `term-tab${extra}${on ? " is-active" : ""}`;
+    const t = termOf(k);
+    if (t)
+      return (
+        <div key={k} role="tab" tabIndex={0} aria-selected={on} className={cls()} title={t.kind === "agent" ? `${t.title} · ${labelOf(t)} · ${AGENT_LABEL[fromTerminal(t.status)]}` : `${t.title} · terminal`} onClick={show} onDoubleClick={() => setRenaming(t.id)} {...contextMenu(() => termMenu(t))} {...tabDrag(k)}>
+          {t.kind === "agent" ? <StatusMark state={fromTerminal(t.status)} /> : <SquareTerminal size={13} className="tab-icon" />}
+          {renaming === t.id ? <RenameInput value={t.title} label={`Rename ${t.title}`} onCancel={() => setRenaming(null)} onSave={(v) => void rename(t, v)} /> : <span className="term-tab-name">{t.title}</span>}
+          {closeButton(k, t.title, () => void closeTerm(t), "Click again to close; the session ends")}
+        </div>
+      );
+    if (k === "room")
+      return (
+        <div key={k} role="tab" tabIndex={0} aria-selected={on} className={cls(" is-closeless")} title={`${room.name ? `${room.name} · ` : ""}Agent room: several agents, each with a role, that you direct`} onClick={show} onDoubleClick={() => setRoomRenaming(true)} {...contextMenu(roomMenu)} {...tabDrag(k)}>
+          {room.waiting > 0 ? <StatusMark state="needs-you" /> : room.working > 0 ? <StatusMark state="working" /> : <Users size={13} className="tab-icon" />}
+          {roomRenaming ? <RenameInput value={roomName} label="Rename the room" onCancel={() => setRoomRenaming(false)} onSave={(v) => void saveRoomName(v)} /> : <span className="term-tab-name">{roomName}</span>}
+          {!visible.includes("room") && room.lastSeq > roomSeen && <span className="dirty-dot" aria-label="new messages" title="New messages" />}
+        </div>
+      );
+    if (k.startsWith("d:")) {
+      const id = k.slice(2);
+      const name = docTitles[id] || "Untitled";
+      return (
+        <div key={k} role="tab" tabIndex={0} aria-selected={on} className={cls()} title={`${name} · jin doc`} onClick={show} onDoubleClick={() => setDocRenaming(id)} onAuxClick={(e) => e.button === 1 && closeDoc(id)} onContextMenu={(e) => docTabMenu(e, id)} {...tabDrag(k)}>
+          <FileText size={13} className="tab-icon" />
+          {docRenaming === id ? <RenameInput value={name} label="Doc title" onSave={(v) => void renameDocTab(id, v)} onCancel={() => setDocRenaming(null)} /> : <span className="term-tab-name">{name}</span>}
+          {closeButton(k, name, () => closeDoc(id), "Close")}
+        </div>
+      );
+    }
+    if (k.startsWith("f:")) {
+      const p = k.slice(2);
+      return (
+        <div key={k} role="tab" tabIndex={0} aria-selected={on} className={cls()} title={p} onClick={show} onAuxClick={(e) => e.button === 1 && closeFile(p)} {...contextMenu(() => fileMenu(p))} {...tabDrag(k)}>
+          <File size={13} className="tab-icon" />
+          <span className="term-tab-name">{base(p)}</span>
+          {dirty(p) && <span className="dirty-dot" aria-label="unsaved" />}
+          {closeButton(k, base(p), () => closeFile(p), "Unsaved changes: click again to close without saving")}
+        </div>
+      );
+    }
+    const graph = k === "graph";
+    return (
+      <div key={k} role="tab" tabIndex={0} aria-selected={on} className={cls()} onClick={show} {...contextMenu(() => paneItems(k).slice(1))} {...tabDrag(k)}>
+        {graph ? <Network size={13} className="tab-icon" /> : <GitCompare size={13} className="tab-icon" />}
+        <span className="term-tab-name">{graph ? "Graph" : "Changes"}</span>
+        {closeButton(k, graph ? "Graph" : "Changes", () => (leave(k), graph ? setGraphOpen(false) : setChangesOpen(false)), "Close")}
+      </div>
+    );
+  };
+
+  /** A pane's tab bar, and "+" for a new tab in it. */
+  const tabBar = (pane: string) => (
+    <>
+      <div className="task-tabs" role="tablist" aria-label={`${taskId} tabs`}>
+        {paneTabs(pane).map((k) => tab(k, shown[pane] === k))}
+      </div>
+      <NewTab
+        agentLabel={agentLabel}
+        agents={(agents?.agents ?? []).filter((a) => a.installed && !a.problem).sort((a, b) => Number(b.id === agents?.default) - Number(a.id === agents?.default))}
+        onAgent={(agent) => (void create("agent", agent), toBody())}
+        onShell={() => (void create("shell"), toBody())}
+        onDoc={() => (void newDoc(), toBody())}
+        onRoom={() => (openRoom(), toBody())}
+        onRestore={(e) => void restoreMenu(e)}
+      />
+    </>
+  );
+
+  /** What a pane shows: its tab's body. `focused` takes the keyboard (a terminal's). */
+  const body = (k: Key | null, pane: string, focused: boolean) => {
+    const t = termOf(k);
+    if (t)
+      return running(t) ? (
+        <Boundary label="The terminal" resetKey={t.id}>
+          <TerminalView key={t.id} terminalId={t.id} wsBase={wsBase} active autoFocus={focused && !isPhone()} onState={(s) => s === "exited" && remember({ ...t, status: "exited" })} />
+        </Boundary>
+      ) : t.status === "exited" ? (
+        <Empty
+          place="pane"
+          title={t.kind === "agent" ? `${labelOf(t)} exited` : "The shell exited"}
+          action={
+            <button type="button" className="button" onClick={() => void start(t.id)}>
+              <Play size={13} /> {t.kind === "agent" && t.agentSessionId ? "Resume the conversation" : "Start again"}
+            </button>
+          }
+        />
+      ) : error ? (
+        <Failed place="pane" message={error} />
+      ) : (
+        <Loading place="pane" label={t.kind === "agent" ? `Resuming ${labelOf(t)}…` : "Starting the shell…"} />
+      );
+    if (k?.startsWith("f:")) {
+      const file = k.slice(2);
+      const doc = docs[file];
+      return (
+        <div className="editor-main">
+          <div className="editor-bar">
+            <span className="editor-path">{file}</span>
+            {note?.path === file && <span className="meta">{note.text}</span>}
+            {doc && !doc.error && (
+              <button type="button" className="button quiet small" onClick={() => void save(file)} disabled={doc.content === doc.saved}>
+                Save
+              </button>
+            )}
+          </div>
+          {doc?.error ? (
+            <Failed place="pane" message={doc.error} />
+          ) : doc ? (
+            <Editor
+              height="100%"
+              theme={editorTheme === "dark" ? "jin-dark" : "jin-light"}
+              path={file}
+              language={language(file)}
+              value={doc.content}
+              beforeMount={defineTheme}
+              onMount={(editor, monaco) => {
+                editors.current.set(pane, editor);
+                editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
+                  const p = paneFile.current[pane];
+                  if (p) void save(p);
+                });
+                revealPending();
+              }}
+              onChange={(v) => {
+                const p = paneFile.current[pane];
+                if (p) setDocs((d) => (d[p] ? { ...d, [p]: { ...d[p]!, content: v ?? "" } } : d));
+              }}
+              options={{ fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", minimap: { enabled: false }, scrollBeyondLastLine: false, smoothScrolling: true, renderLineHighlight: "line", automaticLayout: true }}
+            />
+          ) : (
+            <Loading place="pane" />
+          )}
+        </div>
+      );
+    }
+    if (k?.startsWith("d:")) {
+      const id = k.slice(2);
+      const d = docData[id];
+      if (!d) return <Loading place="pane" />;
+      if ("error" in d) return <Failed place="pane" message={d.error} retry={() => setDocData(({ [id]: _, ...rest }) => rest)} />;
+      return (
+        <Boundary label="The doc" resetKey={id}>
+          <DocPage key={id} embedded initial={d.doc} chat={d.chat} wsBase={d.wsBase} onTitle={(t) => (setDocTitles((x) => ({ ...x, [id]: t })), relabelSoon(id))} />
+        </Boundary>
+      );
+    }
+    if (k === "room")
+      return (
+        <div className="room-box">
+          <Boundary label="The room" resetKey={scope}>
+            <RoomPanel key={`${scope}:${roomEpoch}`} taskId={taskId} intent={roomIntent} onOpenDoc={openDocTab} onOpenChanges={showChanges} onOpenFile={openFile} onSeen={seeRoom} tabs={terms.filter((t) => t.kind === "agent" && !t.archived).map((t) => ({ id: t.id, title: t.title, agent: t.agent ?? "claude" }))} />
+          </Boundary>
+        </div>
+      );
+    if (k === "graph")
+      return (
+        <Boundary label="The graph" resetKey={scope}>
+          <TaskGraph taskId={taskId} onOpenFile={openFile} />
+        </Boundary>
+      );
+    if (k === "changes")
+      return (
+        <Boundary label="The changes" resetKey={scope}>
+          <DiffView taskId={taskId} active />
+        </Boundary>
+      );
+    return error ? <Failed place="pane" message={error} /> : <Empty place="pane" title="Nothing open">Open an agent session or a terminal with +, the agent room, or a file from the tree.</Empty>;
+  };
 
   return (
     <section className="task-workspace" ref={root} aria-label={`Task ${taskId}`}>
       <header className="pane-header has-tabs task-bar">
-        <div className="task-tabs" role="tablist" aria-label={`${taskId} tabs`}>
-          {terms.map((t) => {
-            const k = termKey(t.id);
-            return (
-              <div key={k} role="tab" tabIndex={0} aria-selected={current === k} className={`term-tab ${current === k ? "is-active" : ""}`} title={t.kind === "agent" ? `${t.title} · ${labelOf(t)} · ${AGENT_LABEL[fromTerminal(t.status)]}` : `${t.title} · terminal`} onClick={() => (setActive(k), toBody())} onDoubleClick={() => setRenaming(t.id)} {...contextMenu(() => termMenu(t))}>
-                {t.kind === "agent" ? <StatusMark state={fromTerminal(t.status)} /> : <SquareTerminal size={13} className="tab-icon" />}
-                {renaming === t.id ? <RenameInput value={t.title} label={`Rename ${t.title}`} onCancel={() => setRenaming(null)} onSave={(v) => void rename(t, v)} /> : <span className="term-tab-name">{t.title}</span>}
-                {closeButton(k, t.title, () => void closeTerm(t), "Click again to close; the session ends")}
-              </div>
-            );
-          })}
-          {roomOpen && (
-            <div role="tab" tabIndex={0} aria-selected={current === "room"} className={`term-tab is-closeless ${current === "room" ? "is-active" : ""}`} title={`${room.name ? `${room.name} · ` : ""}Agent room: several agents, each with a role, that you direct`} onClick={() => (setActive("room"), toBody())} onDoubleClick={() => setRoomRenaming(true)} {...contextMenu(roomMenu)}>
-              {room.waiting > 0 ? <StatusMark state="needs-you" /> : room.working > 0 ? <StatusMark state="working" /> : <Users size={13} className="tab-icon" />}
-              {roomRenaming ? <RenameInput value={roomName} label="Rename the room" onCancel={() => setRoomRenaming(false)} onSave={(v) => void saveRoomName(v)} /> : <span className="term-tab-name">{roomName}</span>}
-              {current !== "room" && room.lastSeq > roomSeen && <span className="dirty-dot" aria-label="new messages" title="New messages" />}
-            </div>
-          )}
-          {docTabs.map((id) => {
-            const k = docKey(id);
-            const name = docTitles[id] || "Untitled";
-            return (
-              <div key={k} role="tab" tabIndex={0} aria-selected={current === k} className={`term-tab ${current === k ? "is-active" : ""}`} title={`${name} · jin doc`} onClick={() => (setActive(k), toBody())} onDoubleClick={() => setDocRenaming(id)} onAuxClick={(e) => e.button === 1 && closeDoc(id)} onContextMenu={(e) => docTabMenu(e, id)}>
-                <FileText size={13} className="tab-icon" />
-                {docRenaming === id ? <RenameInput value={name} label="Doc title" onSave={(v) => void renameDocTab(id, v)} onCancel={() => setDocRenaming(null)} /> : <span className="term-tab-name">{name}</span>}
-                {closeButton(k, name, () => closeDoc(id), "Close")}
-              </div>
-            );
-          })}
-          {files.map((p) => {
-            const k = fileKey(p);
-            return (
-              <div key={k} role="tab" tabIndex={0} aria-selected={current === k} className={`term-tab ${current === k ? "is-active" : ""}`} title={p} onClick={() => (setActive(k), toBody())} onAuxClick={(e) => e.button === 1 && closeFile(p)} {...contextMenu(() => fileMenu(p))}>
-                <File size={13} className="tab-icon" />
-                <span className="term-tab-name">{base(p)}</span>
-                {dirty(p) && <span className="dirty-dot" aria-label="unsaved" />}
-                {closeButton(k, base(p), () => closeFile(p), "Unsaved changes: click again to close without saving")}
-              </div>
-            );
-          })}
-          {graphOpen && (
-            <div role="tab" tabIndex={0} aria-selected={current === "graph"} className={`term-tab ${current === "graph" ? "is-active" : ""}`} onClick={() => (setActive("graph"), toBody())}>
-              <Network size={13} className="tab-icon" />
-              <span className="term-tab-name">Graph</span>
-              {closeButton("graph", "Graph", () => (leave("graph"), setGraphOpen(false)), "Close")}
-            </div>
-          )}
-          {changesOpen && (
-            <div role="tab" tabIndex={0} aria-selected={current === "changes"} className={`term-tab ${current === "changes" ? "is-active" : ""}`} onClick={() => (setActive("changes"), toBody())}>
-              <GitCompare size={13} className="tab-icon" />
-              <span className="term-tab-name">Changes</span>
-              {closeButton("changes", "Changes", () => (leave("changes"), setChangesOpen(false)), "Close")}
-            </div>
-          )}
-        </div>
-        <NewTab
-          agentLabel={agentLabel}
-          agents={(agents?.agents ?? []).filter((a) => a.installed && !a.problem).sort((a, b) => Number(b.id === agents?.default) - Number(a.id === agents?.default))}
-          onAgent={(agent) => (void create("agent", agent), toBody())}
-          onShell={() => (void create("shell"), toBody())}
-          onDoc={() => (void newDoc(), toBody())}
-          onRoom={() => (openRoom(), toBody())}
-          onRestore={(e) => void restoreMenu(e)}
-        />
-        <TaskPRBadges taskId={taskId} prs={prs} />
-        <TaskLabel taskId={taskId} subtitle={subtitle} />
+        {/* The task's title first; the tabs are in their panes' bars (on a phone, here). */}
+        {phone ? tabBar(paneIds[0]!) : <TaskLabel taskId={taskId} subtitle={subtitle} />}
         <div className="pane-actions">
+          <TaskPRBadges taskId={taskId} prs={prs} />
           <div className="side-switch" role="tablist" aria-label="Right panel">
             <button type="button" role="tab" aria-selected={side === "files"} className={`button quiet icon-only${side === "files" ? " is-active" : ""}`} onClick={() => setSide("files")} title="Files" aria-label="Files">
               <FolderTree size={14} />
@@ -766,89 +972,37 @@ export function TaskWorkspace({
         ))}
       </div>
 
-      <Panes id="task" defaultSplit={80} minLeft={480} minRight={180} toggle={false} labels={["The task", "Files and activity"]} phone={phonePane} onPhone={setPhonePane} phoneSwitch={false} left={<div className="task-body">
-        {currentTerm ? (
-          running(currentTerm) ? (
-            <Boundary label="The terminal" resetKey={currentTerm.id}>
-              <TerminalView key={currentTerm.id} terminalId={currentTerm.id} wsBase={wsBase} active autoFocus={!isPhone()} onState={(s) => s === "exited" && remember({ ...currentTerm, status: "exited" })} />
-            </Boundary>
-          ) : currentTerm.status === "exited" ? (
-            <Empty
-              place="pane"
-              title={currentTerm.kind === "agent" ? `${labelOf(currentTerm)} exited` : "The shell exited"}
-              action={
-                <button type="button" className="button" onClick={() => void start(currentTerm.id)}>
-                  <Play size={13} /> {currentTerm.kind === "agent" && currentTerm.agentSessionId ? "Resume the conversation" : "Start again"}
-                </button>
-              }
-            />
-          ) : error ? (
-            <Failed place="pane" message={error} />
-          ) : (
-            <Loading place="pane" label={currentTerm.kind === "agent" ? `Resuming ${labelOf(currentTerm)}…` : "Starting the shell…"} />
-          )
-        ) : currentFile ? (
-          <div className="editor-main">
-            <div className="editor-bar">
-              <span className="editor-path">{currentFile}</span>
-              {note && <span className="meta">{note}</span>}
-              {doc && !doc.error && (
-                <button type="button" className="button quiet small" onClick={() => void save()} disabled={doc.content === doc.saved}>
-                  Save
-                </button>
-              )}
-            </div>
-            {doc?.error ? (
-              <Failed place="pane" message={doc.error} />
-            ) : doc ? (
-              <Editor
-                height="100%"
-                theme={editorTheme === "dark" ? "jin-dark" : "jin-light"}
-                path={currentFile}
-                language={language(currentFile)}
-                value={doc.content}
-                beforeMount={defineTheme}
-                onMount={(editor, monaco) => {
-                  editorRef.current = editor;
-                  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void save());
-                  revealPending();
-                }}
-                onChange={(v) => {
-                  const k = activeRef.current;
-                  const p = k?.startsWith("f:") ? k.slice(2) : null;
-                  if (p) setDocs((d) => ({ ...d, [p]: { ...d[p]!, content: v ?? "" } }));
-                }}
-                options={{ fontSize: 13, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", minimap: { enabled: false }, scrollBeyondLastLine: false, smoothScrolling: true, renderLineHighlight: "line", automaticLayout: true }}
-              />
-            ) : (
-              <Loading place="pane" />
+      <Panes
+        id="task"
+        defaultSplit={80}
+        minLeft={480}
+        minRight={180}
+        toggle={false}
+        labels={["The task", "Files and activity"]}
+        phone={phonePane}
+        onPhone={setPhonePane}
+        phoneSwitch={false}
+        left={
+          <PaneArea
+            layout={phone ? { ...view, root: { pane: view.focus } } : view}
+            dragging={dragging}
+            onFocus={(pane) => update((l) => focusPane(l, pane))}
+            onResize={(path, pct) => update((l) => resize(l, path, pct))}
+            onDrop={drop}
+            renderPane={(pane, focused) => (
+              <>
+                {!phone && <div className="pane-header has-tabs task-bar tpane-bar">{tabBar(pane)}</div>}
+                <div className="task-body">{body(shown[pane] ?? null, pane, focused)}</div>
+              </>
             )}
-          </div>
-        ) : currentDoc ? (
-          (() => {
-            const d = docData[currentDoc];
-            if (!d) return <Loading place="pane" />;
-            if ("error" in d) return <Failed place="pane" message={d.error} retry={() => setDocData(({ [currentDoc]: _, ...rest }) => rest)} />;
-            return <Boundary label="The doc" resetKey={currentDoc}><DocPage key={currentDoc} embedded initial={d.doc} chat={d.chat} wsBase={d.wsBase} onTitle={(t) => (setDocTitles((x) => ({ ...x, [currentDoc]: t })), relabelSoon(currentDoc))} /></Boundary>;
-          })()
-        ) : current === "room" ? (
-          <div className="room-box">
-            <Boundary label="The room" resetKey={scope}>
-            <RoomPanel key={`${scope}:${roomEpoch}`} taskId={taskId} intent={roomIntent} onOpenDoc={openDocTab} onOpenChanges={showChanges} onOpenFile={openFile} onSeen={seeRoom} tabs={terms.filter((t) => t.kind === "agent" && !t.archived).map((t) => ({ id: t.id, title: t.title, agent: t.agent ?? "claude" }))} />
-            </Boundary>
-          </div>
-        ) : current === "graph" ? (
-          <Boundary label="The graph" resetKey={scope}>
-            <TaskGraph taskId={taskId} onOpenFile={openFile} />
+          />
+        }
+        right={
+          <Boundary label={side === "files" ? "Files" : "Activity"} resetKey={`${scope}:${side}`}>
+            <TaskSidePanel tab={side} taskId={taskId} openPath={currentFile} onOpen={(p) => (openFile(p), toBody())} />
           </Boundary>
-        ) : current === "changes" ? (
-          <Boundary label="The changes" resetKey={scope}>
-            <DiffView taskId={taskId} active />
-          </Boundary>
-        ) : (
-          error ? <Failed place="pane" message={error} /> : <Empty place="pane" title="Nothing open">Open an agent session or a terminal with +, the agent room, or a file from the tree.</Empty>
-        )}
-      </div>} right={<Boundary label={side === "files" ? "Files" : "Activity"} resetKey={`${scope}:${side}`}><TaskSidePanel tab={side} taskId={taskId} openPath={currentFile} onOpen={(p) => (openFile(p), toBody())} /></Boundary>} />
+        }
+      />
     </section>
   );
 }
@@ -872,14 +1026,25 @@ function NewTab({ agentLabel, agents, onAgent, onShell, onDoc, onRoom, onRestore
     setOpen(false);
     fn();
   };
+  // The menu is placed against the window, not the bar: a split pane clips what overflows it, and
+  // a "+" by a divider would have its menu cut off. Kept inside the window at the right edge.
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const b = button.current?.getBoundingClientRect();
+    const m = menu.current;
+    if (!open || !b || !m) return;
+    m.style.top = `${b.bottom + 4}px`;
+    m.style.left = `${Math.max(8, Math.min(b.left, window.innerWidth - m.offsetWidth - 8))}px`;
+  }, [open]);
   return (
     <div className="tab-new" onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide}>
       {/* A phone has no hover: a tap opens the menu (a session of the default agent is its first row). */}
-      <button type="button" className="term-tab-new" onClick={() => (isPhone() ? setOpen(true) : pick(() => onAgent())())} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for another agent, a terminal or a document; right-click for archived sessions)`}>
+      <button ref={button} type="button" className="term-tab-new" onClick={() => (isPhone() ? setOpen(true) : pick(() => onAgent())())} onContextMenu={onRestore} aria-label="New tab" aria-haspopup="menu" aria-expanded={open} title={`New ${agentLabel} session (hover for another agent, a terminal or a document; right-click for archived sessions)`}>
         <Plus size={14} />
       </button>
       {open && (
-        <div className="tab-new-menu" role="menu">
+        <div ref={menu} className="tab-new-menu" role="menu" style={{ position: "fixed" }}>
           {agents.length ? (
             agents.map((a, i) => (
               <button key={a.id} type="button" role="menuitem" onClick={pick(() => onAgent(a.id))}>

@@ -75,8 +75,14 @@ export function TerminalView({
   wsBase: string;
   active: boolean;
   onState?: (s: TerminalState) => void;
+  /**
+   * Take the keyboard when it opens or is shown: the focused pane's terminal does, others don't.
+   * Read when needed, not a dependency: focus moving between panes must not reconnect it.
+   */
   autoFocus?: boolean;
 }) {
+  const autoFocusRef = useRef(autoFocus);
+  autoFocusRef.current = autoFocus;
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<(() => void) | null>(null);
   const focusRef = useRef<(() => void) | null>(null);
@@ -146,7 +152,7 @@ export function TerminalView({
       }
       fit.fit();
       focusRef.current = () => term.focus();
-      if (autoFocus) term.focus();
+      if (autoFocusRef.current) term.focus();
 
       const send = (d: string) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "in", d }));
       term.attachCustomKeyEventHandler((e) => {
@@ -251,7 +257,7 @@ export function TerminalView({
       ws?.close();
       cleanup();
     };
-  }, [terminalId, wsBase, autoFocus]);
+  }, [terminalId, wsBase]);
 
   // Follow the theme where the terminal sits (the app's, or its pane's override).
   useEffect(() => {
@@ -264,7 +270,7 @@ export function TerminalView({
     requestAnimationFrame(() => {
       fitRef.current?.();
       // Not on a phone: focusing the terminal brings up the keyboard over half the screen.
-      if (!isPhone()) focusRef.current?.();
+      if (autoFocusRef.current && !isPhone()) focusRef.current?.();
     });
   }, [active]);
 

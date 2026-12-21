@@ -23,12 +23,16 @@ test("a finished turn notifies once, unless that chat is on screen", () => {
   n.presence = { path: "/t/P-1", chat: null, terminal: "t1", focused: true, at: 10_000 };
   expect(n.notify(notice({ key: "c", path: "/t/P-1", chat: undefined, terminal: "t2" }), 10_500)).toBeNull();
   expect(n.notify(notice({ key: "d", path: "/t/P-1", chat: undefined, terminal: "t1" }), 10_500)).toBe("on screen");
+  // A task split into panes: every session on screen is watched, not just the focused one.
+  n.presence = { path: "/t/P-1", chat: null, terminal: "t1", terminals: ["t1", "t2"], focused: true, at: 10_000 };
+  expect(n.notify(notice({ key: "d2", path: "/t/P-1", chat: undefined, terminal: "t2" }), 10_500)).toBe("on screen");
+  expect(n.notify(notice({ key: "d3", path: "/t/P-1", chat: undefined, terminal: "t3" }), 10_500)).toBeNull();
   n.presence = { path: "/", chat: "c1", terminal: null, focused: false, at: 10_000 };
   expect(n.notify(notice({ key: "e" }), 10_500)).toBeNull();
   // A stale report (window closed without saying so) does not hide notifications.
   n.presence = { path: "/", chat: "c1", terminal: null, focused: true, at: 10_000 };
   expect(n.notify(notice({ key: "f" }), 60_000)).toBeNull();
-  expect(sent.map((s) => s.key)).toEqual(["k", "b", "c", "e", "f"]);
+  expect(sent.map((s) => s.key)).toEqual(["k", "b", "c", "d3", "e", "f"]);
 });
 
 test("notifications can be turned off; a machine without a desktop keeps them for relay", () => {

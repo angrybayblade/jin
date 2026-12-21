@@ -143,7 +143,8 @@
   flex: none;
 }
 
-/* The task bar runs across the whole page; the label sits before the two icons at its end. */
+/* The task bar runs across the whole page: the task's title at its start; its pull requests and
+   the panel buttons at its end. The tabs are in each pane's own bar (22-panes.css). */
 .task-workspace > .panes {
   flex: 1;
   min-height: 0;
@@ -156,8 +157,9 @@
   line-height: 1;
   gap: 6px;
   min-width: 0;
-  max-width: 40%;
-  margin-left: auto;
+  max-width: 50%;
+  margin-right: auto;
+  padding-left: var(--space-2);
   overflow: hidden;
   white-space: nowrap;
   font-size: 12px;
@@ -174,7 +176,8 @@
 }
 .task-bar > .pane-actions {
   margin-left: 0;
-  gap: 2px;
+  min-width: 0;
+  gap: 4px;
 }
 .task-bar .button.icon-only {
   width: 26px;
@@ -186,16 +189,36 @@
   gap: 4px;
 }
 
-/* Pull requests attached to the task, before its label. */
+/* Pull requests attached to the task: badges beside their toggle, when shown. Many scroll. */
 .task-prs {
   display: inline-flex;
   align-items: center;
+  align-self: center;
   gap: 4px;
-  margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.task-prs .pr-badge {
   flex: none;
 }
-.task-prs + .task-label {
-  margin-left: 6px;
+/* The toggle: an icon button like the panel buttons beside it, with a dot when one needs you. */
+.task-prs-toggle {
+  position: relative;
+  flex: none;
+}
+.task-prs-toggle .pr-checks {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.task-prs-toggle:hover,
+.task-prs-toggle.is-active {
+  color: var(--ink);
+}
+.task-prs-toggle.is-active {
+  background: var(--hover);
 }
 .pr-badge {
   display: inline-flex;

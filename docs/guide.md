@@ -26,7 +26,8 @@ footer opens Machines, settings, notifications and the desk.
 | ⌘⇧F | Search in the open task's files |
 | ⌘E, or Ctrl+Tab in the app | Switch between recent tabs (keep ⌘ held, press E again to move) |
 | ⌘⇧N | New task |
-| ⌘T, ⌘W, ⌘1–9 | New, close and pick a task's or chat's tabs |
+| ⌘T, ⌘W, ⌘1–9 | New, close and pick a task's or chat's tabs (in a split task, the focused pane's) |
+| ⌘\ | Split a task's open tab into a pane of its own, to the right |
 
 The Dock badge counts the agents and approvals waiting on you.
 
@@ -67,6 +68,22 @@ the workspace (when the machine has more than one) and the kind:
 
 and whether to start in agent tabs or in the room. Setup (worktrees, installs, the workspace's
 own steps) runs in the background; the task opens when it is ready.
+
+### Side by side: panes
+
+A task's tabs sit in a bar above what they show; the top bar holds the task's title, its pull
+requests and the panel buttons. The tabs can be split into panes, side by side or one above the
+other, each with its own tab bar. An agent beside its diff, two agents at once, a file beside the room.
+
+- **Split**: drag a tab to the edge of a pane (the half it would take lights up), or right-click
+  it for **Split right** or **Split down**, or press ⌘\. Drop it in the middle of another pane to
+  move it there; **Move to the next pane** does that from the menu.
+- **Resize**: drag the line between two panes; double-click it to make them even.
+- **The focused pane** (a line along the top of its tab bar) is where new tabs open, files from
+  the tree and the palette included, and what ⌘W, ⌘1–9 and ⌘\ act on. Click a pane to focus it.
+- A pane closes when its last tab leaves it. A tab is in one pane at a time (a terminal has one
+  size). An agent you can see in any pane does not notify you while you watch.
+- The panes are remembered per task, in this browser. A phone shows one pane with every tab.
 
 ### Agent tabs and the room
 
@@ -120,8 +137,9 @@ own steps) runs in the background; the task opens when it is ready.
 
 ### Threads in the room
 
-The room's conversation is **General**; open more threads with **+** beside Threads, each with a
-title, what it is about and its rules (what may and may not be discussed there). Every agent
+The room's conversation is **General**; open more threads with **+ New** in the thread's head,
+and switch between them from the thread's name (a dropdown, with the unread count of the
+others). Each has a title, what it is about and its rules (what may and may not be discussed there). Every agent
 reading a thread is handed its rules first.
 
 - **Room agents** run when you `@`-mention them in a thread (or approve another's mention) and are given that thread's unread
@@ -158,8 +176,8 @@ it to see what a change to it reaches, and to open the files it names.
   ticket's comment threads. **Resolve**, **Unresolve** and **Reply** act on GitHub or Linear as
   you. Bots' and resolved threads are hidden until you ask. Slack and Notion show their events.
 
-A task's PRs show as badges in its bar (state, checks, review), attached when an agent opens
-one. Each PR badge also opens the PR in [Bobby](security.md#8a-companion-apps-bobby), if you use
+A task's PRs show as badges in its top bar (state, checks, review), attached when an agent opens
+one. The PR icon there (a dot when one needs you) shows or hides them. Each PR badge also opens the PR in [Bobby](security.md#8a-companion-apps-bobby), if you use
 it.
 
 ### Finishing a task

@@ -1,4 +1,5 @@
 /* ------------------------------------------------------------------ a task's agent room */
+/* The conversation on the left, the agents (and the forms that take their place) on the right. */
 .room {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 256px;
@@ -487,96 +488,14 @@ button.room-ref {
   white-space: nowrap;
 }
 
-/* Threads: a list on the left (General first, then open, then closed), the open one's head above
-   the conversation (its rules first), tabs in the roster beside the agents. */
-.room.has-threads {
-  grid-template-columns: var(--threads-w, 200px) minmax(0, 1fr) 256px;
-}
-.room.has-threads.is-wide-side {
-  grid-template-columns: var(--threads-w, 200px) minmax(0, 1fr) minmax(320px, 42%);
-}
-/* Grid columns sized "auto" grow to their longest unbreakable line (a thread's title, the
-   composer's hint); capping them lets those lines end in an ellipsis instead. */
+/* Threads: the open one's head above the conversation, its name a dropdown of the others
+   (General first, then open, then closed), its rules under it; tabs in the roster beside the agents. */
+/* Grid columns sized "auto" grow to their longest unbreakable line (the composer's hint);
+   capping them lets those lines end in an ellipsis instead. */
 .room .composer-area,
-.room-thread-list,
 .room-roster,
 .room-pins {
   grid-template-columns: minmax(0, 1fr);
-}
-.room.has-threads {
-  position: relative;
-}
-.room-threads-resizer {
-  position: absolute;
-  top: 0;
-  left: calc(var(--threads-w, 200px) - 3px);
-  bottom: 0;
-  width: 6px;
-  cursor: col-resize;
-  touch-action: none;
-  z-index: 5;
-}
-.room-threads-resizer:hover,
-.room-threads-resizer:focus-visible {
-  background: linear-gradient(to right, transparent 2px, var(--line-strong) 2px, var(--line-strong) 3px, transparent 3px);
-}
-.room-threads {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 0 0 var(--space-3);
-  border-right: 1px solid var(--line);
-}
-/* The rail's head and the thread's head are one 36px band: their borders meet. */
-.room-threads > .room-side-head {
-  box-sizing: border-box;
-  flex: none;
-  height: 36px;
-  margin-bottom: 4px;
-  padding: 0 calc(var(--space-2) + 6px);
-  border-bottom: 1px solid var(--line);
-}
-.room-thread-list {
-  display: grid;
-  gap: 1px;
-  margin: 0;
-  padding: 0 var(--space-2);
-  list-style: none;
-}
-.room-thread {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 6px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  color: var(--secondary);
-  font: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-}
-.room-thread:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.room-thread.is-current {
-  background: var(--accent-tint);
-  color: var(--ink);
-}
-.room-thread.is-closed {
-  color: var(--muted);
-}
-.room-thread-mark {
-  flex: none;
-  color: var(--muted);
 }
 .room-thread-title {
   flex: 1;
@@ -590,7 +509,7 @@ button.room-ref {
   min-width: 16px;
   padding: 0 5px;
   border-radius: 8px;
-  background: var(--accent);
+  background: var(--ink);
   color: var(--canvas);
   font-size: 10px;
   line-height: 16px;
@@ -607,14 +526,31 @@ button.room-ref {
   padding: 0 var(--d-pad);
   border-bottom: 1px solid var(--line);
 }
+/* The current thread's name: a dropdown of the threads. */
 .room-thread-name {
-  flex: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  font: inherit;
   font-weight: var(--weight-primary);
   color: var(--ink);
+  cursor: pointer;
+}
+.room-thread-name:hover,
+.room-thread-name[aria-expanded="true"] {
+  background: var(--hover);
+}
+.room-thread-caret {
+  flex: none;
+  color: var(--muted);
 }
 /* What the thread is about, its rules and conclusion, under the head. */
 .room-thread-brief {
@@ -661,6 +597,7 @@ button.room-ref {
 .room-thread-actions {
   flex: none;
   display: flex;
+  margin-left: auto;
   gap: 2px;
 }
 .room-closed {
@@ -716,45 +653,6 @@ button.room-ref {
   justify-content: flex-end;
   gap: var(--space-2);
 }
-/* Narrower: the threads become a row above the conversation. */
-@container (max-width: 900px) {
-  .room-threads-resizer {
-    display: none;
-  }
-  .room.has-threads,
-  .room.has-threads.is-wide-side {
-    grid-template-columns: minmax(0, 1fr) 240px;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .room.has-threads .room-threads {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    max-height: 120px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .room.has-threads .room-main,
-  .room.has-threads .room-side {
-    grid-row: 2;
-  }
-}
-@container (max-width: 620px) {
-  .room.has-threads,
-  .room.has-threads.is-wide-side {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
-  }
-  .room.has-threads .room-threads {
-    grid-row: 1;
-  }
-  .room.has-threads .room-side {
-    grid-row: 2;
-  }
-  .room.has-threads .room-main {
-    grid-row: 3;
-  }
-}
-
 /* The agents collapsed to a rail, as the sidebar does: their marks, the tabs' after a short rule,
    names on hover (RailTips). Only while the roster shows, and where it is a column of its own. */
 .room-side-head > :has(+ .room-side-toggle) {
@@ -766,8 +664,8 @@ button.room-ref {
   }
 }
 @container (min-width: 621px) {
-  html[data-room-agents="collapsed"] .room.has-threads.is-roster {
-    grid-template-columns: var(--threads-w, 200px) minmax(0, 1fr) 52px;
+  html[data-room-agents="collapsed"] .room.is-roster {
+    grid-template-columns: minmax(0, 1fr) 52px;
   }
   html[data-room-agents="collapsed"] .room.is-roster .room-side {
     align-items: center;
@@ -807,11 +705,6 @@ button.room-ref {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-}
-@container (min-width: 621px) and (max-width: 900px) {
-  html[data-room-agents="collapsed"] .room.has-threads.is-roster {
-    grid-template-columns: minmax(0, 1fr) 52px;
   }
 }
 

@@ -444,7 +444,7 @@ export async function testNotification(): Promise<{ sent: boolean; skipped: stri
   });
 }
 
-export async function reportPresence(p: { path: string; chat: string | null; terminal: string | null; focused: boolean }): Promise<void> {
+export async function reportPresence(p: { path: string; chat: string | null; terminal: string | null; terminals?: string[]; focused: boolean }): Promise<void> {
   // To the home (its notices) and, with a home set, to this machine too (its own Claude Code sessions).
   // A machine that is not answering misses it: the page says so elsewhere, and reports again as you move.
   await Promise.all([daemon("/api/presence", { method: "POST", json: p }).catch(() => {}), homeMachine() !== "local" ? daemon("/api/presence", { method: "POST", json: p, machine: "local" }).catch(() => {}) : null]);

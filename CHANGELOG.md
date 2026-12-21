@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Side by side: a task's tabs split into panes.** Drag a tab to a pane's edge (or right-click
+  it: **Split right**, **Split down**; or ⌘\) to see an agent beside its diff, two agents at
+  once, or a file beside the room. Drag the lines between panes to resize them; double-click to
+  make them even. New tabs open in the focused pane, and the layout is remembered per task. An
+  agent you can see in any pane does not notify you.
+- **A task's top bar: its title first.** The tabs moved into a bar of their own above what they
+  show (each pane's, once split); the top bar starts with the task's title, and its pull requests
+  collapse behind one icon, with a dot when one needs you.
+- **The room's threads are a dropdown** on the current thread's name, not a column: more room for
+  the conversation. **+ New** in the thread's head opens one.
 - **Workspace bridges: any kind of workspace.** A bridge is a small program, in any language,
   in `~/.jin/bridges/<name>`. It tells jin a workspace's repos and tasks, and makes and removes
   tasks; jin does the rest (agents, rooms, reviews, numbering, a plain brief). Once it is there,

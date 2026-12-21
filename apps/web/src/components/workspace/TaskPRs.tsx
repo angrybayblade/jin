@@ -1,7 +1,7 @@
 "use client";
 import { ClipboardCopy, ExternalLink, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Link2Off, Plus, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { attachTaskPr, detachTaskPr, openInBobby, refreshTaskPrs } from "@/lib/actions";
 import type { TaskPR } from "@/lib/daemon";
 import { contextMenu, type MenuItem } from "../ContextMenu";
@@ -22,9 +22,31 @@ async function openPr(url: string) {
   if ("error" in res) window.open(url, "_blank", "noopener");
 }
 
-/** The task's pull requests as small badges in the task bar; right-click the task label to attach one. */
+const tone = (p: TaskPR) => (p.state === "MERGED" ? "merged" : p.state === "CLOSED" ? "closed" : p.checks === "failing" || p.review === "CHANGES_REQUESTED" ? "attention" : p.review === "APPROVED" ? "approved" : "open");
+
+/** Whether the task bar shows its PR badges: one choice for every task, remembered in this browser. */
+const SHOWN_KEY = "jin-task-prs";
+
+/**
+ * The task's pull requests: an icon in the task bar (a dot when one needs you)
+ * that shows or hides them as small badges beside it. Right-click the task label to attach one.
+ */
 export function TaskPRBadges({ taskId, prs }: { taskId: string; prs: TaskPR[] }) {
   const router = useRouter();
+  // Hidden until you show them: a long list of badges crowds the bar.
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    try {
+      setShown(localStorage.getItem(SHOWN_KEY) === "shown");
+    } catch {}
+  }, []);
+  const toggle = () => {
+    const next = !shown;
+    setShown(next);
+    try {
+      localStorage.setItem(SHOWN_KEY, next ? "shown" : "hidden");
+    } catch {}
+  };
   const menu = (p: TaskPR): MenuItem[] => [
     { header: `${p.repo}#${p.number}` },
     { label: "Review in Bobby", icon: GitPullRequest, run: () => openPr(p.url) },
@@ -35,20 +57,30 @@ export function TaskPRBadges({ taskId, prs }: { taskId: string; prs: TaskPR[] })
     { label: "Detach from the task", icon: Link2Off, run: () => detachTaskPr(taskId, p.url).then(() => router.refresh()) },
   ];
   if (!prs.length) return null;
+  const needYou = prs.filter((p) => tone(p) === "attention").length;
+  const attention = needYou > 0;
+  const count = `${prs.length} pull request${prs.length === 1 ? "" : "s"}${needYou ? ` (${needYou} need${needYou === 1 ? "s" : ""} you)` : ""}`;
   return (
-    <span className="task-prs">
-      {prs.map((p) => {
-        const Icon = p.state && p.state in ICON ? ICON[p.state as keyof typeof ICON] : p.draft ? GitPullRequestDraft : GitPullRequest;
-        const tone = p.state === "MERGED" ? "merged" : p.state === "CLOSED" ? "closed" : p.checks === "failing" || p.review === "CHANGES_REQUESTED" ? "attention" : p.review === "APPROVED" ? "approved" : "open";
-        return (
-          <button key={p.url} type="button" className={`pr-badge is-${tone}`} title={describe(p)} onClick={() => void openPr(p.url)} {...contextMenu(() => menu(p))}>
-            <Icon size={12} />
-            <span>#{p.number}</span>
-            {p.checks && p.state === "OPEN" && <span className={`pr-checks is-${p.checks}`} aria-label={`checks ${p.checks}`} />}
-          </button>
-        );
-      })}
-    </span>
+    <>
+      {shown && (
+        <span className="task-prs">
+          {prs.map((p) => {
+            const Icon = p.state && p.state in ICON ? ICON[p.state as keyof typeof ICON] : p.draft ? GitPullRequestDraft : GitPullRequest;
+            return (
+              <button key={p.url} type="button" className={`pr-badge is-${tone(p)}`} title={describe(p)} onClick={() => void openPr(p.url)} {...contextMenu(() => menu(p))}>
+                <Icon size={12} />
+                <span>#{p.number}</span>
+                {p.checks && p.state === "OPEN" && <span className={`pr-checks is-${p.checks}`} aria-label={`checks ${p.checks}`} />}
+              </button>
+            );
+          })}
+        </span>
+      )}
+      <button type="button" className={`button quiet icon-only task-prs-toggle${shown ? " is-active" : ""}`} onClick={toggle} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} ${count}`} title={`${shown ? "Hide" : "Show"} ${count}`}>
+        <GitPullRequest size={14} />
+        {attention && <span className="pr-checks is-failing" aria-hidden />}
+      </button>
+    </>
   );
 }
 

@@ -9,7 +9,10 @@ import { body, json, type Router } from "./http";
 export interface Presence {
   path: string;
   chat: string | null;
+  /** The focused pane's agent session (all an older jin window sends). */
   terminal: string | null;
+  /** Every agent session on screen: a task split into panes shows several. Optional for older windows. */
+  terminals?: string[];
   focused: boolean;
   at: number;
 }
@@ -173,6 +176,7 @@ export class Notifier {
     const p = this.presence;
     if (!p || !p.focused || at - p.at > FRESH_MS || p.path !== n.path) return false;
     if (n.chat && p.chat && p.chat !== n.chat) return false;
+    if (n.terminal && p.terminals?.length) return p.terminals.includes(n.terminal);
     if (n.terminal && p.terminal && p.terminal !== n.terminal) return false;
     return true;
   }
@@ -276,6 +280,7 @@ export function notifyRoutes(router: Router, notifier: Notifier) {
         path: String(b.path ?? "/"),
         chat: typeof b.chat === "string" ? b.chat : null,
         terminal: typeof b.terminal === "string" ? b.terminal : null,
+        ...(Array.isArray(b.terminals) ? { terminals: b.terminals.filter((t): t is string => typeof t === "string").slice(0, 32) } : {}),
         focused: Boolean(b.focused),
         at: Date.now(),
       };

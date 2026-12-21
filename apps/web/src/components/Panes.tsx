@@ -1,6 +1,7 @@
 "use client";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { dragDivider } from "@/lib/drag-divider";
 import { readLayout, updateLayout } from "@/lib/layout";
 import { isPhone, screenNow, setScreen, usePhonePanel, useScreen } from "@/lib/phone";
 
@@ -76,25 +77,21 @@ export function Panes({
   const startDrag = (e: React.PointerEvent) => {
     const el = box.current;
     if (!el) return;
-    e.preventDefault();
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    setDragging(true);
     const rect = el.getBoundingClientRect();
-    const move = (ev: PointerEvent) => {
-      const x = Math.min(Math.max(ev.clientX - rect.left, minLeft), rect.width - minRight);
-      el.style.setProperty(`--split-${id}`, `${((x / rect.width) * 100).toFixed(2)}%`);
-    };
-    const up = (ev: PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      setDragging(false);
-      const x = Math.min(Math.max(ev.clientX - rect.left, minLeft), rect.width - minRight);
-      const pct = Number(((x / rect.width) * 100).toFixed(2));
-      el.style.removeProperty(`--split-${id}`);
-      updateLayout((l) => ({ ...l, split: { ...l.split, [id]: pct } }));
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    setDragging(true);
+    dragDivider(e, {
+      axis: "x",
+      start: rect.left,
+      size: rect.width,
+      minA: minLeft,
+      minB: minRight,
+      onMove: (pct) => el.style.setProperty(`--split-${id}`, `${pct}%`),
+      onEnd: (pct) => {
+        setDragging(false);
+        el.style.removeProperty(`--split-${id}`);
+        updateLayout((l) => ({ ...l, split: { ...l.split, [id]: pct } }));
+      },
+    });
   };
 
   const reset = () =>

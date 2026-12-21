@@ -4,7 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { reportPresence, setNotifications, testNotification } from "@/lib/actions";
 import type { NotificationSettings } from "@/lib/daemon";
-import { activeTerminal } from "@/lib/presence";
+import { activeTerminal, visibleTerminals } from "@/lib/presence";
 import { contextMenu } from "./ContextMenu";
 
 /**
@@ -18,7 +18,7 @@ export function PresenceReporter() {
   useEffect(() => {
     let last = "";
     const report = (force = false) => {
-      const now = { path, chat: chat && chat !== "new" ? chat : null, terminal: activeTerminal(), focused: document.hasFocus() && document.visibilityState === "visible" };
+      const now = { path, chat: chat && chat !== "new" ? chat : null, terminal: activeTerminal(), terminals: visibleTerminals(), focused: document.hasFocus() && document.visibilityState === "visible" };
       const key = JSON.stringify(now);
       if (!force && key === last) return;
       last = key;

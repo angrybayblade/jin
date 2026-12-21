@@ -144,8 +144,23 @@ interface WorkspaceAdapter {            // one configured workspace
 - **Terminals are daemon-owned tabs.** Each is a SQLite record plus, while running, a PTY
   (Bun's built-in terminal) and a headless xterm that keeps the screen. Closing or reloading
   the page only detaches; re-attaching replays the screen, then streams.
-- **Several per task:** Claude Code sessions (Claude 1, 2, ...) in the main pane, shells
-  (Terminal 1, 2, ...) and open files in the workspace pane.
+- **Several per task:** Claude Code sessions (Claude 1, 2, ...), shells (Terminal 1, 2, ...),
+  the room, docs, open files, the graph and the diff, as tabs.
+- **Panes.** The tabs split into panes (`lib/pane-layout.ts`, pure and unit tested; drawn by
+  `workspace/PaneArea.tsx`): a binary tree of splits, a tab → pane map, each pane's shown tab,
+  and the focused pane. The workspace still owns which tabs are open; `reconcile` fits the layout
+  to them (new tabs to the focused pane, closed ones dropped, an empty pane closed), so a saved
+  layout can never point at a tab that is gone.
+  - **Panes are siblings**, placed from the tree in percent, not nested in their splits, so
+    splitting or resizing never remounts another pane: its terminal stays attached.
+  - **A tab is in one pane.** A PTY has one size; two views at two sizes would fight. Moving a
+    tab remounts it (a terminal re-attaches and replays its screen).
+  - **One editor per pane**, switching files as the single editor did (each file keeps its
+    Monaco model: undo, scroll).
+  - **Presence** reports every agent terminal on screen (`terminals`, beside the focused one in
+    `terminal` for an older daemon), so none you can see notifies you.
+  - Saved per task in localStorage (`jin-panes:<task>`), like the open files. A phone draws one
+    pane with every tab; the layout is kept for the desktop.
 - **Resume after restarts.** Claude Code's hooks report its session id (it changes on
   `/clear`). A daemon restart stops the processes but keeps the tabs; showing one again starts
   `claude --resume <id>`.

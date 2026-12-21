@@ -1,5 +1,5 @@
 "use client";
-import { ArrowUp, AtSign, Check, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCcw, Route, RouteOff, SlidersHorizontal, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
+import { ArrowUp, AtSign, Check, ChevronDown, Copy, CornerDownRight, Eye, FileCode, FileText, GitCompare, GitPullRequest, Hash, ListChecks, Lock, LockOpen, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Pin, PinOff, Plus, RotateCcw, Route, RouteOff, SlidersHorizontal, Square, SquareKanban, SquareTerminal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { addRoomTab, answerRoomQuestion, closeRoomThread, decideRoomApproval, decideRoomRequest, deleteRoomMessage, editRoomThread, getRoom, openRoomThread, pinRoomMessage, postRoomMessage, readRoomThread, removeRoomTab, reopenRoomThread, roomAgentAction, roomAgentEvents, roomTagOptions, saveRoomAgent, setRoomRouting, steerRoomAgent, type RoomTag } from "@/lib/actions";
 import type { RoomAgent, RoomApproval, RoomQuestion, RoomMember, RoomMessage, RoomProfile, RoomRequest, RoomRouting, RoomThread, SessionEvent } from "@/lib/daemon";
@@ -33,10 +33,6 @@ type Side = { view: "roster" } | { view: "edit"; id: string | null } | { view: "
 /** An agent tab of the task that can be added to the room. */
 export type RoomTab = { id: string; title: string; agent: string | null };
 const threadKey = (taskId: string) => `jin.room.thread:${taskId}`;
-/** The thread rail's width, dragged by its edge; the same in every room. */
-const RAIL_KEY = "jin.room.threadsWidth";
-const RAIL = { min: 150, max: 380, initial: 200 };
-const clampRail = (w: number) => Math.round(Math.min(RAIL.max, Math.max(RAIL.min, w)));
 
 /**
  * A task's agent room: you, several agents (each with a role), and the terminal tabs you add, in
@@ -52,38 +48,7 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
   // The thread you are in (remembered per task; General when it is gone).
   const [thread, setThreadState] = useState(1);
   const threadNow = useRef(1);
-  const [railW, setRailW] = useState(() => {
-    try {
-      const w = Number(localStorage.getItem(RAIL_KEY));
-      return w ? clampRail(w) : RAIL.initial;
-    } catch {
-      return RAIL.initial;
-    }
-  });
   const [briefOpen, setBriefOpen] = useState(false);
-  const dragRail = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    const startX = e.clientX;
-    const startW = railW;
-    let w = startW;
-    handle.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => {
-      w = clampRail(startW + ev.clientX - startX);
-      setRailW(w);
-    };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      try {
-        localStorage.setItem(RAIL_KEY, String(w));
-      } catch {}
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  };
   useEffect(() => {
     try {
       const n = Number(localStorage.getItem(threadKey(taskId)));
@@ -265,63 +230,37 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
     { label: "Remove from the room", icon: Trash2, danger: true, confirm: `Remove @${a.handle}? Its messages stay.`, disabled: busy(a), run: () => act(a, "remove") },
   ];
 
-  return (
-    <div className={`room has-threads ${showsRoster ? "is-roster" : side.view === "activity" ? "is-wide-side" : ""}`} style={{ "--threads-w": `${railW}px` } as React.CSSProperties}>
-      <div
-        className="room-threads-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize the threads"
-        aria-valuemin={RAIL.min}
-        aria-valuemax={RAIL.max}
-        aria-valuenow={railW}
-        tabIndex={0}
-        onPointerDown={dragRail}
-        onDoubleClick={() => {
-            setRailW(RAIL.initial);
-            try {
-              localStorage.removeItem(RAIL_KEY);
-            } catch {}
-          }}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          const w = clampRail(railW + (e.key === "ArrowRight" ? 16 : -16));
-          setRailW(w);
-          try {
-            localStorage.setItem(RAIL_KEY, String(w));
-          } catch {}
-        }}
-        title="Drag to resize; double-click to reset"
-      />
-      <nav className="room-threads" aria-label="Threads">
+  // The threads' dropdown: each with its unread count; a closed one marked with a lock.
+  const unreadElsewhere = threads.reduce((n, t) => n + (t.no === thread ? 0 : t.unread), 0);
+  const threadMenu = (): MenuItem[] => [
+    ...threads.map((t) => ({
+      label: t.title,
+      icon: t.no === thread ? Check : t.closedAt ? Lock : Hash,
+      hint: t.no !== thread && t.unread > 0 ? `${t.unread} new` : t.closedAt ? "closed" : undefined,
+      run: () => t.no !== thread && (setThread(t.no), setSide({ view: "roster" })),
+    })),
+    { divider: true },
+    { label: "New thread", icon: Plus, run: () => setSide({ view: "thread", no: null }) },
+  ];
 
-        <div className="room-side-head">
-          <span>Threads</span>
-          <button type="button" className="nav-section-action" onClick={() => setSide({ view: "thread", no: null })} title="Open a thread" aria-label="Open a thread">
-            <Plus size={14} />
-          </button>
-        </div>
-        <ul className="room-thread-list">
-          {threads.map((t) => (
-            <li key={t.no}>
-              <button type="button" className={`room-thread${t.no === thread ? " is-current" : ""}${t.closedAt ? " is-closed" : ""}`} onClick={() => t.no !== thread && (setThread(t.no), setSide({ view: "roster" }))} title={[t.title, t.description, t.rules && `Rules: ${t.rules}`].filter(Boolean).join("\n\n")}>
-                {t.closedAt ? <Lock size={12} className="room-thread-mark" /> : <Hash size={12} className="room-thread-mark" />}
-                <span className="room-thread-title">{t.title}</span>
-                {t.unread > 0 && t.no !== thread && <span className="room-thread-unread">{t.unread}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </nav>
+  return (
+    <div className={`room ${showsRoster ? "is-roster" : side.view === "activity" ? "is-wide-side" : ""}`}>
       <div className="room-main">
         {current && (
           <>
           <header className="room-thread-head">
-            <span className="room-thread-name">
-              <Hash size={13} /> <span className="room-thread-title">{current.title}</span>
+            {/* The threads, as a dropdown on the current one's name. */}
+            <button type="button" className="room-thread-name" aria-haspopup="menu" title="Switch thread" onClick={(e) => {
+              // Below the thread's head (its bottom line), not over it.
+              const left = e.currentTarget.getBoundingClientRect().left;
+              const head = e.currentTarget.closest(".room-thread-head")!.getBoundingClientRect();
+              openContextMenu({ clientX: left, clientY: head.bottom + 6 }, threadMenu());
+            }}>
+              {current.closedAt ? <Lock size={13} /> : <Hash size={13} />} <span className="room-thread-title">{current.title}</span>
               {current.closedAt && <span className="room-thread-tag">closed</span>}
-            </span>
+              {unreadElsewhere > 0 && <span className="room-thread-unread" title={`${unreadElsewhere} unread in other threads`}>{unreadElsewhere}</span>}
+              <ChevronDown size={13} className="room-thread-caret" />
+            </button>
             <div className="room-thread-actions">
               <button type="button" className="button quiet small" onClick={() => setSide({ view: "thread", no: current.no })} title="Change its title, what it is about, or its rules">
                 <Pencil size={12} /> Edit
@@ -336,6 +275,9 @@ export function RoomPanel({ taskId, intent, onOpenDoc, onOpenChanges, onOpenFile
                     <Lock size={12} /> Close
                   </button>
                 ))}
+              <button type="button" className="button quiet small" onClick={() => setSide({ view: "thread", no: null })} title="Open a new thread">
+                <Plus size={12} /> New
+              </button>
             </div>
           </header>
           {(current.description || current.rules || (current.closedAt && current.conclusion)) && (

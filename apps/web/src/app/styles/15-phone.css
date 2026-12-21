@@ -201,7 +201,8 @@
   /* The task bar: its tabs, "+" and a menu with the rest. */
   .task-bar > .pane-actions,
   .task-bar .task-label,
-  .task-bar .task-prs {
+  .task-bar .task-prs,
+  .task-bar .task-prs-toggle {
     display: none;
   }
   .task-bar .task-more {

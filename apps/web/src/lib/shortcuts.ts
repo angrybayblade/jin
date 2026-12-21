@@ -9,6 +9,8 @@ export interface TabShortcuts {
   /** ⌘1–⌘8: that tab; ⌘9: the last one, as in a browser. */
   select: (index: number) => void;
   count: number;
+  /** ⌘\: split the open tab into a pane of its own, to the right (a task's tabs only). */
+  split?: () => void;
 }
 
 /**
@@ -28,6 +30,7 @@ export function useTabShortcuts(s: TabShortcuts) {
       const cur = ref.current;
       if (k === "t") cur.create();
       else if (k === "w") cur.close();
+      else if (k === "\\" && cur.split) cur.split();
       else if (/^[1-9]$/.test(k) && cur.count > 0) cur.select(k === "9" ? cur.count - 1 : Math.min(Number(k) - 1, cur.count - 1));
       else return;
       e.preventDefault();

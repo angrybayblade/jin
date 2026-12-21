@@ -1,0 +1,112 @@
+/* ------------------------------------------------------------------ a task's panes (workspace/PaneArea.tsx) */
+/* Each pane sits at its place in the layout (inline left/top/width/height, in %), as siblings. */
+.pane-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.tpane {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+/* A split pane's own tab bar: the task bar's look, a little shorter. */
+.tpane-bar {
+  flex: none;
+  height: calc(var(--d-header-h) - 6px);
+  min-height: calc(var(--d-header-h) - 6px);
+}
+.tpane-bar .task-tabs {
+  flex: 1;
+}
+/* The focused pane (where new tabs open, and the keys act): a line along its bar's top. */
+.pane-area.is-split .tpane.is-focused .tpane-bar {
+  box-shadow: inset 0 2px 0 var(--muted);
+}
+.pane-area.is-split .tpane:not(.is-focused) .term-tab.is-active {
+  background: var(--hover);
+}
+
+/* Dividers: a 1px line between panes, a wider handle to grab. */
+.tpane-divider {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+.tpane-divider.is-row {
+  width: 7px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+.tpane-divider.is-col {
+  height: 7px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+.tpane-divider-line {
+  position: absolute;
+  background: var(--line);
+  transition: background var(--motion-fast);
+}
+.tpane-divider.is-row .tpane-divider-line {
+  inset: 0 3px;
+}
+.tpane-divider.is-col .tpane-divider-line {
+  inset: 3px 0;
+}
+.tpane-divider:hover .tpane-divider-line,
+.pane-area.is-resizing .tpane-divider-line {
+  background: var(--line-strong);
+}
+.tpane-divider.is-row:hover .tpane-divider-line {
+  inset: 0 2px;
+}
+.tpane-divider.is-col:hover .tpane-divider-line {
+  inset: 2px 0;
+}
+/* While a divider moves, terminals and editors do not take the pointer. */
+.pane-area.is-resizing {
+  user-select: none;
+}
+.pane-area.is-resizing :is(iframe, .xterm, .monaco-editor) {
+  pointer-events: none;
+}
+
+/* Dropping a dragged tab: the half it would split off, or the whole pane it would move to. */
+.tpane-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+}
+.tpane-drop-hint {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--muted);
+  border-radius: var(--radius-panel);
+  background: var(--accent-tint);
+  opacity: 0.85;
+  transition:
+    inset var(--motion-fast),
+    left var(--motion-fast),
+    top var(--motion-fast);
+}
+.tpane-drop-hint.is-center {
+  inset: 4px;
+}
+.tpane-drop-hint.is-left {
+  inset: 4px 50% 4px 4px;
+}
+.tpane-drop-hint.is-right {
+  inset: 4px 4px 4px 50%;
+}
+.tpane-drop-hint.is-top {
+  inset: 4px 4px 50% 4px;
+}
+.tpane-drop-hint.is-bottom {
+  inset: 50% 4px 4px 4px;
+}
