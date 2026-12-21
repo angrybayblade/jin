@@ -59,7 +59,7 @@ GitHub comes from your `gh`; the rest needs [live events](#live-events).
 
 A task is one piece of work in a workspace, with its own checkout: git worktrees beside your
 clones, so agents never touch the copy you work in. **New task** (⌘⇧N) asks for the machine,
-the workspace and the kind:
+the workspace (when the machine has more than one) and the kind:
 
 - **Change**: work on an issue (its id, like `ENG-123`, names the task and links the issue).
 - **Review**: review one or more pull requests.

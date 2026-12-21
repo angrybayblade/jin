@@ -15,7 +15,7 @@ ideas and drops the multi-tenant machinery.
 | --- | --- |
 | Users | Only me. No organisations, roles or sharing inside Jin. |
 | Where it runs | Your Mac as a desktop app, and any machine you reach with `ssh` (a dev VM), each with its own daemon; the app switches between them. |
-| Workspaces | Pluggable through workspace providers (cws, git); jin's core knows no particular workspace. Composio the platform (events, desks) stays a dependency, with the user's own key. |
+| Workspaces | Pluggable through workspace providers (cws, git, and bridges: programs outside jin); jin's core knows no particular workspace. Composio the platform (events, desks) stays a dependency, with the user's own key. |
 | Tasks | The workspace is the source of truth for its tasks (the adapter is the task provider); Jin keeps only its own metadata. |
 | Coding | Claude Code's own TUI, in persistent terminals in the browser. Jin's rules reach it through Claude Code hooks. |
 | Chat | Jin's own chat and knowledge desks run on the Claude Agent SDK, with jin's tools and approvals. |
@@ -38,7 +38,7 @@ ideas and drops the multi-tenant machinery.
 └──────────────────────────────────────────┬────────────────────────────────────────────┘
                                 HTTP + websockets (loopback)
 ┌──────────────────────────────── apps/daemon (Bun) ────────────────────────────────────┐
-│ Workspace providers (cws, git)                  Feed (GitHub collector)                │
+│ Workspace providers (cws, git, bridges)         Feed (GitHub collector)                │
 │ Terminals: PTYs + headless xterm, saved tabs     Sessions: Agent SDK chats + approvals  │
 │ Claude Code hooks: policy + status               Files and diffs, confined to the task  │
 │ Policy (deny, ask)   Tickets   Bobby companion   SQLite (feed, tasks, sessions, events,  │
@@ -86,7 +86,53 @@ interface WorkspaceAdapter {            // one configured workspace
   clone. Its installer clones a repo the user names (`owner/repo` with gh, or a git URL) into
   `~/repos/<name>`, as a workspace named after it. No tooling of its own, no extra tools. It
   is what proves the core stands alone (acceptance A27, A28).
+  - **Submodules.** After each worktree is added, `git submodule update --init --recursive`
+    runs in it; a failure is a warning in the task's setup log, not a failed task. The brief
+    tells the agent how a submodule change lands (a branch and PR in the submodule's repo,
+    then the new pin in the repo that holds it). Owners include the submodules' GitHub
+    owners. Trade-off: each task fetches its submodules again (no shared object store), which
+    is slow for big ones, but keeps tasks independent of each other.
+- **Bridges** (`adapters/bridge/`): a kind of workspace served by a program in
+  `$JIN_HOME/bridges/<name>`, in any language, through a JSON-over-stdio protocol
+  (`packages/workspace-bridge`: the protocol's types, a TypeScript helper, an example and the
+  [guide](../packages/workspace-bridge/README.md)). Each bridge becomes a `WorkspaceProvider`,
+  so nothing else in jin knows the difference.
+
+  ```
+  providers(home) = [cws, git]  +  one per executable in $JIN_HOME/bridges/
+                    (built in)     (a name taken by a built-in kind is skipped, under Problems)
+
+  BridgeAdapter ── run <bridge> <command>, JSON in on stdin, JSON out on stdout ──▶ bridge
+    describe   once, cached by the file's mtime: label, task kinds, tracker, protocol
+    repos      as asked (15 s limit)
+    tasks      cached; read again in the background past 5 s, and at once after start/remove
+    start      no limit; stderr lines stream as the task's setup progress
+    remove     no limit
+    brief      only when describe lists it; kept per task; else a plain brief
+  ```
+
+  - **Why a program, not a module.** A bridge runs in its own process, in any language, and is
+    updated apart from jin. A broken bridge costs its own workspaces (left out, under
+    Problems), never the daemon.
+  - **Why the cache.** `listTasks()` is synchronous and called often; a process per call
+    would block the daemon. The cost is up to ~5 s before a task made outside jin shows. The
+    reads are numbered, so a slow, older read never overwrites a newer one. Only the first
+    read after the daemon starts waits.
+  - **What jin fills in.** Defaults for every optional field (a task's dirs, slug, kind,
+    createdAt), REV-/EXP- numbering (`adapters/ids.ts`, shared with git), a plain brief, and
+    owners from the repos' `github`. Tasks without a safe id or an absolute root are left out
+    and reported.
+  - **Compatibility.** Both sides ignore unknown fields; replies are objects; new commands are
+    optional and listed in `describe.commands`; a breaking change raises `PROTOCOL`, and jin
+    refuses a bridge newer than itself. The daemon imports only the protocol's types, so
+    machines (which get `apps/daemon` only) never need the package.
+  - **Not in v1** (each an optional `describe` field later): install and detection, extra
+    machine tools, approval rules, check commands. A bridge workspace is added by path.
 - A task's issue (`task.issue`) comes from its workspace, never from the shape of its id.
+- **Picking the workspace.** A machine can have several workspaces. The new-task form asks
+  which when there is more than one (`taskWorkspaces` in the web app, each with its provider's
+  label and task kinds). A review with no workspace given goes to the first workspace that has
+  every one of its PRs' repos (`reviews.ts`); with none, it fails with the first one's error.
 - Jin's `tasks` table keeps only Jin's metadata (the feed item a task came from) and records
   of removed tasks. `listTasks()` is synchronous for local files and would serve a cached
   snapshot for a remote provider.

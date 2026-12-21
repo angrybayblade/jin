@@ -66,6 +66,7 @@ workspace, and sign in to GitHub and Claude Code. The whole first run is in
 | [Getting started](docs/getting-started.md) | Install, the first run, adding a machine, making it your home. |
 | [Guide](docs/guide.md) | Chats, the desk, tasks and their agents, Activity, docs, memory, settings. |
 | [Configuration](docs/configuration.md) | `config.yaml`, workspaces, coding agents, environment variables. |
+| [Workspace bridges](packages/workspace-bridge/README.md) | Teach jin a new kind of workspace with a small program, in any language. |
 | [Development](docs/development.md) | A development copy beside the real one, the layout, the checks. |
 | [Releasing](docs/releasing.md) | Versions, tags, and updating your Mac and machines. |
 | [Design](docs/design.md) | What jin is, how it fits together, and why. |

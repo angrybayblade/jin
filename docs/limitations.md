@@ -49,7 +49,11 @@ whether it is a design choice for a single-user tool or a gap to close.
 
 - **Workspaces and issue trackers are pluggable; event sources are not.** A workspace
   provider (`cws`, `git`) and an issue tracker (`linear`, `github`, `none`) are each a small
-  contract you can add to. The feed and desks (Slack, Gmail, Linear and Notion events) come
+  contract you can add to; a new kind of workspace can also be a
+  [bridge](../packages/workspace-bridge/README.md), a program outside jin. A bridge can't yet
+  install its workspaces, add machine tools, or add approval rules: its workspaces are added
+  by path. jin doesn't copy bridges to machines; put each machine's in its own
+  `~/.jin/bridges`. The feed and desks (Slack, Gmail, Linear and Notion events) come
   through Composio only, and the GitHub feed through `gh`. *Gap.*
 - **Linear issue links need one Linear link first, after every restart.** An issue's page
   lives at `linear.app/<workspace>/issue/<ID>`. jin learns `<workspace>` from the first

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Workspace bridges: any kind of workspace.** A bridge is a small program, in any language,
+  in `~/.jin/bridges/<name>`. It tells jin a workspace's repos and tasks, and makes and removes
+  tasks; jin does the rest (agents, rooms, reviews, numbering, a plain brief). Once it is there,
+  its kind is offered when you add a workspace. `packages/workspace-bridge` has the protocol,
+  a TypeScript helper, an example, and the [guide](packages/workspace-bridge/README.md).
+- **Git workspaces with submodules.** Each task's worktree gets its submodules set up, and its
+  agent is told how a submodule change lands (a PR in the submodule's repo, then the new pin).
+  Cloning a repo in jin clones its submodules too.
+- **Choose the workspace for a task.** When a machine has more than one workspace, the
+  new-task form asks which. A review goes to the workspace that has its pull requests' repos
+  (it always went to the first one).
+
 - **Every coding agent's models, everywhere you pick one.** Room agents and the room's routing
   offer the models of each coding agent the machine can run, as it lists them itself (Codex's
   were missing, and a Claude model picked for an agent on Codex was silently ignored). One room

@@ -37,7 +37,8 @@ reloads as you edit.
 
 ```
 apps/
-  daemon/    Bun: everything long-lived. SQLite, workspace providers (adapters/: cws, git),
+  daemon/    Bun: everything long-lived. SQLite, workspace providers (adapters/: cws, git,
+             bridge),
              issue trackers (trackers/: linear, github), terminals, coding agents
              (harness/: Claude Code, Codex, pi, opencode) and their hooks and policy, the
              feed and desk, Composio events, chats (Agent SDK) with approvals, machines over
@@ -45,6 +46,9 @@ apps/
   web/       Next.js (App Router): every page. Server components and actions talk to the
              daemon with its token; the browser gets one-time tickets for websockets.
   desktop/   Electrobun: the macOS window; starts the daemon and web app from the release.
+packages/
+  workspace-bridge/  the workspace bridge protocol's types, runBridge (a TypeScript helper)
+             and an example bridge; the daemon imports only its types
 tests/
   acceptance/  black-box tests against a real daemon and web build, with fake gh and cws
   smoke/       every page in WebKit, desktop and phone sizes

@@ -81,6 +81,10 @@ export interface PolicyRules {
  * Two halves: a WorkspaceProvider (finding, installing and configuring workspaces of its
  * kind, before one exists in jin), and a WorkspaceAdapter (one configured workspace: its
  * repos and tasks, and what an agent working in it should know).
+ *
+ * The built-in kinds (cws, git) implement both in TypeScript. A kind outside jin's code is a
+ * bridge (adapters/bridge): a program that speaks packages/workspace-bridge's protocol, which
+ * BridgeAdapter turns into these two halves, filling in what the program leaves out.
  */
 export interface WorkspaceAdapter {
   readonly config: WorkspaceConfig;

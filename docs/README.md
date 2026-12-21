@@ -9,6 +9,8 @@
 - [Configuration](configuration.md): where jin keeps things, `config.yaml`, workspaces, coding
   agents, environment variables.
 - [Known limitations](limitations.md): what jin does not do yet, and what to do instead.
+- [Workspace bridges](../packages/workspace-bridge/README.md): teach jin a new kind of
+  workspace with a small program, in any language.
 
 **Working on jin**
 
