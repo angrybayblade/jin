@@ -1,24 +1,11 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkspaceConfig } from "../../config";
+import { parseGitmodules } from "../gitmodules";
 import { AdapterError, SCRATCH_RULE, type AgentBrief, type BriefTask, type PolicyRules, type ProviderTask, type Repo, type ReviewedPR, type TaskDirs, type TaskKind, type TaskSpec, type ToolSpec, type WorkspaceAdapter, type WorkspaceProvider } from "../types";
 
 
-/** Parse .gitmodules into submodule name -> keys (path, url, branch). */
-export function parseGitmodules(text: string): Map<string, Record<string, string>> {
-  const out = new Map<string, Record<string, string>>();
-  let current: Record<string, string> | undefined;
-  for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    const head = line.match(/^\[submodule "(.+)"\]$/);
-    if (head) out.set(head[1]!, (current = {}));
-    else if (current && line.includes("=")) {
-      const [k, ...v] = line.split("=");
-      current[k!.trim()] = v.join("=").trim();
-    }
-  }
-  return out;
-}
+export { parseGitmodules } from "../gitmodules";
 
 /**
  * composio-workspace (cws): repos come from workspace.yaml (descriptions) and .gitmodules

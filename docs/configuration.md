@@ -11,6 +11,7 @@ Everything is in jin's home directory, `~/.jin` (`JIN_HOME` changes it):
 | --- | --- |
 | `config.yaml` | The settings below (all optional). |
 | `workspaces/<id>.yaml` | One file per workspace jin uses. |
+| `bridges/<name>` | Workspace bridges: programs that teach jin a kind of workspace it does not have built in. |
 | `jin.db` | SQLite: tasks, chats and their events, the feed, approvals, docs, memory. |
 | `daemon.json` | The daemon's address and its token (the web app's key to it; keep it private). |
 | `machines/<id>.json` | Each machine you added: its host, its tunnel's port and its token. |
@@ -45,11 +46,12 @@ machines:                          # how jin sets itself up on the machines it a
 ## Workspaces
 
 A workspace is where coding agents work. The setup pages write one file per workspace,
-`workspaces/<id>.yaml`; jin can use several.
+`workspaces/<id>.yaml`; jin can use several. When a machine has more than one, the new-task form
+asks which, and a review goes to the one that has its pull requests' repos.
 
 ```yaml
 id: web
-adapter: git                 # cws (a composio workspace) or git
+adapter: git                 # cws (a composio workspace), git, or a bridge's name
 root: /Users/you/repos/web   # git: a clone, or a folder whose subfolders are clones
 github:
   owners: [acme]             # read from the workspace when left out
@@ -62,8 +64,15 @@ profile:                     # optional: keep one organisation's logins apart
 - **adapter** names the workspace provider. `cws` is a composio workspace (every platform repo
   and its `cws` tooling, which gives each task its own worktrees and setup). `git` is one clone,
   or a folder of clones; a task gets git worktrees beside them, in
-  `~/repos/.jin-tasks/<name>/`, never inside them.
-- **tracker**: the provider's default when unset. A task's issue id (`ENG-123`, `acme/api#7`) is
+  `~/repos/.jin-tasks/<name>/`, never inside them. A repo with git submodules gets them set up
+  in each task's worktree, and the task's agent is told how a change to a submodule is made
+  (a branch and pull request in the submodule's repo, then the new pin in the repo that holds it).
+  Each task fetches its submodules again, so big submodules make a task slower to set up.
+- **A bridge's name**: a kind of workspace served by a program in `bridges/<name>`. See
+  [workspace bridges](../packages/workspace-bridge/README.md) for writing one. Once a bridge is
+  there, its kind is offered when you add a workspace. jin leaves out a workspace whose bridge
+  is gone, and says so under Problems.
+- **tracker**: the provider's default when unset (a bridge may name one). A task's issue id (`ENG-123`, `acme/api#7`) is
   read with it, and its issue's events land under the task.
 - **profile**: by default agents use the machine's own Claude Code and Codex logins. Point a
   workspace at its own directories to keep an organisation's connectors and logins separate

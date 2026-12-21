@@ -137,3 +137,64 @@ test("the installer clones a repo into its folder, and reuses a clone already th
   const notClone = join(folder, "notes");
   expect(install(notClone).status).toBe(1);
 });
+
+test("a repo with submodules: each task's worktree has them set up, the agent is told how to change one, their owners count", async () => {
+  // Local submodules use the file protocol, which git refuses by default.
+  const allow = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "protocol.file.allow", GIT_CONFIG_VALUE_0: "always" };
+  const saved = { ...process.env };
+  Object.assign(process.env, allow);
+  try {
+    const lib = join(base, "sub-origin-lib.git");
+    run(base, "init", "-q", "--bare", "-b", "main", lib);
+    const libSeed = join(base, "sub-lib-seed");
+    run(base, "clone", "-q", lib, libSeed);
+    writeFileSync(join(libSeed, "lib.txt"), "lib\n");
+    run(libSeed, "add", ".");
+    run(libSeed, "commit", "-qm", "lib");
+    run(libSeed, "push", "-q", "origin", "HEAD:main");
+
+    const app = join(base, "sub-origin-app.git");
+    run(base, "init", "-q", "--bare", "-b", "main", app);
+    const appSeed = join(base, "sub-app-seed");
+    run(base, "clone", "-q", app, appSeed);
+    run(appSeed, "submodule", "add", "-q", lib, "vendor/lib");
+    run(appSeed, "commit", "-qm", "add lib");
+    run(appSeed, "push", "-q", "origin", "HEAD:main");
+
+    const root = join(base, "sub-ws", "app");
+    mkdirSync(join(base, "sub-ws"));
+    run(join(base, "sub-ws"), "clone", "-q", app, "app");
+    const adapter = new GitAdapter({ id: "app", adapter: "git", root, github: { owners: [] }, profile: {} });
+
+    const lines: string[] = [];
+    const t = await adapter.startTask({ id: "S-1", kind: "change", repos: ["app"], slug: "Bump lib" }, { onOutput: (l) => lines.push(l) });
+    expect(readFileSync(join(t.dirs.app!, "vendor", "lib", "lib.txt"), "utf8")).toBe("lib\n");
+    expect(lines).toContain("setting up app's submodules");
+    const brief = adapter.agentBrief({ id: "S-1", kind: "change", root: t.root, repos: ["app"] });
+    expect(brief.rules?.join(" ")).toContain("make a branch inside it");
+
+    // A submodule's GitHub owner is one of the workspace's (its pull requests are the task's too).
+    writeFileSync(join(root, ".gitmodules"), '[submodule "vendor/lib"]\n\tpath = vendor/lib\n\turl = git@github.com:libco/lib.git\n');
+    expect(gitProvider.owners(root)).toEqual(["libco"]);
+    run(root, "checkout", "-q", "--", ".gitmodules");
+
+    // A submodule that cannot be fetched does not fail the task: the agent is told to retry.
+    const broken = join(base, "sub-ws2", "app");
+    mkdirSync(join(base, "sub-ws2"));
+    run(join(base, "sub-ws2"), "clone", "-q", app, "app");
+    run(broken, "config", "-f", ".gitmodules", "submodule.vendor/lib.url", join(base, "nowhere.git"));
+    run(broken, "commit", "-qam", "break the submodule");
+    run(broken, "push", "-q", "origin", "HEAD:refs/heads/broken");
+    run(broken, "update-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/broken");
+    run(broken, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/broken");
+    const said: string[] = [];
+    const b = await new GitAdapter({ id: "app2", adapter: "git", root: broken, github: { owners: [] }, profile: {} }).startTask({ id: "S-2", kind: "change", repos: ["app"], slug: "x" }, { onOutput: (l) => said.push(l) });
+    expect(existsSync(b.dirs.app!)).toBe(true);
+    expect(said.join("\n")).toContain("submodules are not all set up");
+
+    await adapter.removeTask("S-1");
+    expect(existsSync(t.root)).toBe(false);
+  } finally {
+    for (const k of Object.keys(allow)) if (!(k in saved)) delete process.env[k];
+  }
+});

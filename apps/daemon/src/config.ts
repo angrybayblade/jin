@@ -125,8 +125,8 @@ export function loadWorkspaces(home = jinHome()): WorkspaceConfig[] {
         adapter: providerId(String(raw.adapter)),
         root: String(raw.root),
         // Unset: read from the workspace by its provider (cws: its submodules' GitHub owners).
-        github: { owners: Array.isArray(raw.github?.owners) ? raw.github.owners.map(String) : ownersOf(String(raw.adapter), String(raw.root)) },
-        tracker: trackerOf(f, raw.tracker, String(raw.adapter)),
+        github: { owners: Array.isArray(raw.github?.owners) ? raw.github.owners.map(String) : ownersOf(String(raw.adapter), String(raw.root), home) },
+        tracker: trackerOf(f, raw.tracker, String(raw.adapter), home),
         profile: {
           claudeConfigDir: raw.profile?.claudeConfigDir ? String(raw.profile.claudeConfigDir) : undefined,
           codexHome: raw.profile?.codexHome ? String(raw.profile.codexHome) : undefined,
@@ -136,22 +136,24 @@ export function loadWorkspaces(home = jinHome()): WorkspaceConfig[] {
 }
 
 /** The workspace's tracker: as configured ("none" for none), else its provider's default. */
-function trackerOf(file: string, configured: unknown, adapter: string): string | null {
+function trackerOf(file: string, configured: unknown, adapter: string, home: string): string | null {
   if (configured !== undefined && configured !== null) {
     const id = String(configured);
     if (!(TRACKER_IDS as readonly string[]).includes(id)) throw new Error(`${file}: tracker must be one of ${TRACKER_IDS.join(", ")}`);
     return id === "none" ? null : id;
   }
   try {
-    return provider(adapter).defaultTracker ?? null;
+    // A bridge's default may name a tracker this jin does not have: then none.
+    const d = provider(adapter, home).defaultTracker;
+    return d && (TRACKER_IDS as readonly string[]).includes(d) && d !== "none" ? d : null;
   } catch {
     return null;
   }
 }
 
-function ownersOf(adapter: string, root: string): string[] {
+function ownersOf(adapter: string, root: string, home: string): string[] {
   try {
-    return provider(adapter).owners(root);
+    return provider(adapter, home).owners(root);
   } catch {
     return [];
   }

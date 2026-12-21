@@ -1,0 +1,14 @@
+{
+  "name": "@jin/workspace-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Build a workspace bridge for jin: a program that tells jin a workspace's repos and tasks, and makes and removes tasks.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./protocol": "./src/protocol.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  }
+}

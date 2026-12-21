@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Detected, detectionScript, installPlan, isWorkspaceAt, provider, PROVIDERS, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
+import { type Detected, detectionScript, installPlan, isWorkspaceAt, provider, providers, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
 import { type Config, type WorkspaceConfig, workspaceFile } from "./config";
 import { body, HttpError, json, type Router } from "./http";
 import { AUTH_STATUS_SCRIPT, type AuthState, type AuthStatus, type AuthTool, authTools, type ToolView, defaultSpawn, describeTool, driveSignIn, installScript, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
@@ -196,8 +196,9 @@ export class LocalSetup {
   /** Use the workspace at `path` (of the given kind, or whichever kind it is): writes its config and starts using it. */
   useWorkspace(path: string, providerId?: string): WorkspaceConfig {
     const root = expand(path.trim());
-    const p = providerId ? provider(providerId) : PROVIDERS.find((x) => isWorkspaceAt(x, root));
-    if (!p || !isWorkspaceAt(p, root)) throw new HttpError(400, `${root} is not a workspace jin can use (${PROVIDERS.map((x) => x.label).join(", ")})`);
+    const kinds = providers(this.config.home);
+    const p = providerId ? kinds.find((x) => x.id === providerId) ?? provider(providerId, this.config.home) : kinds.find((x) => isWorkspaceAt(x, root, this.config.home));
+    if (!p || !isWorkspaceAt(p, root, this.config.home)) throw new HttpError(400, `${root} is not a workspace jin can use (${kinds.map((x) => x.label).join(", ")})`);
     if (this.workspaces.some((w) => real(w.root) === real(root))) throw new HttpError(409, `jin already uses the workspace at ${root}`);
     const taken = new Set(this.workspaces.map((w) => w.id));
     const base = p.idFor?.(root) ?? p.defaultId;
@@ -214,7 +215,7 @@ export class LocalSetup {
   /** Install a workspace of this kind with its provider's installer (from `source`, when it takes one: a repo), then use it. */
   install(providerId?: string, source?: string) {
     if (this.installStep?.state === "running") throw new HttpError(409, "a workspace is already being installed");
-    const p = providerId ? provider(providerId) : PROVIDERS.find((x) => x.install);
+    const p = providerId ? provider(providerId, this.config.home) : providers(this.config.home).find((x) => x.install);
     if (!p?.install) throw new HttpError(400, `jin cannot install a ${p?.label ?? "workspace"}; point it at one instead`);
     let plan: ReturnType<typeof installPlan>;
     try {

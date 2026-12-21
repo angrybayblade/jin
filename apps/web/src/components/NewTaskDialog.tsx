@@ -2,7 +2,7 @@
 import { Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { listRepos, listTaskKinds, startReview, startTaskJob, taskTitle } from "@/lib/actions";
+import { listRepos, taskWorkspaces, startReview, startTaskJob, taskTitle, type WorkspaceChoice } from "@/lib/actions";
 import type { Repo, TaskKindSpec, TrackerView } from "@/lib/daemon";
 import { taskHref } from "@/lib/paths";
 
@@ -43,6 +43,9 @@ function NewTaskDialog({ targets, initial, onClose }: { targets: Target[]; initi
   const dialog = useRef<HTMLDialogElement>(null);
   const idInput = useRef<HTMLInputElement>(null);
   const [machine, setMachine] = useState(initial);
+  // The machine's workspaces (a picker shows when it has more than one) and the chosen one.
+  const [workspaces, setWorkspaces] = useState<WorkspaceChoice[] | null>(null);
+  const [workspace, setWorkspace] = useState<string | null>(null);
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // The kinds of task the workspace runs (its provider says), the first by default.
@@ -81,17 +84,31 @@ function NewTaskDialog({ targets, initial, onClose }: { targets: Target[]; initi
     // showModal focuses the first control (the close button); the Task ID is where you start.
     idInput.current?.focus();
   }, []);
-  // The chosen machine's repos and kinds of task.
+  // The chosen machine's workspaces, the first by default.
   useEffect(() => {
+    setWorkspaces(null);
+    setWorkspace(null);
+    void taskWorkspaces(machine).then(
+      (list) => {
+        setWorkspaces(list);
+        setWorkspace(list[0]?.id ?? null);
+        if (!list.length) (setRepos([]), setKinds([]), setTracker(null));
+      },
+      () => (setWorkspaces([]), setRepos([]), setKinds([]), setTracker(null)),
+    );
+  }, [machine]);
+  // The chosen workspace's repos and kinds of task.
+  useEffect(() => {
+    if (!workspace) return;
+    const w = workspaces?.find((x) => x.id === workspace);
     setRepos(null);
     setPicked(new Set());
-    void listRepos(undefined, machine).then(setRepos, (e) => setError(String(e)));
-    void listTaskKinds(machine).then(({ kinds: k, tracker: t }) => {
-      setKinds(k);
-      setTracker(t);
-      setKind((cur) => (k.some((x) => x.id === cur) ? cur : (k[0]?.id ?? "change")));
-    }, () => (setKinds([]), setTracker(null)));
-  }, [machine]);
+    void listRepos(workspace, machine).then(setRepos, (e) => setError(String(e)));
+    const k = w?.kinds ?? [];
+    setKinds(k);
+    setTracker(w?.tracker ?? null);
+    setKind((cur) => (k.some((x) => x.id === cur) ? cur : (k[0]?.id ?? "change")));
+  }, [workspace]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Without a title, the task takes its issue's (when its id is one) or its first PR's: shown as you type.
   const [suggested, setSuggested] = useState<{ title: string; from: "issue" | "pr" } | null>(null);
@@ -126,15 +143,16 @@ function NewTaskDialog({ targets, initial, onClose }: { targets: Target[]; initi
     setBusy(true);
     setError(null);
     if (kind === "review") {
-      const r = await startReview(prList, prompt.trim() || undefined, reviewSetup, linkList, machine);
+      // With more than one workspace, the chosen one; otherwise the daemon finds the one with the PRs' repos.
+      const r = await startReview(prList, prompt.trim() || undefined, reviewSetup, linkList, machine, (workspaces?.length ?? 0) > 1 ? (workspace ?? undefined) : undefined);
       setBusy(false);
       if ("error" in r) return setError(r.error);
       onClose();
       return router.push(taskHref(machine, r.taskId));
     }
     const res = scratch
-      ? await startTaskJob({ id: "", kind: "scratch", slug: slug.trim(), repos: [...picked], setup, prompt: prompt.trim() || undefined, links: linkList, machine, startIn })
-      : await startTaskJob({ id: id.trim(), slug: slug.trim() || suggested?.title || "", type: spec?.types?.length ? type || spec.types[0] : undefined, repos: [...picked], setup, prompt: prompt.trim() || undefined, links: linkList, machine, startIn });
+      ? await startTaskJob({ id: "", kind: "scratch", slug: slug.trim(), repos: [...picked], setup, prompt: prompt.trim() || undefined, links: linkList, machine, workspace: workspace ?? undefined, startIn })
+      : await startTaskJob({ id: id.trim(), slug: slug.trim() || suggested?.title || "", type: spec?.types?.length ? type || spec.types[0] : undefined, repos: [...picked], setup, prompt: prompt.trim() || undefined, links: linkList, machine, workspace: workspace ?? undefined, startIn });
     setBusy(false);
     if ("error" in res) return setError(res.error);
     // A task that starts in its room opens on the Room tab.
@@ -167,6 +185,18 @@ function NewTaskDialog({ targets, initial, onClose }: { targets: Target[]; initi
               {targets.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {(workspaces?.length ?? 0) > 1 && (
+          <label className="field">
+            <span>Workspace</span>
+            <select value={workspace ?? ""} onChange={(e) => setWorkspace(e.target.value)}>
+              {workspaces!.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.id} · {w.label}
                 </option>
               ))}
             </select>

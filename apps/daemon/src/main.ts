@@ -6,7 +6,7 @@ import { type IssueDetails, Trackers, trackerView, type IssueTracker } from "./t
 import { problemRoutes, problems } from "./problems";
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createAdapter, provider } from "./adapters";
+import { createAdapter, provider, type WorkspaceAdapter } from "./adapters";
 import { haikuTitle, scriptedTitle } from "./titles";
 import { type MachineSnapshot, Mentions, mentionRoutes } from "./mentions";
 import { bobbyRoutes } from "./bobby";
@@ -96,7 +96,17 @@ const app: App = {
 };
 coreRoutes(app);
 
-const adapters = new Map(app.workspaces.map((w) => [w.id, createAdapter(w)]));
+// A workspace jin cannot serve (its bridge gone, or speaking a newer protocol) is left out and
+// shown under Problems; the others still work.
+const adapters = new Map<string, WorkspaceAdapter>();
+for (const w of [...app.workspaces]) {
+  try {
+    adapters.set(w.id, createAdapter(w));
+  } catch (err) {
+    problems.add(`workspace ${w.id}`, err);
+    app.workspaces.splice(app.workspaces.indexOf(w), 1);
+  }
+}
 const upsertWorkspace = db.query(
   "insert into workspaces (id, adapter, root, updated_at) values (?, ?, ?, ?) on conflict (id) do update set adapter = excluded.adapter, root = excluded.root, updated_at = excluded.updated_at",
 );
@@ -600,8 +610,9 @@ const setup = new LocalSetup(
   config,
   app.workspaces,
   (w) => {
+    const adapter = createAdapter(w);
     app.workspaces.push(w);
-    adapters.set(w.id, createAdapter(w));
+    adapters.set(w.id, adapter);
     upsertWorkspace.run(w.id, w.adapter, w.root, now());
   },
   undefined,

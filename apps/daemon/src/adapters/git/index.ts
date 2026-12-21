@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { WorkspaceConfig } from "../../config";
+import { githubOwnerOf, parseGitmodules } from "../gitmodules";
+import { numberedTaskId } from "../ids";
 import { AdapterError, SCRATCH_RULE, type AgentBrief, type BriefTask, type PolicyRules, type ProviderTask, type Repo, type ReviewedPR, type TaskDirs, type TaskKind, type TaskSpec, type WorkspaceAdapter, type WorkspaceProvider } from "../types";
 
 /**
@@ -11,6 +13,11 @@ import { AdapterError, SCRATCH_RULE, type AgentBrief, type BriefTask, type Polic
  *   a folder of clones  <root>/.jin-tasks/<id>/<repo>
  *   one clone           <root>/../.jin-tasks/<repo>/<id>/<repo>
  * No tooling of its own; one clone can be installed from a repo (gh or git clones it).
+ *
+ * Submodules: a repo with a .gitmodules gets them set up in each task's worktree (a new
+ * worktree has empty submodule folders), and its agent is told how a change to one is made.
+ * FYI: git keeps a linked worktree's submodules apart from the clone's, so each task fetches
+ * them again; slow for big submodules, but a task never shares a submodule's state with another.
  */
 
 const TASKS_DIR = ".jin-tasks";
@@ -44,6 +51,15 @@ const tryGit = (cwd: string, args: string[]) => {
 
 /** owner/name from a GitHub remote URL. */
 const githubOf = (url: string) => url.match(/github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1];
+
+/** The repo's submodules (from its .gitmodules), empty when it has none. */
+function submodulesOf(dir: string): Record<string, string>[] {
+  try {
+    return [...parseGitmodules(readFileSync(join(dir, ".gitmodules"), "utf8")).values()];
+  } catch {
+    return [];
+  }
+}
 
 /** `root` is itself a clone: a workspace of that one repo. */
 const isClone = (root: string) => existsSync(join(root, ".git"));
@@ -132,15 +148,22 @@ export class GitAdapter implements WorkspaceAdapter {
   }
 
   async nextTaskId(kind: TaskKind): Promise<string> {
-    if (kind === "change") throw new AdapterError("only review and scratch tasks are numbered by the workspace");
-    const d = new Date();
-    const prefix = `${kind === "scratch" ? "EXP" : "REV"}-${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
     const taken = new Set(this.listTasks().map((t) => t.id));
-    for (let n = 1; n < 100; n++) {
-      const id = `${prefix}${String(n).padStart(2, "0")}`;
-      if (!taken.has(id) && !existsSync(this.taskDir(id))) return id;
+    return numberedTaskId(kind, (id) => taken.has(id) || existsSync(this.taskDir(id)));
+  }
+
+  /**
+   * A new worktree's submodule folders are empty: set them up (recursively). One that cannot
+   * be fetched (no access, say) does not fail the task: the agent is told to retry.
+   */
+  private submodules(repo: string, dir: string, say: (line: string) => void) {
+    if (!submodulesOf(dir).length) return;
+    say(`setting up ${repo}'s submodules`);
+    try {
+      git(dir, ["submodule", "update", "--init", "--recursive"], say);
+    } catch (err) {
+      say(`${repo}'s submodules are not all set up (${err instanceof Error ? err.message.split("\n").pop() : String(err)}); run git submodule update --init --recursive in its worktree to retry`);
     }
-    throw new AdapterError(`too many ${kind} tasks today`);
   }
 
   async startTask(spec: TaskSpec, opts: { setup?: boolean; onOutput?: (line: string) => void } = {}): Promise<TaskDirs> {
@@ -162,6 +185,7 @@ export class GitAdapter implements WorkspaceAdapter {
           const head = git(src, ["rev-parse", "FETCH_HEAD"]);
           dirs[repo!] = join(root, repo!);
           git(src, ["worktree", "add", "-q", "--detach", dirs[repo!]!, head], say);
+          this.submodules(repo!, dirs[repo!]!, say);
           const gh = githubOf(tryGit(src, ["remote", "get-url", "origin"]));
           prs.push({ repo: repo!, number: Number(num), head, ...(gh ? { url: `https://github.com/${gh}/pull/${num}` } : {}) });
         }
@@ -176,6 +200,7 @@ export class GitAdapter implements WorkspaceAdapter {
           }
           dirs[repo] = join(root, repo);
           git(src, ["worktree", "add", "-q", "-b", branch, dirs[repo]!, this.base(src)], say);
+          this.submodules(repo, dirs[repo]!, say);
         }
       }
     } catch (err) {
@@ -212,11 +237,16 @@ export class GitAdapter implements WorkspaceAdapter {
 
   agentBrief(task: BriefTask): AgentBrief {
     const where = task.root ? `You start in the task's folder, ${task.root}: a git worktree per repo (${task.repos.join(", ")})` : "";
+    const withSubmodules = task.repos.filter((r) => submodulesOf(this.src(r)).length);
+    const submodules = withSubmodules.length
+      ? `${withSubmodules.join(", ")} ${withSubmodules.length > 1 ? "have" : "has"} git submodules, set up in the task's worktrees (if one is empty, run \`git submodule update --init --recursive\` there). A submodule is checked out detached at the commit its repo pins: to change one, make a branch inside it, commit and push there and open its pull request in the submodule's own repo, then commit the new pin (the submodule's folder) in the repo that holds it.`
+      : undefined;
+    const rules = [...(task.kind === "scratch" ? [SCRATCH_RULE] : []), ...(submodules && task.kind !== "review" ? [submodules] : [])];
     return task.kind === "review"
-      ? { start: where ? `${where}, each detached at its pull request's head.` : "" }
+      ? { start: where ? `${where}, each detached at its pull request's head.` : "", ...(submodules ? { setup: submodules } : {}) }
       : task.kind === "scratch"
-      ? { start: where ? `${where}, on the task's scratch branch.` : "", rules: [SCRATCH_RULE] }
-      : { start: where ? `${where}, on the task's own branch.` : "", readable: this.single ? `The clone at ${this.root} is readable for reference; make changes only in this task's worktrees.` : `The other clones in ${this.root} are readable for reference; make changes only in this task's worktrees.` };
+      ? { start: where ? `${where}, on the task's scratch branch.` : "", rules }
+      : { start: where ? `${where}, on the task's own branch.` : "", readable: this.single ? `The clone at ${this.root} is readable for reference; make changes only in this task's worktrees.` : `The other clones in ${this.root} are readable for reference; make changes only in this task's worktrees.`, ...(rules.length ? { rules } : {}) };
   }
 
   policy(): PolicyRules {
@@ -259,21 +289,27 @@ export const gitProvider: WorkspaceProvider = {
 if [ -e "$ROOT/.git" ]; then
   echo "using the clone already at $ROOT"
   git -C "$ROOT" fetch -q origin || true
+  [ -f "$ROOT/.gitmodules" ] && { git -C "$ROOT" submodule update --init --recursive -q || echo "some submodules could not be fetched"; }
 elif [ -e "$ROOT" ]; then
   echo "$ROOT exists and is not a git clone"; exit 1
 else
   mkdir -p "$(dirname "$ROOT")"
   case "$SOURCE" in
-    *:*) echo "cloning $SOURCE into $ROOT"; git clone -q -- "$SOURCE" "$ROOT" ;;
+    *:*) echo "cloning $SOURCE into $ROOT"; git clone -q --recurse-submodules -- "$SOURCE" "$ROOT" ;;
     *) gh auth status >/dev/null 2>&1 || { echo "sign in to GitHub (gh) first"; exit 1; }
-       echo "cloning $SOURCE into $ROOT"; gh repo clone "$SOURCE" "$ROOT" -- -q ;;
+       echo "cloning $SOURCE into $ROOT"; gh repo clone "$SOURCE" "$ROOT" -- -q --recurse-submodules ;;
   esac
 fi
 `,
   },
   defaultId: "repos",
   idFor: (root) => (isClone(root) ? slugify(basename(root)) || null : null),
-  owners: (root) => [...new Set(repoDirs(root).map((r) => githubOf(tryGit(isClone(root) ? root : join(root, r), ["remote", "get-url", "origin"]))?.split("/")[0]).filter((o): o is string => !!o))],
+  // The repos' GitHub owners, and their submodules' (a submodule's pull requests are the task's too).
+  owners: (root) => {
+    const dirs = repoDirs(root).map((r) => (isClone(root) ? root : join(root, r)));
+    const urls = dirs.flatMap((d) => [tryGit(d, ["remote", "get-url", "origin"]), ...submodulesOf(d).map((m) => m.url)]);
+    return [...new Set(urls.map((u) => githubOwnerOf(u)).filter((o): o is string => !!o))];
+  },
   tools: () => [],
   create: (config) => new GitAdapter(config),
 };

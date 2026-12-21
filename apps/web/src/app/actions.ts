@@ -229,12 +229,21 @@ export async function chatRefs(sessionId: string): Promise<ChatRef[]> {
   });
 }
 
-/** The kinds of task the (first) workspace runs, for the new-task form. */
-/** The kinds of task a machine's workspace runs, and its issue tracker (null: its tasks have no issues). */
-export async function listTaskKinds(machine?: string): Promise<{ kinds: TaskKindSpec[]; tracker: TrackerView | null }> {
+/** A machine's workspaces, for the new-task form: each one's kind, the kinds of task it runs and its issue tracker (null: its tasks have no issues). The first is the default. */
+export interface WorkspaceChoice {
+  id: string;
+  /** Its kind's name ("Git repo", a bridge's label). */
+  label: string;
+  root: string;
+  kinds: TaskKindSpec[];
+  tracker: TrackerView | null;
+}
+
+export async function taskWorkspaces(machine?: string): Promise<WorkspaceChoice[]> {
   return failSafe(async () => {
-    const w = (await daemon<{ id: string; taskKinds?: TaskKindSpec[]; tracker?: TrackerView | null }[]>("/api/workspaces", { machine }))[0];
-    return { kinds: w?.taskKinds ?? [], tracker: w?.tracker ?? null };
+    const list = await daemon<{ id: string; label?: string; adapter: string; root: string; taskKinds?: TaskKindSpec[]; tracker?: TrackerView | null }[]>("/api/workspaces", { machine });
+    // An older daemon has no label: its kind's id stands in.
+    return list.map((w) => ({ id: w.id, label: w.label ?? w.adapter, root: w.root, kinds: w.taskKinds ?? [], tracker: w.tracker ?? null }));
   });
 }
 
@@ -253,7 +262,7 @@ export async function taskTitle(id: string, refs: string[] = []): Promise<{ titl
   return daemon<{ title: string; from: "issue" | "pr" } | null>(`/api/mentions/title?${q}`, { timeoutMs: 20_000 }).catch(() => null);
 }
 
-export async function startTaskJob(input: { id: string; kind?: "change" | "scratch"; type?: string; repos: string[]; slug: string; setup: boolean; prompt?: string; links?: string[]; machine?: string; /** Where the first prompt goes: a Claude Code session, or the task's agent room. */ startIn?: "claude" | "room" }): Promise<{ job: TaskJob } | { error: string }> {
+export async function startTaskJob(input: { id: string; kind?: "change" | "scratch"; type?: string; repos: string[]; slug: string; setup: boolean; prompt?: string; links?: string[]; machine?: string; /** The workspace it goes in (default: the machine's first). */ workspace?: string; /** Where the first prompt goes: a Claude Code session, or the task's agent room. */ startIn?: "claude" | "room" }): Promise<{ job: TaskJob } | { error: string }> {
   try {
     const { machine, ...json } = input;
     // A scratch task needs no title: the workspace numbers it, and it ties to no issue.
@@ -1114,9 +1123,10 @@ export async function removeTaskLink(taskId: string, key: string, machine?: stri
 // ---------------------------------------------------------------- reviewing PRs as tasks
 
 /** A review task for these PRs (links or <repo>#<n>) on this machine, or the one already reviewing them. */
-export async function startReview(prs: string[], prompt?: string, setup?: boolean, links?: string[], machine?: string): Promise<{ taskId: string; existing: boolean } | { error: string }> {
+/** A review task for these PRs; `workspace` unset: the machine's workspace that has their repos. */
+export async function startReview(prs: string[], prompt?: string, setup?: boolean, links?: string[], machine?: string, workspace?: string): Promise<{ taskId: string; existing: boolean } | { error: string }> {
   try {
-    const r = await daemon<{ taskId: string; existing: boolean }>("/api/reviews", { method: "POST", json: { prs, prompt, setup, links }, machine });
+    const r = await daemon<{ taskId: string; existing: boolean }>("/api/reviews", { method: "POST", json: { prs, prompt, setup, links, workspace }, machine });
     revalidatePath("/", "layout");
     return r;
   } catch (err) {

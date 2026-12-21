@@ -1808,6 +1808,7 @@ pkill -f "$HOME/${this.config.machines.home}/app/apps/daemon/src/main.ts" 2>/dev
     const script = `
 set -e
 ${PATH_LINE}
+export JIN_HOME="$HOME/${this.config.machines.home}"
 ROOT="${root}"
 SOURCE="${plan?.source ?? ""}"
 if [ -n "${path ?? ""}" ]; then

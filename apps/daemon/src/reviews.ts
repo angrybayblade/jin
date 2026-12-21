@@ -20,17 +20,37 @@ export const REVIEW_PROMPT = "Review the pull requests in this task.";
 
 /** A review task for these PRs, or the one already reviewing them. */
 export async function startReview(deps: { tasks: Tasks; jobs: TaskJobs }, refs: string[], opts: { workspace?: string; prompt?: string; setup?: boolean; links?: string[] } = {}): Promise<{ taskId: string; existing: boolean; job?: string }> {
-  const workspace = opts.workspace ?? deps.jobs.defaultWorkspace;
-  if (!workspace) throw new HttpError(400, "no workspace configured");
   if (!Array.isArray(refs) || !refs.length) throw new HttpError(400, "prs: one or more pull request links");
-  const repos = await deps.tasks.adapter(workspace).repos();
-  const prs = refs.map((ref) => {
+  const parsed = refs.map((ref) => {
     const p = parsePrRef(ref);
     if (!p) throw new HttpError(400, `not a pull request: ${ref}`);
-    const repo = p.repo ? repos.find((r) => r.name === p.repo) : repos.find((r) => r.github?.toLowerCase() === p.github!.toLowerCase());
-    if (!repo) throw new HttpError(400, `${p.github ?? p.repo} is not a repo of ${workspace}`);
-    return { repo: repo.name, number: p.number };
+    return p;
   });
+  // The PRs' repos in a workspace, or why they are not all there.
+  const inWorkspace = async (workspace: string) => {
+    const repos = await deps.tasks.adapter(workspace).repos();
+    return parsed.map((p) => {
+      const repo = p.repo ? repos.find((r) => r.name === p.repo) : repos.find((r) => r.github?.toLowerCase() === p.github!.toLowerCase());
+      if (!repo) throw new HttpError(400, `${p.github ?? p.repo} is not a repo of ${workspace}`);
+      return { repo: repo.name, number: p.number };
+    });
+  };
+  // The workspace given, else the first that has all the PRs' repos (the default one's error when none has).
+  const candidates = opts.workspace ? [opts.workspace] : deps.tasks.workspaceIds();
+  if (!candidates.length) throw new HttpError(400, "no workspace configured");
+  let workspace = candidates[0]!;
+  let prs: { repo: string; number: number }[] | null = null;
+  let firstError: unknown = null;
+  for (const w of candidates) {
+    try {
+      prs = await inWorkspace(w);
+      workspace = w;
+      break;
+    } catch (err) {
+      firstError ??= err;
+    }
+  }
+  if (!prs) throw firstError;
   // Already reviewing these? Open that task.
   const open = deps.tasks.list().filter((t) => t.kind === "review" && t.state === "ready" && !t.archived);
   const existing = open.find((t) => prs.every((p) => t.prs.some((q) => q.repo === p.repo && q.number === p.number)));

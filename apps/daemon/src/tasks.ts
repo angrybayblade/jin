@@ -93,6 +93,11 @@ export class Tasks {
     private issueOf: (workspace: string, task: ProviderTask) => TaskIssue | null = () => null,
   ) {}
 
+  /** The workspaces this jin serves, in their config's order (the first is the default). */
+  workspaceIds(): string[] {
+    return [...this.adapters.keys()];
+  }
+
   adapter(workspace: string): WorkspaceAdapter {
     const a = this.adapters.get(workspace);
     if (!a) throw new HttpError(404, `unknown workspace ${workspace}`);
@@ -302,6 +307,14 @@ export function taskRoutes(router: Router, tasks: Tasks, adapters: Map<string, W
           return {
             id: a.config.id,
             adapter: a.config.adapter,
+            // The kind's name, for a picker when a machine has more than one workspace.
+            label: (() => {
+              try {
+                return provider(a.config.adapter).label;
+              } catch {
+                return a.config.adapter;
+              }
+            })(),
             root: a.config.root,
             tracker: tracker ? trackerView(tracker) : null,
             // A kind named after its issue takes the tracker's id hint ("ENG-123"); with no tracker it is a plain id.
