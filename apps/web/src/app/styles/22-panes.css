@@ -15,11 +15,11 @@
   min-height: 0;
   overflow: hidden;
 }
-/* A split pane's own tab bar: the task bar's look, a little shorter. */
+/* A pane's own tab bar: as tall as the task's top bar, with room above and below its tabs. */
 .tpane-bar {
   flex: none;
-  height: calc(var(--d-header-h) - 6px);
-  min-height: calc(var(--d-header-h) - 6px);
+  height: var(--d-header-h);
+  min-height: var(--d-header-h);
 }
 .tpane-bar .task-tabs {
   flex: 1;
