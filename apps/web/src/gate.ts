@@ -43,7 +43,7 @@ export const isLoopback = (header: string | null | undefined) => !REMOTE_ONLY &&
 /** The claim page and its steps (src/app/claim, src/app/api/claim): open to anyone, approved from your Mac. */
 export const isClaim = (path: string) => /^\/(claim|api\/claim\/[a-z]+)$/.test(path);
 /** What a page needs to load before anyone is signed in (the sign-in and claim pages' scripts, styles, fonts, icons). */
-export const isAsset = (path: string) => /^\/(manifest\.webmanifest|favicon\.ico|icon\.svg|icon-\d+\.png|apple-touch-icon\.png|healthz)$|^\/(_next\/static|fonts)\//.test(path);
+export const isAsset = (path: string) => /^\/(manifest\.webmanifest|sw\.js|favicon\.ico|icon\.svg|icon-\d+\.png|apple-touch-icon\.png|healthz)$|^\/(_next\/static|fonts)\//.test(path);
 
 export const allowedHost = (header: string | null | undefined) => isLocalName(header) || extraHosts.has(hostOf(header));
 

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { reportPresence, setNotifications, testNotification } from "@/lib/actions";
 import type { NotificationSettings } from "@/lib/daemon";
 import { activeTerminal, visibleTerminals } from "@/lib/presence";
+import { clearBadge } from "@/lib/push-client";
 import { contextMenu } from "./ContextMenu";
 
 /**
@@ -19,6 +20,8 @@ export function PresenceReporter() {
     let last = "";
     const report = (force = false) => {
       const now = { path, chat: chat && chat !== "new" ? chat : null, terminal: activeTerminal(), terminals: visibleTerminals(), focused: document.hasFocus() && document.visibilityState === "visible" };
+      // jin is on screen: what your phone was told is seen (its icon's badge goes).
+      if (document.visibilityState === "visible") clearBadge();
       const key = JSON.stringify(now);
       if (!force && key === last) return;
       last = key;

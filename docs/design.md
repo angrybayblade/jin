@@ -249,6 +249,17 @@ Jin's rules apply to every agent it runs, whatever the workspace:
 - A desktop notification (with sound, if on) when a Claude Code turn or a chat finishes,
   something needs you, or a task's setup ends. Not when you are looking at that very tab;
   repeats are folded. Local mode only: a machine without a desktop has nobody to tell.
+- **Phones (Web Push).** The daemon a phone's jin talks to (the home, or a Mac without one)
+  keeps its subscription (`$JIN_HOME/push.json`, 0600, moved with the home) and sends each
+  notice that passes the checks above, unless a jin window anywhere was focused in the last
+  two minutes (`lastActive`, from presence). `webpush.ts` encrypts to the device (RFC 8291,
+  checked against the RFC's example) and signs with the daemon's own VAPID key (RFC 8292), with
+  `node:crypto` alone, since remote machines get only apps/daemon. An endpoint must be a known
+  push service's (the daemon posts to it); one that answers 404 or 410 is dropped.
+  `public/sw.js` shows a push, counts the badge and opens the place on a tap.
+  - **No double:** a Mac with a home forwards its own notices to the home
+    (`POST /api/notifications/forward`, for phones only, paths under `/m/<mac>`); notices it
+    relays from the home are marked `relayed` and never go back.
 
 ## Desktop app
 

@@ -30,6 +30,7 @@ export const HOME_FILES = [
   "watched-threads.json",
   "watched-owners.json",
   "notifications.json",
+  "push.json",
   "skills.json",
   "involvement-v1",
 ];

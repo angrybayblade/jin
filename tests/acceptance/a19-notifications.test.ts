@@ -45,3 +45,32 @@ test("A19 a task setup notifies when it is ready", async () => {
   await until(() => log().some((n) => n.title === "N-1 is ready"), 20000, "setup notification");
   expect(log().find((n) => n.title === "N-1 is ready")).toMatchObject({ subtitle: "notify me", path: "/t/N-1" });
 });
+
+test("A19 phones: the daemon hands out its push key, keeps a device (0600) and forgets it; a Mac's forwarded notice needs a phone", async () => {
+  const { createECDH, randomBytes } = await import("node:crypto");
+  const { statSync } = await import("node:fs");
+  const first = await d.json("/api/notifications/push");
+  // The uncompressed P-256 public key, base64url: what a browser subscribes with. The same each time.
+  expect(Buffer.from(first.key, "base64url")).toHaveLength(65);
+  expect((await d.json("/api/notifications/push")).key).toBe(first.key);
+  expect(first.devices).toEqual([]);
+
+  const phone = createECDH("prime256v1");
+  phone.generateKeys();
+  const keys = { p256dh: phone.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") };
+  // Only a known push service: the daemon posts to the endpoint.
+  const bad = await d.api("/api/notifications/push", { method: "POST", json: { subscription: { endpoint: "https://example.com/x", keys }, label: "x", origin: "https://jin.example.com" } });
+  expect(bad.status).toBe(400);
+  const added = await d.json("/api/notifications/push", { method: "POST", json: { subscription: { endpoint: "https://web.push.apple.com/QWxs", keys }, label: "iPhone", origin: "https://jin.example.com" } });
+  expect(added.devices).toMatchObject([{ label: "iPhone" }]);
+  expect(statSync(join(env.home, "push.json")).mode & 0o777).toBe(0o600);
+  // The endpoint (a capability) never comes back out.
+  expect(JSON.stringify(added)).not.toContain("web.push.apple.com");
+  expect((await d.json(`/api/notifications/push/${added.devices[0].id}`, { method: "DELETE" })).devices).toEqual([]);
+
+  // Forwarded by a Mac: for phones only, and there are none now; never shown here.
+  const before = log().length;
+  expect(await d.json("/api/notifications/forward", { method: "POST", json: { machine: "mac", notice: { key: "term:t1:done", title: "P-1 · Claude 1", body: "done", path: "/t/P-1" } } })).toEqual({ sent: false, skipped: "no phones" });
+  await Bun.sleep(200);
+  expect(log()).toHaveLength(before);
+});

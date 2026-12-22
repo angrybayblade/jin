@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, thisMachineName, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, thisMachineName, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type PushDevices, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -1140,6 +1140,32 @@ export async function getNotificationKinds(): Promise<NotificationKinds[]> {
   return failSafe(async () => {
     return daemon<NotificationKinds[]>("/api/notifications/kinds");
   });
+}
+
+/** Your phones: the push key and the devices kept (on the home, or this Mac without one). */
+export async function getPushDevices(): Promise<PushDevices | { error: string }> {
+  try {
+    return await daemon<PushDevices>("/api/notifications/push");
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Keep this device's push subscription (PushSubscription.toJSON()), from the address it was made at. */
+export async function addPushDevice(subscription: { endpoint?: string; keys?: Record<string, string> }, label: string, origin: string): Promise<PushDevices | { error: string }> {
+  try {
+    return await daemon<PushDevices>("/api/notifications/push", { method: "POST", json: { subscription, label, origin } });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function removePushDevice(id: string): Promise<PushDevices | { error: string }> {
+  try {
+    return await daemon<PushDevices>(`/api/notifications/push/${encodeURIComponent(id)}`, { method: "DELETE" });
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 export async function chooseNotificationKinds(app: string, kinds: string[]): Promise<NotificationKinds[] | { error: string }> {

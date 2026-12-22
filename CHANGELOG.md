@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Notifications on your phone.** jin on your phone (on iPhone, added to the Home Screen) gets
+  the same notifications as your Mac, sent by the home: open **Notifications** there and tap
+  **Allow on this device**. Quiet while you use jin anywhere (and two minutes after); a tap opens
+  the place; the icon's badge counts what arrived. Your Mac's own tasks reach your phone too.
+  Each notification is encrypted to the device, so the push service cannot read it.
 - **Side by side: a task's tabs split into panes.** Drag a tab to a pane's edge (or right-click
   it: **Split right**, **Split down**; or ⌘\) to see an agent beside its diff, two agents at
   once, or a file beside the room. Drag the lines between panes to resize them; double-click to

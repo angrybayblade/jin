@@ -62,6 +62,7 @@ import { modelRouter, scriptedRouter } from "./room-router";
 import { candidatesFor, haikuChooser, PreContext, preContextRoutes, scriptedChooser } from "./precontext";
 import { prRoutes, rollup, TaskPRs } from "./prs";
 import { liveNotifies, Notifier, notifyRoutes, plain, watchForNotifications } from "./notify";
+import { Push } from "./webpush";
 import { Terminals, terminalRoutes, type AttachSocket } from "./terminals";
 import { Tickets } from "./tickets";
 import { loginRoutes } from "./login";
@@ -347,7 +348,10 @@ sessions.provideWorkspaceTools(() =>
 );
 // Desktop notifications when a turn or a setup finishes, or something needs you.
 const notifier = new Notifier(config);
-notifyRoutes(app.router, notifier);
+// Your phones (Web Push): kept on the daemon their jin talks to; machines are defined further down.
+const push = new Push(config.home);
+notifier.push = { send: (m) => void push.send(m).catch(() => {}), any: () => push.devices().length > 0 };
+notifyRoutes(app.router, notifier, { push, machine: (id) => machines.records().find((r) => r.id === id) ?? null });
 const hooks = new Hooks(config.home, {
   startChat: async (title, prompt) => sessions.startChat("jin", prompt, undefined, title),
   notify: (n) => void notifier.notify(n),
@@ -556,6 +560,11 @@ forwardRoutes(app.router, forwards);
 // the hook's instructions. They run where chats do: with a home, this machine sends its events
 // there.
 const homeLink = () => machines.list().find((m) => m.home && m.connected) ?? null;
+// A Mac with a home: its own notices go to the home as well, for your phones there.
+notifier.forward = (n) => {
+  const home = homeLink();
+  if (home) void machines.call(home.id, "POST", "/api/notifications/forward", { machine: machines.identity?.id, notice: n }, 10_000).catch(() => {});
+};
 const fireEvent = (ev: Omit<FiredEvent, "machine">) => {
   const home = homeLink();
   const sent = home
@@ -595,15 +604,19 @@ machines.relayNotices((m, n) => {
   const hasHome = records.some((r) => r.home);
   if (m.attached || (hasHome && !m.home)) return;
   const fromHome = Boolean(m.home);
-  notifier.notify({
-    ...n,
-    key: `${m.id}:${n.key}`,
-    // The home already names the machine a notice came from, and links into it with /m/<machine>.
-    subtitle: fromHome ? n.subtitle : [m.label, n.subtitle].filter(Boolean).join(" · "),
-    // From the home, links stay as they are: chats, desks and the feed already open on the home,
-    // and /m/<home> would switch this window to the hub's own tasks. Another machine's links go to it.
-    path: fromHome || n.path.startsWith("/m/") ? n.path : `/m/${m.id}${n.path}`,
-  });
+  notifier.notify(
+    {
+      ...n,
+      key: `${m.id}:${n.key}`,
+      // The home already names the machine a notice came from, and links into it with /m/<machine>.
+      subtitle: fromHome ? n.subtitle : [m.label, n.subtitle].filter(Boolean).join(" · "),
+      // From the home, links stay as they are: chats, desks and the feed already open on the home,
+      // and /m/<home> would switch this window to the hub's own tasks. Another machine's links go to it.
+      path: fromHome || n.path.startsWith("/m/") ? n.path : `/m/${m.id}${n.path}`,
+    },
+    Date.now(),
+    { relayed: true },
+  );
 });
 // First-run setup for this machine; a workspace added there is live at once.
 const setup = new LocalSetup(
@@ -1047,7 +1060,7 @@ const homeData = {
   export: () => exportHome(db, config.home, { claudeDir: chatClaudeDir() }),
   import: (b: HomeBundle) => {
     const moved = importHome(db, config.home, b, { claudeDir: chatClaudeDir() });
-    for (const r of [slackThreads, watches, notifier, hooks, githubWatch]) r.reload();
+    for (const r of [slackThreads, watches, notifier, hooks, githubWatch, push]) r.reload();
     composio.reload(holdsFeed());
     return moved;
   },

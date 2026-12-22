@@ -264,6 +264,15 @@ Your `SKILL.md` files, tagged. A task's coding agent gets the skills tagged for 
 Which live events notify, per app. Finished turns, approvals and finished setups always notify,
 unless notifications are off (the bell in the sidebar: with sound, silent or off).
 
+**Phones.** jin on your phone gets the same notifications, from the home (it needs jin at your
+https address: [Reaching jin from another device](#reaching-jin-from-another-device)). On an
+iPhone or iPad, add jin to the Home Screen first (Share, then **Add to Home Screen**; iOS 16.4
+or later) and open it from there. Then open **Notifications** in jin on the phone and tap
+**Allow on this device**. While you use jin on any device, and for two minutes after, your phones
+stay quiet; a tap opens the place in jin; the icon's badge counts what arrived since you last
+opened jin. **Phones** lists each device: pick one to **Remove** it. Notices from your Mac's own
+tasks go to the home for your phones too.
+
 ### Problems
 
 What jin did in the background that failed (syncing PRs, tunnels, lookups), per machine, to read

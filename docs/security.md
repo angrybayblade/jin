@@ -338,6 +338,18 @@ machine closes (this machine's daemon listens only on loopback, so the home then
 has no way to it). Sign-ins the machine held cannot be revoked from jin; the
 machine's page lists them with where each is revoked.
 
+**Notifications on your phone (Web Push).** A phone subscribes through the
+web app; the daemon it talks to keeps the subscription in `$JIN_HOME/push.json`
+(mode 0600, with the daemon's VAPID key) and posts each notice to the phone's
+push service (Apple's, Google's, Mozilla's or Microsoft's: only those, so a
+subscription cannot point the daemon at an address of someone's choosing).
+Each notice is encrypted to the device (RFC 8291): the push service sees that
+a push was sent, when, and its size, not its text (a task's name, what an agent
+said). The endpoint is a capability (whoever has it and the keys can send to
+that device), so it never leaves the daemon: the web app sees each device's id
+(a hash) and label only. Removing a device on the Notifications page forgets it;
+a phone that unsubscribes is dropped at the next push.
+
 In 1 and 2, the tailnet is the authentication: anyone who can reach the port
 can use jin as you. Keep the machine out of shared tailnet ACLs, and never use
 `tailscale funnel`, which puts it on the public internet. A name in

@@ -3,7 +3,8 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "./config";
-import { body, json, type Router } from "./http";
+import { body, HttpError, json, type Router } from "./http";
+import type { Push, PushMessage } from "./webpush";
 
 /** What the person is looking at, reported by the open jin window. */
 export interface Presence {
@@ -101,6 +102,8 @@ const DEFAULTS: NotificationSettings = { enabled: true, sound: true };
 const SOUND = "Glass";
 const FRESH_MS = 20_000;
 const REPEAT_MS = 4_000;
+/** Used jin on any device this recently: your phone stays quiet (the window shows it). */
+const ACTIVE_MS = 2 * 60_000;
 
 /** Plain one-line text for a notification body. */
 export function plain(text: string, max = 160): string {
@@ -120,6 +123,12 @@ export function plain(text: string, max = 160): string {
  */
 export class Notifier {
   presence: Presence | null = null;
+  /** The last time a jin window (any device) reported itself focused. */
+  lastActive = 0;
+  /** Your phones (Web Push), on the daemon they subscribed to: the home, or a Mac without one. */
+  push: { send(m: PushMessage): void; any(): boolean } | null = null;
+  /** A Mac with a home: its own notices go to the home too, for your phones (the home has them). */
+  forward: ((n: Notice) => void) | null = null;
   /** Without a desktop (vm mode): notices kept for the jin that onboarded this machine to show. */
   private outbox: (Notice & { seq: number; at: number })[] = [];
   private seq = 0;
@@ -181,13 +190,36 @@ export class Notifier {
     return true;
   }
 
-  /** Returns why a notice was not sent, or null when it was. */
-  notify(n: Notice, at = Date.now()): string | null {
+  /** A focused window reported in: phones stay quiet for a while. */
+  seen(p: Presence) {
+    this.presence = p;
+    if (p.focused) this.lastActive = p.at;
+  }
+
+  /** Whether a notice gets this far: notifications on, not on screen, not a repeat. Returns why not. */
+  private pass(n: Notice, at: number): string | null {
     if (!this.settings.enabled) return "off";
     if (this.onScreen(n, at)) return "on screen";
     const last = this.recent.get(n.key);
     if (last && at - last < REPEAT_MS) return "repeat";
     this.recent.set(n.key, at);
+    return null;
+  }
+
+  /** To your phones, unless you used jin in the last two minutes (a test always goes). */
+  private toPhones(n: Notice, at: number, test = false) {
+    if (this.push?.any() && (test || at - this.lastActive > ACTIVE_MS)) this.push.send(pushMessage(n));
+  }
+
+  /**
+   * Returns why a notice was not sent, or null when it was. `relayed`: it came from another
+   * machine (its outbox), so it is not forwarded back to the home.
+   */
+  notify(n: Notice, at = Date.now(), opts: { relayed?: boolean; test?: boolean } = {}): string | null {
+    const no = this.pass(n, at);
+    if (no) return no;
+    this.toPhones(n, at, opts.test);
+    if (!opts.relayed) this.forward?.(n);
     if (this.config.mode !== "local") {
       this.outbox.push({ ...n, seq: ++this.seq, at });
       if (this.outbox.length > 100) this.outbox.splice(0, this.outbox.length - 100);
@@ -200,6 +232,26 @@ export class Notifier {
     }
     return null;
   }
+
+  /** On the home: a notice a Mac forwarded, for your phones only (the Mac showed it itself). */
+  pushOnly(n: Notice, at = Date.now()): string | null {
+    const no = this.pass(n, at);
+    if (no) return no;
+    if (!this.push?.any()) return "no phones";
+    if (at - this.lastActive <= ACTIVE_MS) return "active";
+    this.push.send(pushMessage(n));
+    return null;
+  }
+}
+
+/** A notice as a phone shows it: the subtitle on the body's first line; a tap opens the place in jin (or where it happened). */
+export function pushMessage(n: Notice): PushMessage {
+  const params = new URLSearchParams();
+  if (n.chat) params.set("chat", n.chat);
+  if (n.terminal) params.set("terminal", n.terminal);
+  const q = params.toString();
+  const url = n.url && /^https?:\/\//.test(n.url) ? n.url : n.path + (q ? `${n.path.includes("?") ? "&" : "?"}${q}` : "");
+  return { title: n.title, body: [n.subtitle, n.body].filter(Boolean).join("\n"), tag: n.key, url };
 }
 
 /** The desktop, or with JIN_NOTIFY_LOG a file of JSON lines (tests and headless runs). */
@@ -259,7 +311,31 @@ export function deliverNative(n: Notice, s: NotificationSettings, webOrigin: str
   }
 }
 
-export function notifyRoutes(router: Router, notifier: Notifier) {
+export function notifyRoutes(router: Router, notifier: Notifier, opts: { push?: Push; machine?: (id: string) => { id: string; label: string } | null } = {}) {
+  const { push } = opts;
+  if (push)
+    router
+      // Your phones: the key a browser subscribes with, and the devices kept.
+      .on("GET", "/api/notifications/push", () => json({ key: push.key(), devices: push.devices() }))
+      .on("POST", "/api/notifications/push", async (req) => {
+        const b = await body<{ subscription?: { endpoint?: string; keys?: { p256dh?: string; auth?: string } }; label?: string; origin?: string }>(req);
+        try {
+          return json({ key: push.key(), devices: push.add({ endpoint: String(b.subscription?.endpoint ?? ""), p256dh: String(b.subscription?.keys?.p256dh ?? ""), auth: String(b.subscription?.keys?.auth ?? ""), origin: String(b.origin ?? ""), label: String(b.label ?? "") }) });
+        } catch (err) {
+          throw new HttpError(400, err instanceof Error ? err.message : String(err));
+        }
+      })
+      .on("DELETE", "/api/notifications/push/:id", (_req, p) => json({ key: push.key(), devices: push.remove(p.id!) }))
+      // A Mac's own notice, for your phones (the Mac showed it already). Its paths become the Mac's (/m/<id>).
+      .on("POST", "/api/notifications/forward", async (req) => {
+        const b = await body<{ machine?: string; notice?: Notice }>(req);
+        const n = b.notice;
+        if (!n || typeof n.key !== "string" || typeof n.title !== "string" || typeof n.path !== "string") throw new HttpError(400, "not a notice");
+        const m = b.machine ? opts.machine?.(b.machine) : null;
+        const path = m && !n.path.startsWith("/m/") ? `/m/${m.id}${n.path}` : n.path;
+        const skipped = notifier.pushOnly({ key: `${m?.id ?? "fwd"}:${n.key}`, title: n.title, subtitle: m ? [m.label, n.subtitle].filter(Boolean).join(" · ") : n.subtitle, body: String(n.body ?? ""), path, chat: n.chat, terminal: n.terminal, url: n.url });
+        return json({ sent: skipped === null, skipped });
+      });
   router
     .on("GET", "/api/notifications", () => json(notifier.settings))
     // What each app's live events can notify for, with what is chosen now.
@@ -271,19 +347,19 @@ export function notifyRoutes(router: Router, notifier: Notifier) {
     .on("PATCH", "/api/notifications", async (req) => json(notifier.update(await body<Partial<NotificationSettings>>(req))))
     .on("POST", "/api/notifications/test", () => {
       notifier.presence = null; // a test always shows
-      const skipped = notifier.notify({ key: `test:${Date.now()}`, title: "jin", subtitle: "Notifications are on", body: "You'll hear this when a turn finishes or something needs you.", path: "/" });
+      const skipped = notifier.notify({ key: `test:${Date.now()}`, title: "jin", subtitle: "Notifications are on", body: "You'll hear this when a turn finishes or something needs you.", path: "/" }, Date.now(), { test: true });
       return json({ sent: skipped === null, skipped });
     })
     .on("POST", "/api/presence", async (req) => {
       const b = await body<Partial<Presence>>(req);
-      notifier.presence = {
+      notifier.seen({
         path: String(b.path ?? "/"),
         chat: typeof b.chat === "string" ? b.chat : null,
         terminal: typeof b.terminal === "string" ? b.terminal : null,
         ...(Array.isArray(b.terminals) ? { terminals: b.terminals.filter((t): t is string => typeof t === "string").slice(0, 32) } : {}),
         focused: Boolean(b.focused),
         at: Date.now(),
-      };
+      });
       return json({ ok: true });
     });
 }

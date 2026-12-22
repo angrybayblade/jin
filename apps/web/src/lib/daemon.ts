@@ -797,6 +797,12 @@ export interface NotificationSettings {
 }
 
 /** Per app, the kinds of live event that can notify, and whether each is chosen. */
+/** Your phones (Web Push): the key a browser subscribes with, and the devices the daemon sends to. */
+export interface PushDevices {
+  key: string;
+  devices: { id: string; label: string; since: string }[];
+}
+
 export interface NotificationKinds {
   app: string;
   label: string;
