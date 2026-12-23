@@ -128,7 +128,7 @@ export class Notifier {
   /** Your phones (Web Push), on the daemon they subscribed to: the home, or a Mac without one. */
   push: { send(m: PushMessage): void; any(): boolean } | null = null;
   /** A Mac with a home: its own notices go to the home too, for your phones (the home has them). */
-  forward: ((n: Notice) => void) | null = null;
+  forward: ((n: Notice, test: boolean) => void) | null = null;
   /** Without a desktop (vm mode): notices kept for the jin that onboarded this machine to show. */
   private outbox: (Notice & { seq: number; at: number })[] = [];
   private seq = 0;
@@ -219,7 +219,7 @@ export class Notifier {
     const no = this.pass(n, at);
     if (no) return no;
     this.toPhones(n, at, opts.test);
-    if (!opts.relayed) this.forward?.(n);
+    if (!opts.relayed) this.forward?.(n, Boolean(opts.test));
     if (this.config.mode !== "local") {
       this.outbox.push({ ...n, seq: ++this.seq, at });
       if (this.outbox.length > 100) this.outbox.splice(0, this.outbox.length - 100);
@@ -233,12 +233,15 @@ export class Notifier {
     return null;
   }
 
-  /** On the home: a notice a Mac forwarded, for your phones only (the Mac showed it itself). */
-  pushOnly(n: Notice, at = Date.now()): string | null {
-    const no = this.pass(n, at);
+  /**
+   * On the home: a notice a Mac forwarded, for your phones only (the Mac showed it itself).
+   * `test`: "Send a test" on the Mac; it goes even while you use jin, like a test on the home.
+   */
+  pushOnly(n: Notice, at = Date.now(), test = false): string | null {
+    const no = test ? (this.settings.enabled ? null : "off") : this.pass(n, at);
     if (no) return no;
     if (!this.push?.any()) return "no phones";
-    if (at - this.lastActive <= ACTIVE_MS) return "active";
+    if (!test && at - this.lastActive <= ACTIVE_MS) return "active";
     this.push.send(pushMessage(n));
     return null;
   }
@@ -328,12 +331,12 @@ export function notifyRoutes(router: Router, notifier: Notifier, opts: { push?: 
       .on("DELETE", "/api/notifications/push/:id", (_req, p) => json({ key: push.key(), devices: push.remove(p.id!) }))
       // A Mac's own notice, for your phones (the Mac showed it already). Its paths become the Mac's (/m/<id>).
       .on("POST", "/api/notifications/forward", async (req) => {
-        const b = await body<{ machine?: string; notice?: Notice }>(req);
+        const b = await body<{ machine?: string; notice?: Notice; test?: boolean }>(req);
         const n = b.notice;
         if (!n || typeof n.key !== "string" || typeof n.title !== "string" || typeof n.path !== "string") throw new HttpError(400, "not a notice");
         const m = b.machine ? opts.machine?.(b.machine) : null;
         const path = m && !n.path.startsWith("/m/") ? `/m/${m.id}${n.path}` : n.path;
-        const skipped = notifier.pushOnly({ key: `${m?.id ?? "fwd"}:${n.key}`, title: n.title, subtitle: m ? [m.label, n.subtitle].filter(Boolean).join(" · ") : n.subtitle, body: String(n.body ?? ""), path, chat: n.chat, terminal: n.terminal, url: n.url });
+        const skipped = notifier.pushOnly({ key: `${m?.id ?? "fwd"}:${n.key}`, title: n.title, subtitle: m ? [m.label, n.subtitle].filter(Boolean).join(" · ") : n.subtitle, body: String(n.body ?? ""), path, chat: n.chat, terminal: n.terminal, url: n.url }, Date.now(), b.test === true);
         return json({ sent: skipped === null, skipped });
       });
   router

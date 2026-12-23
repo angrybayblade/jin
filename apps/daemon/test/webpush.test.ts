@@ -108,7 +108,7 @@ test("phones get what the desktop gets, unless you used jin in the last two minu
   const n = new Notifier(config(), () => {});
   n.update({ enabled: true, sound: true });
   n.push = { send: (m) => pushed.push(m.tag), any: () => true };
-  n.forward = (x) => forwarded.push(x.key);
+  n.forward = (x, test) => forwarded.push(test ? `${x.key} (test)` : x.key);
   expect(n.notify(notice({ key: "a" }), 1_000_000)).toBeNull();
   // A window focused a minute ago: the phone stays quiet (the desktop still shows it).
   n.seen({ path: "/x", chat: null, terminal: null, focused: true, at: 1_000_000 });
@@ -122,7 +122,8 @@ test("phones get what the desktop gets, unless you used jin in the last two minu
   expect(n.notify(notice({ key: "t" }), 1_200_000, { test: true })).toBeNull();
   expect(n.notify(notice({ key: "r" }), 1_500_000, { relayed: true })).toBeNull();
   expect(pushed).toEqual(["a", "d", "t", "r"]);
-  expect(forwarded).toEqual(["a", "b", "c", "d", "t"]);
+  // The home is told it is a test, so it pushes even while you use jin.
+  expect(forwarded).toEqual(["a", "b", "c", "d", "t (test)"]);
 });
 
 test("on the home, a Mac's forwarded notice goes to phones only, with the same checks", () => {
@@ -136,9 +137,13 @@ test("on the home, a Mac's forwarded notice goes to phones only, with the same c
   expect(n.pushOnly(notice({ key: "b" }), 1_001_000)).toBe("repeat");
   n.seen({ path: "/x", chat: null, terminal: null, focused: true, at: 1_000_000 });
   expect(n.pushOnly(notice({ key: "c" }), 1_010_000)).toBe("active");
+  // A Mac's test goes anyway, even on the page it names.
+  n.seen({ path: "/m/mac/", chat: null, terminal: null, focused: true, at: 1_010_000 });
+  expect(n.pushOnly(notice({ key: "t", path: "/m/mac/" }), 1_010_000, true)).toBeNull();
   n.update({ enabled: false });
   expect(n.pushOnly(notice({ key: "d" }), 2_000_000)).toBe("off");
-  expect(pushed).toEqual(["b"]);
+  expect(n.pushOnly(notice({ key: "t2" }), 2_000_000, true)).toBe("off");
+  expect(pushed).toEqual(["b", "t"]);
   // Not kept for the Mac to show again.
   expect(n.since(0).notices).toEqual([]);
   expect(shown).toEqual([]);

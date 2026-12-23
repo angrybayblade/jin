@@ -561,9 +561,9 @@ forwardRoutes(app.router, forwards);
 // there.
 const homeLink = () => machines.list().find((m) => m.home && m.connected) ?? null;
 // A Mac with a home: its own notices go to the home as well, for your phones there.
-notifier.forward = (n) => {
+notifier.forward = (n, test) => {
   const home = homeLink();
-  if (home) void machines.call(home.id, "POST", "/api/notifications/forward", { machine: machines.identity?.id, notice: n }, 10_000).catch(() => {});
+  if (home) void machines.call(home.id, "POST", "/api/notifications/forward", { machine: machines.identity?.id, notice: n, test }, 10_000).catch(() => {});
 };
 const fireEvent = (ev: Omit<FiredEvent, "machine">) => {
   const home = homeLink();
