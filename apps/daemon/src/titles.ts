@@ -34,6 +34,7 @@ export const haikuTitle: Titler = async (prompt, env = {}) => {
       options: {
         model: TITLE_MODEL,
         maxTurns: 1,
+        persistSession: false,
         settingSources: [],
         allowedTools: [],
         canUseTool: async () => ({ behavior: "deny", message: "no tools for a title" }),

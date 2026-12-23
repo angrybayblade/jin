@@ -239,6 +239,8 @@ export interface SessionDeps {
   mentions?: (text: string) => Promise<Mention[]>;
   /** The skills Claude Code offers where a chat runs (the `/skills` a message names). */
   chatSkills?: ChatSkills;
+  /** Where a room agent on Claude keeps its sessions: a Claude folder of jin's own (see room-claude.ts). */
+  roomClaude?: { env(sessionId?: string): Promise<Record<string, string>> };
 }
 
 export class Sessions {
@@ -588,7 +590,12 @@ export class Sessions {
     const addDirs = [root, scratch, wsRoot].filter((d): d is string => Boolean(d) && d !== cwd);
     const plugin = room ? taskPluginDir(this.deps.config.home, room) : null;
     const plugins = plugin && existsSync(plugin) ? [plugin] : undefined;
-    const env: Record<string, string> = workspace?.profile.claudeConfigDir ? { CLAUDE_CONFIG_DIR: workspace.profile.claudeConfigDir } : {};
+    // A workspace's own Claude profile wins; else a room agent on Claude keeps its sessions out of your Claude app's list (once that folder is signed in).
+    const env: Record<string, string> = workspace?.profile.claudeConfigDir
+      ? { CLAUDE_CONFIG_DIR: workspace.profile.claudeConfigDir }
+      : session.kind === "room" && harness.id === "claude" && this.deps.roomClaude
+        ? await this.deps.roomClaude.env(resume).catch(() => ({}))
+        : {};
     const controller = new AbortController();
     this.running.set(sessionId, controller);
     // Only the profile variable is recorded, never the rest of the environment.

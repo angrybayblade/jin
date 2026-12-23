@@ -7,7 +7,7 @@ import { openDb } from "../src/db";
 import type { HarnessRun } from "../src/harness/types";
 import { Journal } from "../src/journal";
 import { checksRan, handoff, mentionsIn, type RoomDeps, Rooms, tagsIn } from "../src/rooms";
-import { readRoute, type RouteInput, routePrompt } from "../src/room-router";
+import { readRoute, type RouteInput, routePrompt, routeSchema } from "../src/room-router";
 import { Sessions } from "../src/sessions";
 import { WORKSPACE_TOOLS } from "../src/workspace-tools";
 
@@ -739,6 +739,7 @@ test("routing: a message that names nobody goes to the agents the router picks, 
     ["reviewer", "read-only"],
   ]);
   expect(asked[0]!.recent.map((m) => m.by)).toEqual(["user", "@designer"]);
+  expect(asked[0]!.recent[0]!.routed).toBeUndefined();
   expect(asked[0]!.thread.title).toBe("General");
   expect(runs.map((r) => r.who)).toEqual(["designer", "engineer", "reviewer"]);
   expect(runs[1]!.run.prompt).toContain("jin routed it to @engineer, @reviewer (a fix, then a review)");
@@ -787,6 +788,8 @@ test("routing: the room's model and rules reach the router; setting one keeps th
   rooms.post("T-1", "after");
   await Bun.sleep(30);
   expect(asked.map((a) => [a.model, a.rules])).toEqual([[undefined, undefined], ["claude-sonnet-5-5", "API questions go to @engineer"]]);
+  // The router reads its own earlier pick on the message it routed.
+  expect(asked[1]!.recent).toEqual([{ by: "user", text: "before", routed: { agents: [], why: "" } }]);
   expect(routePrompt(asked[1]!)).toContain("<routing-rules>\nAPI questions go to @engineer\n</routing-rules>");
   expect(routePrompt(asked[0]!)).not.toContain("<routing-rules>");
   expect(rooms.setRouting("T-1", { harness: "codex", model: "gpt-6.2-sol" })).toMatchObject({ routingHarness: "codex", routingModel: "gpt-6.2-sol" });
@@ -840,13 +843,32 @@ test("route reading: roster handles only, each once, in order, @ and case forgiv
   const p = routePrompt({
     agents: [{ handle: "engineer", name: "Engineer", role: "changes the code", access: "writer", working: true }],
     thread: { title: "General", description: null, rules: "no deploys" },
-    recent: [{ by: "@engineer", text: "x".repeat(700) }],
+    recent: [
+      { by: "user", text: "make it faster", routed: { agents: ["engineer"], why: "a speed-up" } },
+      { by: "@engineer", text: `${"a".repeat(1000)}${"b".repeat(1000)}${"c".repeat(1600)}\nShould I cache it?` },
+      { by: "user", text: "hmm", routed: { agents: [], why: "thinking out loud" } },
+      { by: "user", text: "and?", routed: { agents: [], why: "", failed: true } },
+    ],
     message: "ship it",
   });
   expect(p).toContain('"working":true');
   expect(p).toContain("no deploys");
-  expect(p).toContain(`@engineer: ${"x".repeat(600)}…`);
+  // A long message keeps its start and its end (where an agent asks), cut in the middle.
+  expect(p).toContain(`@engineer: ${"a".repeat(400)} … `);
+  expect(p).toContain(`${"c".repeat(1500)}\nShould I cache it?`);
+  expect(p).not.toContain("b".repeat(10));
+  // Its own earlier picks, under the messages they routed.
+  expect(p).toContain("user: make it faster\nrouter: sent it to @engineer (a speed-up)");
+  expect(p).toContain("user: hmm\nrouter: sent it to nobody (thinking out loud)");
+  expect(p).toContain("user: and?\nrouter: could not route it");
   expect(p).toContain("<message>\nship it\n</message>");
+  // The answer's shape allows the roster's handles only.
+  expect(routeSchema(["engineer", "reviewer"])).toEqual({
+    type: "object",
+    properties: { agents: { type: "array", items: { type: "string", enum: ["engineer", "reviewer"] } }, why: { type: "string" } },
+    required: ["agents", "why"],
+    additionalProperties: false,
+  });
 });
 
 test("checks run in the background pass or fail when they settle, not when their call answers; unsettled ones are left out", () => {

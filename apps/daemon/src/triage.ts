@@ -187,15 +187,40 @@ export class StaleChecker {
 
 // ---------------------------------------------------------------- the small model
 
-/** One small-model call (or the model given) that must answer with JSON; throws when it does not. `fast`: in fast mode, at standard speed when the account has none. */
-export async function askJson(prompt: string, env: Record<string, string>, timeoutMs = 60_000, model = TITLE_MODEL, fast = false): Promise<unknown> {
+/**
+ * One small-model call (or the model given) that must answer with JSON; throws when it does not.
+ * `fast`: in fast mode, at standard speed when the account has none. `schema`: the answer's shape.
+ */
+export async function askJson(prompt: string, env: Record<string, string>, o: { timeoutMs?: number; model?: string; fast?: boolean; schema?: Record<string, unknown> } = {}): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), o.timeoutMs ?? 60_000);
   try {
     let text = "";
-    const q = query({ prompt, options: { model, maxTurns: 1, settingSources: [], tools: [], allowedTools: [], canUseTool: async () => ({ behavior: "deny", message: "no tools" }), env: { ...process.env, ...env } as Record<string, string>, abortController: controller, ...(fast ? { settings: { fastMode: true } } : {}) } });
-    for await (const m of q) if (m.type === "result" && m.subtype === "success") text = m.result;
-    return jsonIn(text);
+    let structured: unknown;
+    const q = query({
+      prompt,
+      options: {
+        model: o.model ?? TITLE_MODEL,
+        maxTurns: 1,
+        // A question, not a chat: it is not kept in your Claude Code history (where each one would show as a session).
+        persistSession: false,
+        settingSources: [],
+        tools: [],
+        allowedTools: [],
+        canUseTool: async () => ({ behavior: "deny", message: "no tools" }),
+        env: { ...process.env, ...env } as Record<string, string>,
+        abortController: controller,
+        // With a schema, the answer comes back in that shape (Claude Code checks it and asks again if not), not as text to read JSON out of.
+        ...(o.schema ? { outputFormat: { type: "json_schema" as const, schema: o.schema } } : {}),
+        ...(o.fast ? { settings: { fastMode: true } } : {}),
+      },
+    });
+    for await (const m of q)
+      if (m.type === "result" && m.subtype === "success") {
+        text = m.result;
+        structured = m.structured_output;
+      }
+    return o.schema && structured !== undefined ? structured : jsonIn(text);
   } finally {
     clearTimeout(timer);
   }
@@ -209,8 +234,11 @@ function jsonIn(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-/** The same of any other harness: one turn in an empty folder, every tool refused, at low effort where that is known to exist. */
-export async function askHarness(harness: Harness, prompt: string, o: { home: string; model?: string; fast?: boolean; timeoutMs?: number }): Promise<unknown> {
+/**
+ * The same of any other harness: one turn in an empty folder, every tool refused, at low effort
+ * where that is known to exist; not kept in its history, and in the schema's shape where it takes one.
+ */
+export async function askHarness(harness: Harness, prompt: string, o: { home: string; model?: string; fast?: boolean; timeoutMs?: number; schema?: Record<string, unknown> }): Promise<unknown> {
   const cwd = join(o.home, "ask");
   mkdirSync(cwd, { recursive: true });
   let text = "";
@@ -221,6 +249,8 @@ export async function askHarness(harness: Harness, prompt: string, o: { home: st
     model: o.model,
     effort: harness.id === "codex" ? "low" : undefined,
     fast: o.fast,
+    ephemeral: true,
+    ...(o.schema ? { outputSchema: o.schema } : {}),
     gate: async () => ({ allow: false, reason: "answer without tools" }),
     emit: (kind, p) => void (kind === "message" && (text = String(p.text ?? ""))),
     signal: AbortSignal.timeout(o.timeoutMs ?? 40_000),

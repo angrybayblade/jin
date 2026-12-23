@@ -14,7 +14,7 @@ import { forChat, type Approval, type Question, type Session, type SessionEvent,
 import type { Tasks } from "./tasks";
 import { MENTION, type Mention } from "./mentions";
 import { BRANCH_TOOL, JOURNAL_KINDS, JOURNAL_TOOL, type Journal, type WriteArgs } from "./journal";
-import type { RoomRouter } from "./room-router";
+import { RECENT_MESSAGES, type RoomRouter } from "./room-router";
 import { BACKGROUND_WAIT_MS } from "./harness/hold";
 import { GENERAL, renderPosts, type RoomMember, type RoomThread, RoomThreads, tabReader, threadHead, type ThreadView } from "./room-threads";
 
@@ -875,7 +875,14 @@ export class Rooms {
     if (!agents.length) return;
     const t = this.threads.get(taskId, msg.thread);
     const by = (m: RoomMessage) => (m.author === "you" ? "user" : m.authorHandle ? `@${m.authorHandle}` : "room");
-    const recent = (this.db.query("select * from room_messages where task_id = ? and thread = ? and seq < ? order by seq desc limit 8").all(taskId, msg.thread, msg.seq).map(toMessage) as RoomMessage[]).reverse().map((m) => ({ by: by(m), text: m.text }));
+    // Its own earlier picks go with the messages they routed: it sees where it went wrong (you named someone else next).
+    const routedOf = (m: RoomMessage) => m.refs.find((r): r is Extract<RoomRef, { kind: "routed" }> => r.kind === "routed");
+    const recent = (this.db.query("select * from room_messages where task_id = ? and thread = ? and seq < ? order by seq desc limit ?").all(taskId, msg.thread, msg.seq, RECENT_MESSAGES).map(toMessage) as RoomMessage[])
+      .reverse()
+      .map((m) => {
+        const r = routedOf(m);
+        return { by: by(m), text: m.text, ...(r ? { routed: { agents: r.agents, why: r.why, ...(r.failed ? { failed: true } : {}) } } : {}) };
+      });
     const { routingHarness, routingModel, routingFast, routingRules } = this.routing(taskId);
     let route: { handles: string[]; why: string };
     try {

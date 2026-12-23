@@ -97,14 +97,22 @@ other, each with its own tab bar. An agent beside its diff, two agents at once, 
   touched, and the checks it ran (tests, typecheck, lint, builds) and whether they passed, so it
   reads the source instead of trusting a summary. Tag docs, files, PRs and issues in a message to
   hand them over.
-- **Routing**: a message that names nobody goes to the agents a small model (Haiku) picks from
-  their roles, the thread and what was just said, in the order they should work; it may pick
-  nobody. A chip on the message says who and why. An `@` always wins, and the agents' own
+- **Routing**: a message that names nobody goes to the agents a small model (Haiku) picks. It
+  reads their roles, the thread's last 12 messages and its own earlier picks there (when you
+  named someone else next, it was wrong), and sends a follow-up to the agent you were talking
+  with, unless it asks for work that agent cannot do; several agents go in the order they should
+  work. It may pick nobody. A chip on the message says who and why. An `@` always wins, and the agents' own
   messages are never routed. **Auto-route** by Send turns it off for
   the room; ⌥↵ (Alt+Enter) sends one message without routing it. **Routing** in the agents' panel
   sets it up for the room: on or off, the model that picks (Haiku unless you choose another,
   Codex's included; in fast mode where the model has one, unless you turn it off), and your own
   rules for who takes what ("API questions go to @engineer"), which win over its judgement.
+- **Room agents stay out of your Claude app.** On Claude Code, they keep their sessions in a
+  Claude folder of jin's own (`~/.jin/claude`), with your settings, skills and plugins linked in
+  and your MCP servers copied before each turn. That folder signs in on its own, once: run
+  `CLAUDE_CONFIG_DIR=~/.jin/claude claude` and sign in there. Until you do, room agents use your
+  own Claude folder and show in the app as before. A workspace with a Claude profile of its own
+  keeps using that.
 - **Agents can bring in each other**, with your approval: an agent (or an agent tab) that
   `@`-mentions another in its message asks you to let it take a turn on it. **Approve** or
   **Decline** above the composer (open the row to read the message); the Room tab and a

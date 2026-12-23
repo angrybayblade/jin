@@ -137,6 +137,7 @@ export class CodexHarness implements Harness {
         ...(run.model ? { model: run.model } : {}),
         // null: standard speed, whatever ~/.codex/config.toml says.
         ...(run.fast === undefined ? {} : { serviceTier: run.fast ? CODEX_FAST : null }),
+        ...(run.ephemeral ? { ephemeral: true } : {}),
       };
       const started = run.resume ? await server.request("thread/resume", { threadId: run.resume, ...thread }) : await server.request("thread/start", thread);
       threadId = started?.thread?.id ?? threadId;
@@ -144,6 +145,7 @@ export class CodexHarness implements Harness {
         threadId,
         input: [{ type: "text", text: run.prompt }],
         ...(run.effort ? { effort: run.effort } : {}),
+        ...(run.outputSchema ? { outputSchema: run.outputSchema } : {}),
       });
       turnId = turn?.turn?.id ?? turnId;
       await turnDone;

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Room agents stay out of your Claude app.** On Claude Code they keep their sessions in a Claude
+  folder of jin's own, with your settings, skills, plugins and MCP servers. Sign it in once:
+  `CLAUDE_CONFIG_DIR=~/.jin/claude claude`. Until then nothing changes.
+- **The room's router reads the thread better.** A message that names nobody goes to the agent you
+  were talking with, unless it asks for work that agent cannot do. The router reads the thread's
+  last 12 messages, each long one with its end (where an agent asks you something), and its own
+  earlier picks: when you named someone else next, it knows it was wrong. Its answer comes back in
+  a fixed shape (only the room's agents), and its calls, like jin's other small-model calls, no
+  longer show as sessions in your Claude Code (or Codex) history.
 - **Notifications on your phone.** jin on your phone (on iPhone, added to the Home Screen) gets
   the same notifications as your Mac, sent by the home: open **Notifications** there and tap
   **Allow on this device**. Quiet while you use jin anywhere (and two minutes after); a tap opens

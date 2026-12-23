@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { body, json, type Router } from "./http";
+import { roomClaudeDir } from "./room-claude";
 
 /** A chat's Claude transcript (`<id>.jsonl`, plus the folder of the same name some keep beside it). */
 export interface Transcript {
@@ -49,7 +50,7 @@ export interface History {
 }
 
 /** Chats and desks (not task sessions: those belong to their machine's tasks) and the feed. */
-export function exportHistory(db: Database, opts: { claudeDir?: string } = {}): History {
+export function exportHistory(db: Database, opts: { claudeDir?: string; home?: string } = {}): History {
   // Unset fields are left out, so a jin without a newer column can still take the chat.
   const sessions = (db.query("select * from sessions where kind != 'task' order by created_at").all() as Record<string, unknown>[]).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== null)));
   const ids = sessions.map((s) => s.id as string);
@@ -60,7 +61,8 @@ export function exportHistory(db: Database, opts: { claudeDir?: string } = {}): 
   let size = 0;
   for (const sess of sessions) {
     const id = sess.harness_session_id as string | null;
-    const t = id ? readTranscript(opts.claudeDir ?? defaultClaudeDir(), id) : null;
+    // A room agent's may be in jin's own Claude folder (room-claude.ts); the other machine moves it there again.
+    const t = id ? (readTranscript(opts.claudeDir ?? defaultClaudeDir(), id) ?? (opts.home ? readTranscript(roomClaudeDir(opts.home), id) : null)) : null;
     if (!t) continue;
     const bytes = Object.values(t.files).reduce((n, b) => n + b.length, 0);
     if (size + bytes > MAX_TRANSCRIPTS) break;
@@ -146,6 +148,6 @@ export function importHistory(db: Database, h: History, opts: { home?: string; c
 
 export function historyRoutes(router: Router, db: Database, opts: { home: string; claudeDir?: () => string | undefined }) {
   router
-    .on("GET", "/api/history/export", () => json(exportHistory(db, { claudeDir: opts.claudeDir?.() })))
+    .on("GET", "/api/history/export", () => json(exportHistory(db, { claudeDir: opts.claudeDir?.(), home: opts.home })))
     .on("POST", "/api/history/import", async (req) => json(importHistory(db, await body<History>(req), { home: opts.home, claudeDir: opts.claudeDir?.() })));
 }
