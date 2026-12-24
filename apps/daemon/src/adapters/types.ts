@@ -101,7 +101,7 @@ export interface WorkspaceAdapter {
   removeTask(id: string, opts?: { discard?: boolean }): Promise<void>;
   /** The id the workspace gives the next task of this kind, for kinds it numbers itself. */
   nextTaskId?(kind: TaskKind): Promise<string>;
-  /** What Claude Code working in one of its tasks should know about the workspace. */
+  /** What an agent working in one of its tasks (Claude Code, Codex, pi or opencode) should know about the workspace. */
   agentBrief(task: BriefTask): AgentBrief;
   /** Commands that run the workspace's checks (tests, typecheck, lint), beyond the usual ones jin knows. */
   checkCommands?(): RegExp[];

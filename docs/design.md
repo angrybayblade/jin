@@ -57,7 +57,8 @@ implements the contract in `adapters/types.ts`, in two halves:
 ```ts
 interface WorkspaceProvider {           // a kind of workspace, before one is in jin
   id; label; description;               // `adapter: <id>` in ~/.jin/workspaces/<id>.yaml
-  taskKinds: TaskKindSpec[];            // change / review: id hints, change types, notes
+  taskKinds: TaskKindSpec[];            // change / review / scratch: id hints, change types, notes
+  defaultTracker?; taskIdIsIssue?;      // its issue tracker; a change task's id is its issue's
   detectScript(): string;               // sh, here or over SSH: FOUND/PREFERRED <root>
   check: string;                        // sh: is $ROOT one of these?
   install?: { defaultRoot; script;      // sh installer (absent: point jin at one)
@@ -69,7 +70,7 @@ interface WorkspaceProvider {           // a kind of workspace, before one is in
 interface WorkspaceAdapter {            // one configured workspace
   repos(); listTasks();                 // the workspace is the source of truth for its tasks
   startTask(spec, { setup, onOutput }); removeTask(id); nextTaskId?(kind);
-  agentBrief(task): AgentBrief;         // what Claude Code is told: start, notes, readable, setup, rules
+  agentBrief(task): AgentBrief;         // what the task's agent is told: start, notes, readable, setup, rules
   checkCommands?(): RegExp[];           // its checks count as test runs in the journal
   policy(): PolicyRules;                // extra deny/ask rules
 }

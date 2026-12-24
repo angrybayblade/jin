@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as sdk from "../../../packages/workspace-bridge/src";
@@ -116,6 +116,38 @@ test("a bridge with only the four required commands: the defaults fill in, bad t
   expect(await adapter.startTask({ id: "N-1", kind: "change", repos: ["one"], slug: "x" }, { onOutput: (l) => said.push(l) })).toEqual({ root: join(root, "t", "new"), dirs: { one: join(root, "t", "new", "one") } });
   expect(said).toEqual(["making it"]);
   await expect(adapter.removeTask("A-1")).rejects.toThrow("min remove failed (3): cannot remove A-1: it has changes");
+});
+
+// The guide's "any language" example, read from the README, so the guide cannot drift from what jin accepts.
+const README = resolve(import.meta.dir, "../../../packages/workspace-bridge/README.md");
+const guideSh = () => {
+  const after = readFileSync(README, "utf8").split("## Writing one in any language")[1] ?? "";
+  return after.match(/```sh\n([\s\S]*?)```/)?.[1] ?? "";
+};
+
+test.skipIf(!Bun.which("jq"))("the guide's sh bridge works as written: repos, a task made, listed and removed, the defaults without describe", async () => {
+  const sh = guideSh();
+  expect(sh).toContain('case "$1" in');
+  const home = jinHome("home-guide", { guide: { sh } });
+  const root = folders("ws-guide", ["api", "web"]);
+  const p = provider("guide", home);
+  // Without describe, the kind is named after the file and has change tasks only.
+  expect(p).toMatchObject({ id: "guide", label: "guide" });
+  expect(p.taskKinds.map((k) => k.id)).toEqual(["change"]);
+
+  const adapter = p.create({ id: "g", adapter: "guide", root, github: { owners: [] }, profile: {} });
+  expect((await adapter.repos()).map((r) => [r.name, r.path])).toEqual([
+    ["api", join(root, "api")],
+    ["web", join(root, "web")],
+  ]);
+  const said: string[] = [];
+  const t = await adapter.startTask({ id: "T-1", kind: "change", repos: ["api"], slug: "try" }, { setup: false, onOutput: (l) => said.push(l) });
+  expect(t).toEqual({ root: join(root, ".tasks", "T-1"), dirs: { api: join(root, ".tasks", "T-1", "api") } });
+  expect(said).toEqual(["copying api"]);
+  expect(existsSync(join(t.dirs.api!, "README"))).toBe(true);
+  expect(adapter.listTasks()).toMatchObject([{ id: "T-1", slug: "try", repos: ["api"], root: t.root }]);
+  await adapter.removeTask("T-1");
+  expect(adapter.listTasks()).toEqual([]);
 });
 
 test("a bridge newer than jin, one named like a built-in kind, and a missing one", () => {

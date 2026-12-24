@@ -63,8 +63,9 @@ profile:                     # optional: keep one organisation's logins apart
 
 - **adapter** names the workspace provider. `cws` is a composio workspace (every platform repo
   and its `cws` tooling, which gives each task its own worktrees and setup). `git` is one clone,
-  or a folder of clones; a task gets git worktrees beside them, in
-  `~/repos/.jin-tasks/<name>/`, never inside them. A repo with git submodules gets them set up
+  or a folder of clones; a task gets git worktrees outside the clones, never inside them: in
+  `<root>/.jin-tasks/<task>/` for a folder of clones, and in `.jin-tasks/<name>/<task>/` beside
+  a single clone (`~/repos/.jin-tasks/web/<task>/` for `~/repos/web`). A repo with git submodules gets them set up
   in each task's worktree, and the task's agent is told how a change to a submodule is made
   (a branch and pull request in the submodule's repo, then the new pin in the repo that holds it).
   Each task fetches its submodules again, so big submodules make a task slower to set up.
