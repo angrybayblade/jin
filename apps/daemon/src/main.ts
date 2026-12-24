@@ -25,7 +25,6 @@ import { skillRoutes, Skills, tagsFor, taskSkills, writeTaskPlugin, type SkillBo
 import { z } from "zod";
 import { hostLabel, localVersion, machineId, machineRoutes, Machines, ownName } from "./machines";
 import { forwardRoutes, Forwards } from "./forwards";
-import { RoomClaude } from "./room-claude";
 import { historyRoutes } from "./history";
 import { exportHome, gaveUpHome, type HomeBundle, importHome, setNotHome } from "./home-move";
 import { LocalSetup, setupRoutes } from "./setup";
@@ -177,7 +176,6 @@ const harnessFor = ({ kind, id }: { kind: string; id?: string }): Harness => {
 const sessions = new Sessions({ db, config, tasks, adapters, workspaces: app.workspaces, harness: harnessFor, models: (id) => agents.models(id), titler: process.env.JIN_HARNESS === "scripted" ? scriptedTitle : haikuTitle, mentions: (text) => mentions?.resolve(text) ?? Promise.resolve([]),
   // The scripted harness (tests) has no Claude Code to ask.
   chatSkills: new ChatSkills(process.env.JIN_HARNESS === "scripted" ? async () => [] : undefined),
-  roomClaude: process.env.JIN_HARNESS === "scripted" ? undefined : new RoomClaude(config.home),
   kindTools: (s) => (s.kind === "room" ? (rooms?.toolsFor(s) ?? []) : s.kind === "jin" || s.kind === "desk" || s.kind === "doc" ? docTools(docs) : []),
   toolBlock: (s, tool, input) => rooms?.blocked(s, tool, input) ?? null,
   chatNote: (s) => {

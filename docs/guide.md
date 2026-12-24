@@ -107,12 +107,6 @@ other, each with its own tab bar. An agent beside its diff, two agents at once, 
   sets it up for the room: on or off, the model that picks (Haiku unless you choose another,
   Codex's included; in fast mode where the model has one, unless you turn it off), and your own
   rules for who takes what ("API questions go to @engineer"), which win over its judgement.
-- **Room agents stay out of your Claude app.** On Claude Code, they keep their sessions in a
-  Claude folder of jin's own (`~/.jin/claude`), with your settings, skills and plugins linked in
-  and your MCP servers copied before each turn. That folder signs in on its own, once: run
-  `CLAUDE_CONFIG_DIR=~/.jin/claude claude` and sign in there. Until you do, room agents use your
-  own Claude folder and show in the app as before. A workspace with a Claude profile of its own
-  keeps using that.
 - **Agents can bring in each other**, with your approval: an agent (or an agent tab) that
   `@`-mentions another in its message asks you to let it take a turn on it. **Approve** or
   **Decline** above the composer (open the row to read the message); the Room tab and a

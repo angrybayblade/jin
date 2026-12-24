@@ -98,7 +98,7 @@ export function exportHome(db: Database, home: string, opts: { claudeDir?: strin
     }
   };
   for (const d of HOME_DIRS) walk(join(home, d));
-  return { format: 1, history: exportHistory(db, { claudeDir: opts.claudeDir, home }), tables, files };
+  return { format: 1, history: exportHistory(db, { claudeDir: opts.claudeDir }), tables, files };
 }
 
 /** Upsert a row, keeping only the columns this jin has (a newer jin's extra columns are left out). */

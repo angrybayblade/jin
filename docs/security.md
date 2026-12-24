@@ -338,17 +338,6 @@ machine closes (this machine's daemon listens only on loopback, so the home then
 has no way to it). Sign-ins the machine held cannot be revoked from jin; the
 machine's page lists them with where each is revoked.
 
-**Room agents' Claude folder.** Room agents on Claude Code run with
-`CLAUDE_CONFIG_DIR=$JIN_HOME/claude` once that folder is signed in, so their
-sessions stay out of your Claude app. The folder (mode 0700) links to your
-Claude settings, CLAUDE.md, skills, agents, commands and plugins (so a hook or
-permission rule you set applies to room agents as before), and holds a copy of
-your MCP servers in its `.claude.json` (mode 0600: their settings may carry
-tokens), refreshed before each turn. Its sign-in is its own (on a Mac, its own
-keychain entry; jin never reads or copies yours); `claude auth status` with
-that folder tells jin whether it is signed in. Transcripts move between it and
-your own folder with the sign-in, so a session always resumes where it is.
-
 **Notifications on your phone (Web Push).** A phone subscribes through the
 web app; the daemon it talks to keeps the subscription in `$JIN_HOME/push.json`
 (mode 0600, with the daemon's VAPID key) and posts each notice to the phone's
