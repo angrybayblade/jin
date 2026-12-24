@@ -120,3 +120,18 @@ test("an install that leaves the tool missing says so", async () => {
   for (let i = 0; i < 50 && (await gh()).state === "installing"; i++) await Bun.sleep(5);
   expect(await gh()).toMatchObject({ state: "missing", error: "installing GitHub (gh) failed; see the log", installLog: ["gh: no release for riscv64"] });
 });
+
+test("a workspace's tracker is set live, and only its tracker line in the file changes", () => {
+  const { setup, ws, jinHome, workspaces } = fixture();
+  setup.useWorkspace(ws);
+  const file = join(jinHome, "workspaces", "composio.yaml");
+  const before = readFileSync(file, "utf8");
+  setup.setTracker("composio", "plane");
+  expect(readFileSync(file, "utf8")).toBe(`${before.replace(/\n*$/, "\n")}tracker: plane\n`);
+  expect(workspaces[0]!.tracker).toBe("plane");
+  setup.setTracker("composio", "none");
+  expect(readFileSync(file, "utf8")).toBe(`${before.replace(/\n*$/, "\n")}tracker: none\n`);
+  expect(workspaces[0]!.tracker).toBeNull();
+  expect(() => setup.setTracker("composio", "jira")).toThrow("tracker must be one of linear, github, plane, none");
+  expect(() => setup.setTracker("nope", "plane")).toThrow("jin uses no workspace nope");
+});

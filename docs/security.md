@@ -338,6 +338,13 @@ machine closes (this machine's daemon listens only on loopback, so the home then
 has no way to it). Sign-ins the machine held cannot be revoked from jin; the
 machine's page lists them with where each is revoked.
 
+**Plane.** A machine connected to Plane keeps its address, workspace slug and
+personal access token in `$JIN_HOME/plane.json` (mode 0600, written through a
+temporary file). The daemon sends the token only to that Plane's API (Plane
+Cloud's `api.plane.so`, or your own Plane's address), as `X-Api-Key`, to read
+the work items jin shows; it never returns the token to the app, and agents are
+not given it. Disconnecting deletes the file.
+
 **Notifications on your phone (Web Push).** A phone subscribes through the
 web app; the daemon it talks to keeps the subscription in `$JIN_HOME/push.json`
 (mode 0600, with the daemon's VAPID key) and posts each notice to the phone's

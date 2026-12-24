@@ -62,6 +62,7 @@ import { modelRouter, scriptedRouter } from "./room-router";
 import { candidatesFor, haikuChooser, PreContext, preContextRoutes, scriptedChooser } from "./precontext";
 import { prRoutes, rollup, TaskPRs } from "./prs";
 import { liveNotifies, Notifier, notifyRoutes, plain, watchForNotifications } from "./notify";
+import { Plane, planeRoutes } from "./plane";
 import { Push } from "./webpush";
 import { Terminals, terminalRoutes, type AttachSocket } from "./terminals";
 import { Tickets } from "./tickets";
@@ -112,7 +113,9 @@ const upsertWorkspace = db.query(
   "insert into workspaces (id, adapter, root, updated_at) values (?, ?, ?, ?) on conflict (id) do update set adapter = excluded.adapter, root = excluded.root, updated_at = excluded.updated_at",
 );
 for (const w of app.workspaces) upsertWorkspace.run(w.id, w.adapter, w.root, now());
-// Issue trackers: how each reaches its issues is wired below (Linear through Composio, GitHub through gh).
+// Issue trackers: how each reaches its issues is wired below (Linear through Composio, GitHub through gh, Plane with its key).
+const plane = new Plane(config.home);
+planeRoutes(app.router, plane);
 let lookupLinear: ((id: string) => Promise<IssueDetails | null>) | undefined;
 const trackers = new Trackers({
   linear: (id) => lookupLinear?.(id) ?? Promise.resolve(null),
@@ -126,6 +129,7 @@ const trackers = new Trackers({
     return { title: d.title, url: d.url, state: d.state.toLowerCase(), assignee: d.assignees?.[0]?.login ?? null, team: m[1]! };
   },
   owners: () => app.workspaces.flatMap((w) => w.github.owners),
+  plane: { site: () => plane.site(), lookup: (id) => plane.lookup(id) },
 });
 /** A workspace's tracker (null: its tasks have no issues). */
 const trackerOf = (workspace: string) => trackers.get(app.workspaces.find((w) => w.id === workspace)?.tracker);

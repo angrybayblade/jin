@@ -1,6 +1,6 @@
 /**
  * The issue tracker contract: what jin needs from wherever a workspace's tasks get their issues
- * (Linear, GitHub Issues, …). jin's core knows nothing about any particular tracker: links,
+ * (Linear, GitHub Issues, Plane, …). jin's core knows nothing about any particular tracker: links,
  * @mentions, a new task's title and the agents' instructions all ask the workspace's tracker.
  *
  * A tracker's id is also the prefix of its issues' keys ("linear:ENG-12"), which is how a task's

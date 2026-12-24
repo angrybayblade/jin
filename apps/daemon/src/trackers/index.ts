@@ -1,14 +1,16 @@
 import { githubTracker } from "./github";
 import { linearTracker } from "./linear";
+import { planeTracker } from "./plane";
 import type { IssueDetails, IssueTracker } from "./types";
 
 export type { IssueDetails, IssueTracker, TrackerView } from "./types";
 export { trackerView } from "./types";
 
-/** How to reach each tracker's issues (set by the daemon: Linear through Composio, GitHub through gh). */
+/** How to reach each tracker's issues (set by the daemon: Linear through Composio, GitHub through gh, Plane with its API key). */
 export interface TrackerDeps {
   linear?: (id: string) => Promise<IssueDetails | null>;
   github?: (id: string) => Promise<IssueDetails | null>;
+  plane?: { site: () => { url: string; workspace: string } | null; lookup: (id: string) => Promise<IssueDetails | null> };
   /** The GitHub owners jin's workspaces use (a short repo#123 is theirs). */
   owners?: () => string[];
 }
@@ -18,7 +20,7 @@ export class Trackers {
   private all: Map<string, IssueTracker>;
   constructor(deps: TrackerDeps = {}) {
     this.all = new Map(
-      [linearTracker({ lookup: deps.linear }), githubTracker({ owners: deps.owners ?? (() => []), lookup: deps.github })].map((t) => [t.id, t]),
+      [linearTracker({ lookup: deps.linear }), githubTracker({ owners: deps.owners ?? (() => []), lookup: deps.github }), planeTracker(deps.plane)].map((t) => [t.id, t]),
     );
   }
 
@@ -63,4 +65,4 @@ export class Trackers {
 }
 
 /** The ids of the trackers jin ships with, for config checks. */
-export const TRACKER_IDS = ["linear", "github", "none"] as const;
+export const TRACKER_IDS = ["linear", "github", "plane", "none"] as const;

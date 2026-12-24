@@ -4,10 +4,11 @@ import { SidePanel } from "@/components/MachineAgents";
 import { InstallOptions, Steps } from "@/components/Machines";
 import { Boxes, ChevronRight, CircleAlert, FolderGit2, GitBranch, LoaderCircle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { forgetWorkspace, listWorkspaces, workspaceRepos } from "@/lib/actions";
-import type { DetectedWorkspace, MachineStep, Repo, WorkspaceProviderView } from "@/lib/daemon";
+import { connectPlane, disconnectPlane, forgetWorkspace, getPlane, listWorkspaces, setWorkspaceTracker, workspaceRepos } from "@/lib/actions";
+import type { DetectedWorkspace, MachineStep, PlaneView, Repo, WorkspaceProviderView } from "@/lib/daemon";
 
-export type WorkspaceRow = { id: string; root: string; adapter: string };
+/** A workspace in a machine's list; `tracker` is its tracker's id (null: none). */
+export type WorkspaceRow = { id: string; root: string; adapter: string; tracker?: string | null };
 
 /** What a machine's page knows of its workspaces, and how to add one, for this machine or a remote one alike. */
 export interface WorkspaceCtl {
@@ -33,7 +34,7 @@ export function useWorkspaceList(machine: string, enabled: boolean, key: unknown
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    void listWorkspaces(machine).then((r) => live && setList("error" in r ? [] : r));
+    void listWorkspaces(machine).then((r) => live && setList("error" in r ? [] : r.map((w) => ({ id: w.id, root: w.root, adapter: w.adapter, tracker: w.tracker?.id ?? null }))));
     return () => {
       live = false;
     };
@@ -170,6 +171,7 @@ export function WorkspacePanel({ ctl, row, onGone }: { ctl: WorkspaceCtl; row: W
           </dl>
         </div>
       </section>
+      <IssuesCard ctl={ctl} row={row} />
       <section className="md-card">
         <div className="md-card-head is-static">
           <h3>{repo ? "Repo" : "Repos"}</h3>
@@ -200,6 +202,133 @@ export function WorkspacePanel({ ctl, row, onGone }: { ctl: WorkspaceCtl; row: W
         </div>
       </section>
     </SidePanel>
+  );
+}
+
+/** The trackers a workspace's tasks can get their issues from (the daemon's TRACKER_IDS). */
+const TRACKERS = [
+  { id: "linear", label: "Linear" },
+  { id: "github", label: "GitHub Issues" },
+  { id: "plane", label: "Plane" },
+  { id: "none", label: "None" },
+];
+
+/** Where the workspace's tasks get their issues; for Plane, this machine's connection to it. */
+function IssuesCard({ ctl, row }: { ctl: WorkspaceCtl; row: WorkspaceRow }) {
+  const [tracker, setTracker] = useState(row.tracker ?? "none");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setTracker(row.tracker ?? "none"), [row.id, row.tracker]);
+  const pick = (next: string) => {
+    const before = tracker;
+    setTracker(next);
+    setBusy(true);
+    setError(null);
+    void setWorkspaceTracker(ctl.machine, row.id, next).then((r) => {
+      setBusy(false);
+      if (r?.error) {
+        setTracker(before);
+        return setError(r.error);
+      }
+      ctl.refresh();
+    });
+  };
+  return (
+    <section className="md-card">
+      <div className="md-card-head is-static">
+        <h3>Issues</h3>
+        <span className="meta">where its tasks&apos; issues live</span>
+      </div>
+      <div className="md-card-body ws-issues">
+        <select className="machine-input ws-kind-select" value={tracker} disabled={busy} onChange={(e) => pick(e.target.value)} aria-label="Issue tracker">
+          {TRACKERS.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+        {error && <p className="machine-error">{error}</p>}
+        {tracker === "plane" && <PlaneConnection machine={ctl.machine} where={ctl.where} />}
+      </div>
+    </section>
+  );
+}
+
+/** A machine's connection to Plane: its address (Plane Cloud, or your own), the workspace's slug, and a personal access token. */
+function PlaneConnection({ machine, where }: { machine: string; where: string }) {
+  const [plane, setPlane] = useState<PlaneView | null>(null);
+  const [url, setUrl] = useState("");
+  const [workspace, setWorkspace] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [account, setAccount] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void getPlane(machine).then((r) => {
+      if (!live) return;
+      if ("error" in r) return setError(r.error);
+      setPlane(r);
+      setUrl(r.url ?? "");
+      setWorkspace(r.workspace ?? "");
+    });
+    return () => {
+      live = false;
+    };
+  }, [machine]);
+  const connect = () => {
+    setBusy(true);
+    setError(null);
+    void connectPlane(machine, { url: url.trim(), workspace: workspace.trim(), apiKey: apiKey.trim() }).then((r) => {
+      setBusy(false);
+      if ("error" in r) return setError(r.error);
+      setPlane(r);
+      setApiKey("");
+      setAccount(r.account);
+    });
+  };
+  const disconnect = () => {
+    setBusy(true);
+    void disconnectPlane(machine).then((r) => {
+      setBusy(false);
+      if ("error" in r) return setError(r.error);
+      setPlane(r);
+      setAccount(null);
+    });
+  };
+  if (!plane && !error) {
+    return (
+      <p className="meta">
+        <LoaderCircle size={12} className="spin" /> Reading {where}&apos;s Plane connection…
+      </p>
+    );
+  }
+  return (
+    <form
+      className="ws-plane"
+      onSubmit={(e) => {
+        e.preventDefault();
+        connect();
+      }}
+    >
+      <p className="meta">
+        {plane?.connected ? `Connected${account ? ` as ${account}` : ""}: ${plane.url}/${plane.workspace}` : `jin on ${where} reads work items' titles and states with a personal access token (Plane: Profile settings → Personal access tokens).`}
+      </p>
+      <input className="machine-input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://app.plane.so, or your own Plane's address" spellCheck={false} aria-label="Plane's address" />
+      <input className="machine-input" value={workspace} onChange={(e) => setWorkspace(e.target.value)} placeholder="workspace slug, as in its links: app.plane.so/<slug>/…" spellCheck={false} aria-label="Plane workspace" />
+      <input className="machine-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={plane?.connected ? "token kept; paste a new one to replace it" : "personal access token"} autoComplete="off" aria-label="Plane personal access token" />
+      {error && <p className="machine-error">{error}</p>}
+      <div className="ws-plane-actions">
+        <button type="submit" className="button small primary" disabled={busy || !workspace.trim() || (!plane?.connected && !apiKey.trim())}>
+          {busy ? <LoaderCircle size={12} className="spin" /> : plane?.connected ? "Save" : "Connect"}
+        </button>
+        {plane?.connected && (
+          <button type="button" className="button small quiet" disabled={busy} onClick={disconnect}>
+            Disconnect
+          </button>
+        )}
+      </div>
+    </form>
   );
 }
 

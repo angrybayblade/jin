@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Plane as an issue tracker.** A workspace's issues can live in Plane (Plane Cloud or your
+  own): pick **Issues** in the workspace's panel on its machine's page, and connect the machine
+  with Plane's address, the workspace's slug and a personal access token. `@PROJ-12` and a task's
+  work item then show its title and state, and Plane links (`…/browse/PROJ-12/`) link to a task.
+  Agents read and close work items with Plane's MCP server, which you add yourself.
 - **The room's router reads the thread better.** A message that names nobody goes to the agent you
   were talking with, unless it asks for work that agent cannot do. The router reads the thread's
   last 12 messages, each long one with its end (where an agent asks you something), and its own

@@ -1,16 +1,17 @@
 import { problems } from "./problems";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Detected, detectionScript, installPlan, isWorkspaceAt, provider, providers, type ProviderView, providerViews, readDetections, workspaceYaml } from "./adapters";
 import { type Config, type WorkspaceConfig, workspaceFile } from "./config";
 import { body, HttpError, json, type Router } from "./http";
+import { TRACKER_IDS } from "./trackers";
 import { AUTH_STATUS_SCRIPT, type AuthState, type AuthStatus, type AuthTool, authTools, type ToolView, defaultSpawn, describeTool, driveSignIn, installScript, lines, PATH_LINE, readAuthStatus, signInCommand, type SignIn, type Spawn, type Step } from "./machines";
 
 /** What jin needs on this machine before it is useful, and how far along it is. */
 export interface SetupView {
-  workspaces: { id: string; root: string; adapter: string }[];
+  workspaces: { id: string; root: string; adapter: string; /** Its tracker's id (null: none). */ tracker: string | null }[];
   /** Workspaces found on this machine that jin does not use yet (the ones their tooling points at first). */
   candidates: Detected[];
   /** The kinds of workspace jin can use, and which it can install. */
@@ -70,6 +71,21 @@ export class LocalSetup {
     this.dropWorkspace(id);
   }
 
+  /**
+   * Where a workspace's tasks get their issues ("none": nowhere). Live at once; its file keeps
+   * everything else as it was written (only the `tracker:` line changes, or is added).
+   */
+  setTracker(id: string, tracker: string) {
+    const w = this.workspaces.find((x) => x.id === id);
+    const file = workspaceFile(this.config.home, id);
+    if (!w || !file) throw new HttpError(404, `jin uses no workspace ${id}`);
+    if (!(TRACKER_IDS as readonly string[]).includes(tracker)) throw new HttpError(400, `tracker must be one of ${TRACKER_IDS.join(", ")}`);
+    const text = readFileSync(file, "utf8");
+    const line = `tracker: ${tracker}`;
+    writeFileSync(file, /^tracker:.*$/m.test(text) ? text.replace(/^tracker:.*$/m, line) : `${text.replace(/\n*$/, "\n")}${line}\n`);
+    w.tracker = tracker === "none" ? null : tracker;
+  }
+
   /** Workspaces of every kind jin knows, found on this machine, that jin does not use yet. */
   candidates(): Detected[] {
     // A home other than the user's (tests): only that home's tools, not the user's PATH.
@@ -96,7 +112,7 @@ export class LocalSetup {
     const auth = authTools().map((t) => ({ ...this.authOf(t), ...describeTool(t) }));
     const signedIn = (t: AuthTool) => auth.find((a) => a.tool === t)?.state === "signed-in";
     return {
-      workspaces: this.workspaces.map((w) => ({ id: w.id, root: w.root, adapter: w.adapter })),
+      workspaces: this.workspaces.map((w) => ({ id: w.id, root: w.root, adapter: w.adapter, tracker: w.tracker ?? null })),
       candidates: this.candidates(),
       providers: providerViews(),
       auth,
@@ -287,6 +303,10 @@ export function setupRoutes(router: Router, setup: LocalSetup) {
       if (!path) throw new HttpError(400, "path is required");
       setup.useWorkspace(path, kind);
       return json(await setup.view(), 201);
+    })
+    .on("PUT", "/api/setup/workspace/:id/tracker", async (req, p) => {
+      setup.setTracker(p.id!, String((await body<{ tracker?: string }>(req)).tracker ?? ""));
+      return json({ ok: true });
     })
     .on("DELETE", "/api/setup/workspace/:id", async (_req, p) => {
       setup.forget(p.id!);

@@ -224,6 +224,9 @@ its detail in the side panel.
 - **Ports** forwards a port of the machine to this Mac's loopback, reopened whenever it drops.
 - **Coding agent** picks what new tabs, task chats and rooms run there, and holds each agent's
   settings.
+- **Workspaces**: pick one for its path, its repos, and **Issues**: where its tasks' issues live
+  (Linear, GitHub Issues, Plane or none). For Plane, connect the machine there once: Plane's
+  address (Plane Cloud's, or your own Plane's), the workspace's slug and a personal access token.
 - **Home** makes the machine the home for your chats, desk, docs and memory (see
   [Getting started](getting-started.md#5-make-a-machine-your-home-optional)).
   **Reach your machines** (on the home's panel, off by default) gives the home a key of its own and

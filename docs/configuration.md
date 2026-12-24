@@ -55,7 +55,7 @@ adapter: git                 # cws (a composio workspace), git, or a bridge's na
 root: /Users/you/repos/web   # git: a clone, or a folder whose subfolders are clones
 github:
   owners: [acme]             # read from the workspace when left out
-tracker: github              # where its tasks' issues live: linear, github or none
+tracker: github              # where its tasks' issues live: linear, github, plane or none
 profile:                     # optional: keep one organisation's logins apart
   claudeConfigDir: /Users/you/.claude-acme
   codexHome: /Users/you/.codex-acme
@@ -74,7 +74,15 @@ profile:                     # optional: keep one organisation's logins apart
   there, its kind is offered when you add a workspace. jin leaves out a workspace whose bridge
   is gone, and says so under Problems.
 - **tracker**: the provider's default when unset (a bridge may name one). A task's issue id (`ENG-123`, `acme/api#7`) is
-  read with it, and its issue's events land under the task.
+  read with it, and its issue's events land under the task. **Issues** in the workspace's panel
+  (its machine's page) sets it.
+- **Plane** (`tracker: plane`, Plane Cloud or your own Plane): connect the machine under
+  **Issues** once, with Plane's address (`https://app.plane.so` or yours), the workspace's slug
+  (as in its links, `app.plane.so/<slug>/…`) and a personal access token (Plane: Profile
+  settings → Personal access tokens). jin then shows a work item's title and state (an
+  `@PROJ-12`, a task's issue) and links `…/<slug>/browse/PROJ-12/`. The connection is the
+  machine's, in `plane.json`; agents read and close work items with Plane's own MCP server,
+  which you add to your coding agent.
 - **profile**: by default agents use the machine's own Claude Code and Codex logins. Point a
   workspace at its own directories to keep an organisation's connectors and logins separate
   (each needs its own sign-in).

@@ -48,7 +48,7 @@ whether it is a design choice for a single-user tool or a gap to close.
 ## Integrations
 
 - **Workspaces and issue trackers are pluggable; event sources are not.** A workspace
-  provider (`cws`, `git`) and an issue tracker (`linear`, `github`, `none`) are each a small
+  provider (`cws`, `git`) and an issue tracker (`linear`, `github`, `plane`, `none`) are each a small
   contract you can add to; a new kind of workspace can also be a
   [bridge](../packages/workspace-bridge/README.md), a program outside jin. A bridge can't yet
   install its workspaces, add machine tools, or add approval rules: its workspaces are added
@@ -60,6 +60,11 @@ whether it is a design choice for a single-user tool or a gap to close.
   Linear URL it sees (a link on a task, or a Linear item in the feed) and keeps it only in
   memory, so after the daemon restarts an issue shows its id without a link until it sees
   one again. A `tracker: { id: linear, workspace: <slug> }` setting would remove the wait.
+  *Gap.*
+- **Plane is read when asked, not followed.** A work item's title and state are read when jin
+  shows it; its changes don't reach a task's Activity as they happen (no Plane events yet), and
+  jin gives agents no Plane tools of its own: they use Plane's MCP server, if you add it. A
+  Plane link is known by its `…/browse/PROJ-12/` form; an older link with ids in it is not.
   *Gap.*
 
 ## Reaching jin

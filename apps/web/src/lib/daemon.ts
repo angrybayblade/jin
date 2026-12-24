@@ -763,7 +763,7 @@ export interface WorkspaceProviderView {
 
 /** First-run setup for this machine (always this machine's daemon). */
 export interface SetupState {
-  workspaces: { id: string; root: string; adapter: string }[];
+  workspaces: { id: string; root: string; adapter: string; tracker?: string | null }[];
   candidates: DetectedWorkspace[];
   providers: WorkspaceProviderView[];
   auth: MachineAuth[];
@@ -1063,6 +1063,13 @@ export interface Problem {
   count: number;
   firstAt: string;
   lastAt: string;
+}
+
+/** A machine's connection to Plane (its key is never sent back). */
+export interface PlaneView {
+  url: string | null;
+  workspace: string | null;
+  connected: boolean;
 }
 
 /** A workspace's issue tracker, as forms and labels show it. */

@@ -1319,3 +1319,21 @@ p.machine-auth-body {
   display: flex;
   gap: var(--space-2);
 }
+/* A workspace's Issues card: its tracker, and for Plane the machine's connection to it. */
+.ws-issues {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.ws-plane {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+.ws-plane .meta {
+  margin: 0;
+}
+.ws-plane-actions {
+  display: flex;
+  gap: 6px;
+}

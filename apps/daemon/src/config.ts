@@ -42,7 +42,7 @@ export interface WorkspaceConfig {
   adapter: string;
   root: string;
   github: { owners: string[] };
-  /** Where its tasks' issues live: a tracker's id (trackers/: linear, github), or null for none. Unset: its provider's default. */
+  /** Where its tasks' issues live: a tracker's id (trackers/: linear, github, plane), or null for none. Unset: its provider's default. */
   tracker?: string | null;
   /**
    * Harness config per organisation. Unset means the machine's default Claude login;

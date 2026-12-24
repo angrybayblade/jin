@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { currentMachine, daemon, daemonWsBase, homeMachine, thisMachineName, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type PushDevices, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView } from "@/lib/daemon";
+import { currentMachine, daemon, daemonWsBase, homeMachine, thisMachineName, type Hook, type HooksStatus, type LiveStatus, type Machine, type HomeMoved, type HubView, type LoginStatus, type ListeningPort, type PortForward, type NotionConnection, type NotionLink, type NotionTarget, type SetupState, type ChatKind, type FileEntry, type JournalView, type JournalEntry, type PreContextPick, type NotificationKinds, type NotificationSettings, type PushDevices, type TaskPR, type Mention, type ChatRef, type ClaudeSettingsFile, type HarnessSettingsFile, type ChatSkill, type Doc, type DocAnchor, type DocFull, type DocSuggestion, type DocSummary, type DocThread, type DocVersion, type SessionEvent, type ModelChoices, type ModelInfo, type RunChoice, type Repo, type RepoDiff, type TaskKindSpec, type Session, type TaskJob, type TaskActivity, type TaskLink, type LinkConversation, type TerminalInfo, type AgentId, type MachineAgents, type RoomAgent, type RoomMessage, type RoomProfile, type RoomRouting, type RoomState, type RoomThread, type RoomMember, type Problem, type TrackerView, type PlaneView } from "@/lib/daemon";
 
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 
@@ -731,9 +731,9 @@ export async function adoptSetupWorkspace(path: string, provider?: string): Prom
 const onMachine = (machine: string) => (machine === "local" ? { local: true } : { machine });
 
 /** The workspaces and git repos jin uses on a machine. */
-export async function listWorkspaces(machine: string): Promise<{ id: string; root: string; adapter: string }[] | { error: string }> {
+export async function listWorkspaces(machine: string): Promise<{ id: string; root: string; adapter: string; tracker?: TrackerView | null }[] | { error: string }> {
   try {
-    return await daemon<{ id: string; root: string; adapter: string }[]>("/api/workspaces", onMachine(machine));
+    return await daemon<{ id: string; root: string; adapter: string; tracker?: TrackerView | null }[]>("/api/workspaces", onMachine(machine));
   } catch (err) {
     return fail(err);
   }
@@ -743,6 +743,43 @@ export async function listWorkspaces(machine: string): Promise<{ id: string; roo
 export async function workspaceRepos(machine: string, id: string): Promise<Repo[] | { error: string }> {
   try {
     return await daemon<Repo[]>(`/api/workspaces/${encodeURIComponent(id)}/repos`, onMachine(machine));
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Where a workspace's tasks get their issues: a tracker's id, or "none". */
+export async function setWorkspaceTracker(machine: string, id: string, tracker: string): Promise<{ error: string } | null> {
+  try {
+    await daemon(`/api/setup/workspace/${encodeURIComponent(id)}/tracker`, { method: "PUT", json: { tracker }, ...onMachine(machine) });
+    revalidatePath("/", "layout");
+    return null;
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** A machine's connection to Plane (never its key). */
+export async function getPlane(machine: string): Promise<PlaneView | { error: string }> {
+  try {
+    return await daemon<PlaneView>("/api/plane", onMachine(machine));
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Connect a machine to Plane (its address, workspace and a personal access token; an empty token keeps the one kept). */
+export async function connectPlane(machine: string, input: { url: string; workspace: string; apiKey: string }): Promise<(PlaneView & { account: string }) | { error: string }> {
+  try {
+    return await daemon<PlaneView & { account: string }>("/api/plane", { method: "PUT", json: input, ...onMachine(machine) });
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+export async function disconnectPlane(machine: string): Promise<PlaneView | { error: string }> {
+  try {
+    return await daemon<PlaneView>("/api/plane", { method: "DELETE", ...onMachine(machine) });
   } catch (err) {
     return fail(err);
   }

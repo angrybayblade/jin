@@ -39,7 +39,7 @@ reloads as you edit.
 apps/
   daemon/    Bun: everything long-lived. SQLite, workspace providers (adapters/: cws, git,
              bridge),
-             issue trackers (trackers/: linear, github), terminals, coding agents
+             issue trackers (trackers/: linear, github, plane), terminals, coding agents
              (harness/: Claude Code, Codex, pi, opencode) and their hooks and policy, the
              feed and desk, Composio events, chats (Agent SDK) with approvals, machines over
              ssh, docs, memory. One process per machine.
